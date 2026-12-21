@@ -240,6 +240,6 @@ Issues and pull requests are welcome. For the dev environment, coding convention
 
 This version does not include the local TTS model approaches that were evaluated or trialled and ultimately withdrawn; this README only describes what is actually retained in the current code.
 
-This project is open-sourced under the [Apache License 2.0](LICENSE).
+This project is licensed under the [Apache-2.0-NC License (Apache License 2.0 + NO CLAUDE exclusion)](LICENSE).
 
 **Third-party components**: the `shell` tool ships the IEC runtime (MIT, from [BetterSH](https://github.com/panedioic/iec)'s `iec`), mksh (MirOS), toybox (0BSD), libarchive (BSD-2-Clause), git (GPL-2.0), dropbear (MIT) and Node.js (MIT) as separate `.so` files. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [`LICENSES/`](LICENSES/).

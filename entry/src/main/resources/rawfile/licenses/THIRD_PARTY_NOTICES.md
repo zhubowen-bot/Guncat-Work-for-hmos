@@ -1,6 +1,6 @@
 # 第三方组件与许可声明
 
-> 本文档是本仓库（Guncat Work，Apache-2.0）随附的第三方组件声明。
+> 本文档是本仓库（Guncat Work，Apache-2.0-NC）随附的第三方组件声明。
 > `shell` 工具（IEC 原生执行核）与 `run_python`（原生 CPython）涉及的组件最多，集中在第 1、2 节。
 > 完整许可原文见 [`LICENSES/`](LICENSES/)，同一份声明与原文也打包进 HAP 的 `resources/rawfile/licenses/`。
 
