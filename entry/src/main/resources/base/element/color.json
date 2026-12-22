@@ -77,6 +77,14 @@
       "value": "#0F000000"
     },
     {
+      "name": "quick_entry_text",
+      "value": "#1E2836"
+    },
+    {
+      "name": "quick_entry_icon",
+      "value": "#3F6B99"
+    },
+    {
       "name": "user_msg",
       "value": "#4176E6"
     },
