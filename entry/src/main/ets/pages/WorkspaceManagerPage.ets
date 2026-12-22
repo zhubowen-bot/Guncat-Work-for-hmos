@@ -243,9 +243,6 @@ struct WorkspaceManagerPage {
           Text(this.modeLabel(space.mode))
             .fontSize(10)
             .fontColor($r('app.color.brand'))
-            .padding({ left: 7, right: 7, top: 2, bottom: 2 })
-            .borderRadius(8)
-            .backgroundColor($r('app.color.brand_light'))
           if (space.mtime > 0) {
             Text('最近修改 ' + this.formatTime(space.mtime))
               .fontSize(10)
