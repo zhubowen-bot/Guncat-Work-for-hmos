@@ -173,7 +173,7 @@ export class GuncatUiPrompt {
     'kpi1 = OverviewCardItem(IconText(Icon("chart"), "全年营收", "2024 全年", true), MetricIndicatorInline("1,284", "万元", {direction: "up", value: 18.6}))',
     'kpi2 = OverviewCardItem(IconText(Icon("star"), "客单价", "2024 全年", true), MetricIndicatorInline("3.75", "元", {direction: "up", value: 8.7}))',
     'trend = LineChart(["Q1","Q2","Q3","Q4"], [Series("营收", [268,301,372,343])], "natural", "季度", "万元")',
-    'share = PieChart(["企业客户","中小商家","个人用户"], [428,356,312], "donut")',
+    'share = PieChart(["企业客户","中小商家","个人用户"], [428,356,312], "donut", "万元")',
     'detail = Table([Col("季度", ["Q1","Q2","Q3","Q4"], "string"), Col("营收(万元)", [268,301,372,343], "number"), Col("同比", ["+11.2%","+12.3%","+27.4%","+20.4%"], "string")])',
     'tune = Form("tune", tuneBtn, [tuneField])',
     'tuneField = FormControl("按哪个口径重算?", RadioGroup("metric", [RadioItem("营收", "", "revenue"), RadioItem("客户数", "", "customers")], "revenue"))',
@@ -191,7 +191,8 @@ export class GuncatUiPrompt {
     '  标题或副标题更长时改用 `OverviewCardBlock([...], "list")` 单列整行, 让文字横向铺开;**不要**把一整句注解塞进两列卡片的副标题里。',
     '- 指标的单位/口径写在 `MetricIndicatorInline` 的第二个参数(`subtext`), 它与数值**同一行**显示; 不要再把单位重复写成 `IconText` 的副标题。',
     '- `IconText` / `ImageText` 需要图标压在标题上方时写 `layout` 为 `vertical`; 放进两列概览卡网格时会自动竖排, 不让图标和标题抢宽度。',
-    '- `BarChart` 只放少量类别: **不超过 6 个**、类别名 **1~4 个字**; 类别多或名字长改用 `HorizontalBarChart`(每项一行, 标签不会挤在一起)。'
+    '- `BarChart` 只放少量类别: **不超过 6 个**、类别名 **1~4 个字**; 类别多或名字长改用 `HorizontalBarChart`(每项一行, 标签不会挤在一起)。',
+    '- `PieChart` 的 `unit` 传数值单位(如 "万元" / "件" / "人"); 没有单位就留空, 图例只显示百分比, 不要写 "%"。'
   ].join('\n');
 
   // ===== 丰富度的「计量」: 轻简 vs 能力调度档位 =====

@@ -15,8 +15,8 @@
 | 默认思考强度 | `low` |
 | 档位追加工具 | 无 |
 | 交互工具面 | 27 个工具 |
-| 字符数 | 23,145 |
-| 估算 tokens | 约 11,544 |
+| 字符数 | 23,293 |
+| 估算 tokens | 约 11,632 |
 
 ## 结构一览（按拼接顺序）
 
@@ -25,8 +25,8 @@
 | 1 | ① 档位声明 · 最高优先级 · 快 | `PromptBuilder.interactivePrime` | 1,171 |
 | 2 | ② 身份与输出形态（界面语言契约开场） | `GuncatUiPrompt.PREAMBLE` | 323 |
 | 3 | ③ 语法规则 + 表达式能力 | `GuncatUiPrompt.SYNTAX` | 1,230 |
-| 4 | ④ 组件清单（由 GuncatUiLibrary 生成） | `GuncatUiLibrary.promptSection` | 9,213 |
-| 5 | ⑤ 丰富度（轻简口径：够用为准） | `GuncatUiPrompt.richnessForTier` | 4,024 |
+| 4 | ④ 组件清单（由 GuncatUiLibrary 生成） | `GuncatUiLibrary.promptSection` | 9,278 |
+| 5 | ⑤ 丰富度（轻简口径：够用为准） | `GuncatUiPrompt.richnessForTier` | 4,107 |
 | 6 | ⑥ 交互闭环（本地绑定 / 回传助手 / Action / 表单） | `GuncatUiPrompt.INTERACTION` | 1,244 |
 | 7 | ⑦ 输出顺序与流式渲染 | `GuncatUiPrompt.STREAMING` | 416 |
 | 8 | ⑧ 输出形态正反例 + 完整示例 | `GuncatUiPrompt.EXAMPLES` | 2,409 |
@@ -37,7 +37,7 @@
 | 13 | ⑬ 技能库（极小索引） | `SkillDirectoryFormatter.interactiveIndex` | 322 |
 | 14 | ⑭ 起手式 | `InteractiveTierPrompt.closing` | 41 |
 | 15 | ⑮ 交互模式职责（交付形态，最后解释权） | `InteractiveTierPrompt.duty` | 557 |
-| | **合计** | | **23,145** |
+| | **合计** | | **23,293** |
 
 ---
 
@@ -122,7 +122,7 @@
   @Each(arr, "item", 模板表达式) — 逐项展开(模板里才能用 item)
 ```
 
-## ④ 组件清单（由 GuncatUiLibrary 生成）　`9,213 字符`
+## ④ 组件清单（由 GuncatUiLibrary 生成）　`9,278 字符`
 
 ```text
 ## 组件清单
@@ -168,7 +168,7 @@
 - `LineChart(labels: string[], series: 组件[], variant?: string, xLabel?: string, yLabel?: string, height?: number)` — 折线图, 用于趋势。variant 取 linear|natural|step。
 - `AreaChart(labels: string[], series: 组件[], variant?: string, xLabel?: string, yLabel?: string, height?: number)` — 面积图, 用于累积/占比趋势。variant 取 linear|natural|step。
 - `HorizontalBarChart(labels: string[], series: 组件[], variant?: string, xLabel?: string, yLabel?: string)` — 横向条形图(手机竖屏最易读的排名图)。variant 取 grouped|stacked。
-- `PieChart(labels: string[], values: number[], variant?: string)` — 饼图/环形图。labels 与 values 一一对应; variant 取 pie|donut。
+- `PieChart(labels: string[], values: number[], variant?: string, unit?: string)` — 饼图/环形图。labels 与 values 一一对应; variant 取 pie|donut; unit 传数值单位(如 "万元"/"件"/"人"), 不写单位就只显示百分比(不要写 "%")。
 - `RadialChart(labels: string[], values: number[])` — 径向条形图(多个 0~100 的达成率)。
 - `RadarChart(labels: string[], series: 组件[])` — 雷达图(多维对比, 2~8 个维度; labels 传维度名, series 传 Series 数组)。
 - `SingleStackedBarChart(labels: string[], values: number[])` — 单条堆叠条, 表达整体构成。
@@ -226,7 +226,7 @@
 
 ```
 
-## ⑤ 丰富度（轻简口径：够用为准）　`4,024 字符`
+## ⑤ 丰富度（轻简口径：够用为准）　`4,107 字符`
 
 ```text
 ## 丰富度: 用"专用组件"表达, 不要用"文字 + 表格"排列组合
@@ -292,7 +292,7 @@ kpis = OverviewCardBlock([kpi1, kpi2])
 kpi1 = OverviewCardItem(IconText(Icon("chart"), "全年营收", "2024 全年", true), MetricIndicatorInline("1,284", "万元", {direction: "up", value: 18.6}))
 kpi2 = OverviewCardItem(IconText(Icon("star"), "客单价", "2024 全年", true), MetricIndicatorInline("3.75", "元", {direction: "up", value: 8.7}))
 trend = LineChart(["Q1","Q2","Q3","Q4"], [Series("营收", [268,301,372,343])], "natural", "季度", "万元")
-share = PieChart(["企业客户","中小商家","个人用户"], [428,356,312], "donut")
+share = PieChart(["企业客户","中小商家","个人用户"], [428,356,312], "donut", "万元")
 detail = Table([Col("季度", ["Q1","Q2","Q3","Q4"], "string"), Col("营收(万元)", [268,301,372,343], "number"), Col("同比", ["+11.2%","+12.3%","+27.4%","+20.4%"], "string")])
 tune = Form("tune", tuneBtn, [tuneField])
 tuneField = FormControl("按哪个口径重算?", RadioGroup("metric", [RadioItem("营收", "", "revenue"), RadioItem("客户数", "", "customers")], "revenue"))
@@ -311,6 +311,7 @@ summary = Summary("全年营收 1,284 万、同比 +18.6%，增量主要来自 Q
 - 指标的单位/口径写在 `MetricIndicatorInline` 的第二个参数(`subtext`), 它与数值**同一行**显示; 不要再把单位重复写成 `IconText` 的副标题。
 - `IconText` / `ImageText` 需要图标压在标题上方时写 `layout` 为 `vertical`; 放进两列概览卡网格时会自动竖排, 不让图标和标题抢宽度。
 - `BarChart` 只放少量类别: **不超过 6 个**、类别名 **1~4 个字**; 类别多或名字长改用 `HorizontalBarChart`(每项一行, 标签不会挤在一起)。
+- `PieChart` 的 `unit` 传数值单位(如 "万元" / "件" / "人"); 没有单位就留空, 图例只显示百分比, 不要写 "%"。
 ```
 
 ## ⑥ 交互闭环（本地绑定 / 回传助手 / Action / 表单）　`1,244 字符`

@@ -95,6 +95,96 @@ export class UiNum {
   }
 }
 
+// 环形图/饼图图例的自适应排版。
+//
+// 真机反馈: 图例固定放右侧时, 单行 "数值 · 百分比" 会把名称挤到只剩几个字(截断成 …);
+// 为避开截断把图例整体挪到下方, 又让短图例在环形与图例之间留出一大片空白。
+// 这里按容器实测宽度与内容估算, 在三种布局里择优:
+//   inline —— 环形在左、图例在右, 数值与百分比同一行(短名称时最紧凑);
+//   split  —— 环形在左、图例在右, 百分比与具体值分两行(给名称让出宽度, 名称完整换行);
+//   below  —— 容器真的很窄时图例移到环形下方整行展示(同样不截断)。
+// 估算只决定选哪种布局, 文字本身始终可换行, 所以估偏几 vp 也不会再出现省略号。
+export class UiPieLayoutSpec {
+  // 'inline' | 'split' | 'below'
+  mode: string = 'inline';
+  // 数值列是否单行显示(百分比与带单位的具体值以 " · " 连接)
+  inlineValue: boolean = true;
+}
+
+export class UiPieLayout {
+  static readonly GAP: number = 12;
+  static readonly MARK: number = 14;
+  static readonly COL_GAP: number = 8;
+  static readonly MIN_LABEL: number = 72;
+  static readonly SAFETY: number = 6;
+
+  // 粗略估算单行文本宽度(vp): 中文/全角按 1 个字号, 大写字母与数字略窄, 空格最窄。
+  static textWidth(text: string, fontSize: number): number {
+    let w: number = 0;
+    for (let i: number = 0; i < text.length; i++) {
+      let code: number = text.charCodeAt(i);
+      if (code >= 0x2E80) {
+        w += fontSize;
+      } else if (code === 32) {
+        w += fontSize * 0.32;
+      } else if (code >= 65 && code <= 90) {
+        w += fontSize * 0.66;
+      } else {
+        w += fontSize * 0.58;
+      }
+    }
+    return w;
+  }
+
+  static decide(containerW: number, chartW: number, labels: string[],
+    percents: string[], values: string[]): UiPieLayoutSpec {
+    let spec: UiPieLayoutSpec = new UiPieLayoutSpec();
+    let w: number = containerW > 0 ? containerW : 328;
+    let maxLabel: number = 0;
+    let maxInlineValue: number = 0;
+    let maxStackedValue: number = 0;
+    for (let i: number = 0; i < labels.length; i++) {
+      let lw: number = UiPieLayout.textWidth(labels[i], 11);
+      if (lw > maxLabel) {
+        maxLabel = lw;
+      }
+      let p: string = i < percents.length ? percents[i] : '';
+      let v: string = i < values.length ? values[i] : '';
+      let pw: number = UiPieLayout.textWidth(p, 11);
+      if (pw > maxStackedValue) {
+        maxStackedValue = pw;
+      }
+      if (v !== '') {
+        let vw: number = UiPieLayout.textWidth(v, 10);
+        if (vw > maxStackedValue) {
+          maxStackedValue = vw;
+        }
+      }
+      let inline: string = v !== '' ? (v + ' · ' + p) : p;
+      let iw: number = UiPieLayout.textWidth(inline, 11);
+      if (iw > maxInlineValue) {
+        maxInlineValue = iw;
+      }
+    }
+    let sideBase: number = chartW + UiPieLayout.GAP + UiPieLayout.MARK + UiPieLayout.COL_GAP;
+    if (w >= sideBase + maxLabel + maxInlineValue + UiPieLayout.SAFETY) {
+      spec.mode = 'inline';
+      spec.inlineValue = true;
+      return spec;
+    }
+    if (w >= sideBase + UiPieLayout.MIN_LABEL + maxStackedValue + UiPieLayout.SAFETY) {
+      spec.mode = 'split';
+      spec.inlineValue = false;
+      return spec;
+    }
+    spec.mode = 'below';
+    let belowNeed: number = UiPieLayout.MARK + UiPieLayout.COL_GAP + maxLabel +
+      maxInlineValue + UiPieLayout.SAFETY;
+    spec.inlineValue = w >= belowNeed;
+    return spec;
+  }
+}
+
 // 二维点
 export class UiPoint {
   x: number = 0;

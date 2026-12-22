@@ -294,7 +294,7 @@ assistant Message.content（整段界面程序，或 ```guncat-ui 围栏 + 前�
   - **不用 `viewPort`**：固定尺寸图表（饼/环/径向/雷达）用固定 vp 盒子 + 绝对坐标；宽度自适应的折线/面积图用 `onAreaChange` 量宽度（用"实测高度 ÷ 已知 vp 高度"自校准单位，所以不依赖 `Area` 报告的是 vp 还是 px），高度由 `chartHeight` 显式给（默认 160vp），不再用 `aspectRatio` 推导。
   - 饼图用**实心扇形** `wedgeAt`（不靠 strokeWidth 填满），环形用 `arcAt` 描边（半径取内外中线、环宽 = 描边宽度），径向用 `circleAt` 轨道 + `arcAt` 进度弧。
   - 几何计算集中在 `common/GuncatUiPaint.ts`（纯逻辑、可单测）：`linePath/areaPath/gridPaths/points` 接受 `UiBox`，另有 `arcAt/wedgeAt/circleAt`；`UiChartGeom.n()` 是唯一的单位换算点。
-  - **图表文字不截断**：所有数据标签（图例、饼环图例名称、柱状图/横向条/径向图标签、指标说明、卡片标题与副标题）都不再设 `maxLines` + `Ellipsis`，内容过长时完整换行；饼环图例放在环形下方整行展示。雷达图各维度名由 `UiChartGeom.radarLabelBoxes()` 按顶点方位贴在对应轴外侧（顶部居中、左右按边缘对齐），不再统一堆在图表下方一排。
+  - **图表文字不截断、环形图自适应排版**：所有数据标签（图例、饼环图例名称、柱状图/横向条/径向图标签、指标说明、卡片标题与副标题）都不再设 `maxLines` + `Ellipsis`，内容过长时完整换行。环形图由 `UiPieLayout.decide()` 按容器实测宽度与内容估算在三种布局间切换：`inline`（环形在左、图例在右，数值与百分比同一行）/ `split`（环形在左、图例在右，百分比与带单位的具体值分两行，给名称让出宽度）/ `below`（容器确实过窄才把图例移到环形下方整行展示）。`PieChart` 的 `unit` 为空时图例只显示百分比，有单位时显示带单位的具体值，环形中心合计同步显示单位。雷达图各维度名由 `UiChartGeom.radarLabelBoxes()` 按顶点方位贴在对应轴外侧（顶部居中、左右按边缘对齐），不再统一堆在图表下方一排。
 - **本地调参不碰滚动位置**：界面回传分两类 —— `kind='action'`（要模型重算）会追加用户消息并滚到底部；`kind='state'`（拖动 / 勾选 / 填表）**既不整页刷新也不滚动**（`ChatViewModel.persistUiState()` 刻意不调 `notifyUIChange()`，`ChatPage` 也只在 `action` 时 `refreshTick++` / `scrollToBottomDelayed()`），否则用户在卡片里操作时页面会突然被拽到底部。
 - **输出形态纪律**：提示词禁止模型在程序之外写文字（详见上文「交互模式」一节的同名条目），设计上只做提示词约束、**不在客户端删除模型已写出的文字**——那等于丢内容，而"内容凭空消失"是这个项目一直避免的体验。
 - **渐进渲染**：客户端的 `GuncatUiParts.build()` 每次拿到新文本就重新解析并物化整棵树；`root = Card([...])` 第一行就让外壳出现，后续语句逐一补齐。未写完时 `complete=false`，控件置灰。

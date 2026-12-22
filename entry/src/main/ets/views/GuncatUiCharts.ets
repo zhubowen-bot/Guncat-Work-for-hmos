@@ -13,6 +13,8 @@ import {
   UiChartGeom,
   UiPalette,
   UiNum,
+  UiPieLayout,
+  UiPieLayoutSpec,
   UiScale
 } from '../common/GuncatUiPaint';
 
@@ -472,84 +474,150 @@ export struct GuncatUiPieChart {
   @Prop labels: string[] = [];
   @Prop values: number[] = [];
   @Prop donut: boolean = true;
+  // 数值单位(如 "万元" / "件" / "人"); 为空时图例只标百分比, 不显示没有单位的裸数值
+  @Prop unit: string = '';
+  @State private cardW: number = 0;
 
   build() {
-    Column({ space: 10 }) {
-      Column() {
-        Stack() {
-          Shape() {
-            ForEach(this.ratios(), (ratio: number, i: number) => {
-              if (this.donut) {
-                // 环形: 用描边画弧(半径与描边宽度都是 vp, 不再受 viewPort 缩放影响)
-                Path()
-                  .commands(this.donutArcAt(i))
-                  .stroke(UiPalette.category(i))
-                  .strokeWidth(GuncatUiPieChart.RING)
-                  .fill(Color.Transparent)
-                  .strokeLineCap(LineCapStyle.Butt)
-              } else {
-                // 饼图: **实心扇形**。旧实现用 strokeWidth(100) 想把扇形填满, 但 strokeWidth
-                // 不随 viewPort 缩放 → 实际画出一条 100vp 宽的巨型圆环, 被容器裁成半圆。
-                Path()
-                  .commands(this.wedgeAt(i))
-                  .fill(UiPalette.category(i))
-                  .stroke(Color.Transparent)
-              }
-            }, (ratio: number, i: number) => 'arc' + i.toString())
-          }
-          .width(GuncatUiPieChart.BOX)
-          .height(GuncatUiPieChart.BOX)
-
-          if (this.donut) {
-            Column({ space: 1 }) {
-              Text(this.totalText())
-                .fontSize(16)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.text_primary'))
-              Text('合计')
-                .fontSize(10)
-                .fontColor($r('app.color.text_tertiary'))
-            }
-          }
-        }
-        .width(GuncatUiPieChart.BOX)
-        .height(GuncatUiPieChart.BOX)
-        .constraintSize({ minWidth: GuncatUiPieChart.BOX, minHeight: GuncatUiPieChart.BOX })
-        .flexShrink(0)
-        .clip(false)
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.Center)
-
-      Column({ space: 6 }) {
-        ForEach(this.labels, (label: string, i: number) => {
-          Row({ space: 6 }) {
-            Row()
-              .width(8)
-              .height(8)
-              .constraintSize({ minWidth: 8, minHeight: 8 })
-              .flexShrink(0)
-              .borderRadius(4)
-              .backgroundColor(UiPalette.category(i))
-              .margin({ top: 4 })
-            Text(label)
-              .fontSize(11)
-              .fontColor($r('app.color.text_primary'))
-              .layoutWeight(1)
-            Text(this.valueText(i))
-              .fontSize(11)
-              .fontColor($r('app.color.text_secondary'))
-              .flexShrink(0)
+    Column() {
+      if (this.spec().mode === 'below') {
+        // 窄容器: 图例移到环形下方整行展示
+        Column({ space: 12 }) {
+          Row() {
+            this.chartCore()
           }
           .width('100%')
-          .alignItems(VerticalAlign.Top)
-        }, (label: string, i: number) => 'pl' + i.toString() + label)
+          .justifyContent(FlexAlign.Center)
+
+          Column({ space: 6 }) {
+            ForEach(this.labels, (label: string, i: number) => {
+              this.legendRow(label, i, this.spec().inlineValue)
+            }, (label: string, i: number) => 'pl' + i.toString() + label)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      } else {
+        // 常规宽度: 环形在左、图例在右; 名称长时数值列自动分成两行, 给名称让出宽度
+        Row() {
+          this.chartCore()
+          Column({ space: 8 }) {
+            ForEach(this.labels, (label: string, i: number) => {
+              this.legendRow(label, i, this.spec().inlineValue)
+            }, (label: string, i: number) => 'pl' + i.toString() + label)
+          }
+          .layoutWeight(1)
+          .margin({ left: UiPieLayout.GAP })
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+    .onAreaChange((_old: Area, next: Area) => {
+      let w: number = GuncatUiChartUnit.len(next.width, 0);
+      if (w > 80 && Math.abs(w - this.cardW) > 1) {
+        this.cardW = w;
+      }
+    })
+  }
+
+  @Builder
+  chartCore() {
+    Stack() {
+      Shape() {
+        ForEach(this.ratios(), (ratio: number, i: number) => {
+          if (this.donut) {
+            // 环形: 用描边画弧(半径与描边宽度都是 vp, 不再受 viewPort 缩放影响)
+            Path()
+              .commands(this.donutArcAt(i))
+              .stroke(UiPalette.category(i))
+              .strokeWidth(GuncatUiPieChart.RING)
+              .fill(Color.Transparent)
+              .strokeLineCap(LineCapStyle.Butt)
+          } else {
+            // 饼图: **实心扇形**。旧实现用 strokeWidth(100) 想把扇形填满, 但 strokeWidth
+            // 不随 viewPort 缩放 → 实际画出一条 100vp 宽的巨型圆环, 被容器裁成半圆。
+            Path()
+              .commands(this.wedgeAt(i))
+              .fill(UiPalette.category(i))
+              .stroke(Color.Transparent)
+          }
+        }, (ratio: number, i: number) => 'arc' + i.toString())
+      }
+      .width(GuncatUiPieChart.BOX)
+      .height(GuncatUiPieChart.BOX)
+
+      if (this.donut) {
+        Column({ space: 1 }) {
+          Text(this.totalText())
+            .fontSize(16)
+            .fontWeight(FontWeight.Bold)
+            .fontColor($r('app.color.text_primary'))
+          Text(this.totalCaption())
+            .fontSize(10)
+            .fontColor($r('app.color.text_tertiary'))
+        }
+      }
+    }
+    .width(GuncatUiPieChart.BOX)
+    .height(GuncatUiPieChart.BOX)
+    .constraintSize({ minWidth: GuncatUiPieChart.BOX, minHeight: GuncatUiPieChart.BOX })
+    .flexShrink(0)
+    .clip(false)
+  }
+
+  @Builder
+  legendRow(label: string, i: number, inlineValue: boolean) {
+    Row() {
+      Row()
+        .width(8)
+        .height(8)
+        .constraintSize({ minWidth: 8, minHeight: 8 })
+        .flexShrink(0)
+        .borderRadius(4)
+        .backgroundColor(UiPalette.category(i))
+        .margin({ top: 4 })
+      if (inlineValue) {
+        Text(label)
+          .fontSize(11)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+          .margin({ left: 6 })
+        Text(this.inlineValueText(i))
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+          .flexShrink(0)
+          .margin({ left: 6 })
+          .textAlign(TextAlign.End)
+      } else {
+        Text(label)
+          .fontSize(11)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+          .margin({ left: 6 })
+        Column({ space: 1 }) {
+          Text(this.percentText(i))
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_secondary'))
+          if (this.valueText(i) !== '') {
+            Text(this.valueText(i))
+              .fontSize(10)
+              .fontColor($r('app.color.text_tertiary'))
+          }
+        }
+        .alignItems(HorizontalAlign.End)
+        .flexShrink(0)
+        .margin({ left: 8 })
+      }
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Top)
   }
 
   private ratios(): number[] {
@@ -589,11 +657,58 @@ export struct GuncatUiPieChart {
     return UiNum.value(total);
   }
 
-  private valueText(i: number): string {
+  private totalCaption(): string {
+    let u: string = this.unit.trim();
+    return u === '' ? '合计' : ('合计（' + u + '）');
+  }
+
+  private spec(): UiPieLayoutSpec {
+    return UiPieLayout.decide(this.cardW, GuncatUiPieChart.BOX, this.labels,
+      this.percentTexts(), this.valueTexts());
+  }
+
+  private valueAt(i: number): number {
     if (i >= this.values.length) {
+      return 0;
+    }
+    return this.values[i] > 0 ? this.values[i] : 0;
+  }
+
+  private percentTexts(): string[] {
+    let out: string[] = [];
+    let total: number = this.sum();
+    for (let i: number = 0; i < this.labels.length; i++) {
+      out.push(UiNum.percent(this.valueAt(i), total));
+    }
+    return out;
+  }
+
+  // 有单位才生成具体值; 没单位时返回空串(图例只显示百分比, 不摆一个看不懂的裸数字)
+  private valueTexts(): string[] {
+    let out: string[] = [];
+    let u: string = this.unit.trim();
+    for (let i: number = 0; i < this.labels.length; i++) {
+      out.push(u === '' ? '' : (UiNum.value(this.valueAt(i)) + u));
+    }
+    return out;
+  }
+
+  private percentText(i: number): string {
+    return UiNum.percent(this.valueAt(i), this.sum());
+  }
+
+  private valueText(i: number): string {
+    let u: string = this.unit.trim();
+    if (u === '') {
       return '';
     }
-    return UiNum.value(this.values[i]) + ' · ' + UiNum.percent(this.values[i], this.sum());
+    return UiNum.value(this.valueAt(i)) + u;
+  }
+
+  private inlineValueText(i: number): string {
+    let v: string = this.valueText(i);
+    let p: string = this.percentText(i);
+    return v === '' ? p : (v + ' · ' + p);
   }
 
   private sum(): number {

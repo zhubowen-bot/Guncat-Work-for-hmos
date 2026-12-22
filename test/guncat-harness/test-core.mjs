@@ -65,7 +65,7 @@ import { fileURLToPath } from 'node:url';
 
 // rawfile 目录(档位主体/原始聊天引擎提示词都在这里): 测试直接读仓库真实文件, 保证迁移产物没缺没空。
 const RAW_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'entry', 'src', 'main', 'resources', 'rawfile');
-import { UiChartGeom, UiBox, UiNum, UiPalette, UiPoint, UiScale } from './gen/GuncatUiPaint.ts';
+import { UiChartGeom, UiBox, UiNum, UiPalette, UiPieLayout, UiPoint, UiScale } from './gen/GuncatUiPaint.ts';
 import { GuncatUiPrompt } from './gen/GuncatUiPrompt.ts';
 import { InteractiveTiers } from './gen/InteractiveTiers.ts';
 import { InteractiveTierPrompt } from './gen/InteractiveTierPrompt.ts';
@@ -2175,6 +2175,28 @@ console.log('[交互界面排版与一句话总结]');
     chartSrc.indexOf('groupGap()') > 0 &&
     chartSrc.indexOf('barGap()') > 0 &&
     chartSrc.indexOf('constraintSize({ maxWidth: GuncatUiBarChart.MAX_BAR_W })') > 0);
+
+  // 环形图自适应排版: 短名称并排单行、长名称并排两行数值、过窄才移到下方; 名称全程不截断
+  const pieInline = UiPieLayout.decide(328, 128, ['华蕉', '其他香蕉品种'], ['47%', '53%'], ['', '']);
+  check('饼图短名称: 图形在左图例在右、数值单行',
+    pieInline.mode === 'inline' && pieInline.inlineValue === true);
+  const pieSplit = UiPieLayout.decide(328, 128, ['受 TR4 威胁的产区', '其余产区(含未分类)'],
+    ['62.9%', '37.1%'], ['100 吨', '59 吨']);
+  check('饼图长名称: 图形在左图例在右、百分比与带单位数值分两行',
+    pieSplit.mode === 'split' && pieSplit.inlineValue === false);
+  const pieBelow = UiPieLayout.decide(220, 128, ['受 TR4 威胁的产区', '其余产区'],
+    ['62.9%', '37.1%'], ['', '']);
+  check('饼图容器过窄: 图例才移到图形下方', pieBelow.mode === 'below');
+  check('饼图未测得宽度时按常见手机宽度自适应',
+    UiPieLayout.decide(0, 128, ['A'], ['50%'], ['']).mode === 'inline');
+  check('饼图无单位时图例只显示百分比(不显示裸数值)',
+    chartSrc.indexOf("u === '' ? '' : (UiNum.value(this.valueAt(i)) + u)") > 0 &&
+    chartSrc.indexOf("return v === '' ? p : (v + ' · ' + p);") > 0);
+  check('PieChart 组件支持 unit 且渲染层透传',
+    GuncatUiLibrary.signature('PieChart').indexOf('unit?: string') > 0 &&
+    viewSrc.indexOf("UiNode.str(this.live(el), 'unit', '')") > 0 &&
+    chartSrc.indexOf('legendRow(label: string, i: number, inlineValue: boolean)') > 0);
+  check('图表源码不再用省略号截断文字', chartSrc.indexOf('TextOverflow.Ellipsis') < 0);
 }
 
 console.log('[状态序列化与回传]');

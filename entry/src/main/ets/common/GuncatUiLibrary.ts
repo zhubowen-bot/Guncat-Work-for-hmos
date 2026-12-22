@@ -245,8 +245,9 @@ export class GuncatUiLibrary {
       '横向条形图(手机竖屏最易读的排名图)。variant 取 grouped|stacked。',
       [strings('labels', true), els('series', true), sOpt('variant'), sOpt('xLabel'), sOpt('yLabel')]));
     out.push(new UiComp('PieChart', g4,
-      '饼图/环形图。labels 与 values 一一对应; variant 取 pie|donut。',
-      [strings('labels', true), numbers('values', true), sOpt('variant')]));
+      '饼图/环形图。labels 与 values 一一对应; variant 取 pie|donut; '
+        + 'unit 传数值单位(如 "万元"/"件"/"人"), 不写单位就只显示百分比(不要写 "%")。',
+      [strings('labels', true), numbers('values', true), sOpt('variant'), sOpt('unit')]));
     out.push(new UiComp('RadialChart', g4, '径向条形图(多个 0~100 的达成率)。',
       [strings('labels', true), numbers('values', true)]));
     // 雷达图: 视图层早就有 GuncatUiRadarChart 渲染器, 但组件清单一直漏登记 ——

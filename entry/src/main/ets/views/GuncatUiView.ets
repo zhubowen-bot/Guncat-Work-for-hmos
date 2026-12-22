@@ -1528,7 +1528,8 @@ export struct GuncatUiView {
         GuncatUiPieChart({
           labels: UiNode.strList(this.live(el), 'labels'),
           values: UiNode.numList(this.live(el), 'values'),
-          donut: UiNode.str(this.live(el), 'variant', 'donut') !== 'pie'
+          donut: UiNode.str(this.live(el), 'variant', 'donut') !== 'pie',
+          unit: UiNode.str(this.live(el), 'unit', '')
         })
       } else if (el.type === 'RadialChart') {
         GuncatUiRadialChart({
