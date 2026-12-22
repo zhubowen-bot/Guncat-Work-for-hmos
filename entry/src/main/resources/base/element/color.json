@@ -77,6 +77,10 @@
       "value": "#0F000000"
     },
     {
+      "name": "soft_ink",
+      "value": "#343A42"
+    },
+    {
       "name": "user_msg",
       "value": "#4176E6"
     },
