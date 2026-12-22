@@ -84,14 +84,7 @@ export struct AgentDrawerView {
             .width('100%')
             .height('100%')
             .borderRadius(18)
-            .backgroundColor(Color.Transparent)
-            .backgroundEffect({
-              radius: 18,
-              saturation: 1.6,
-              brightness: 1.04,
-              color: $r('app.color.glass_fill')
-            })
-            .clip(true)
+            .backgroundColor($r('app.color.glass_fill'))
             .onClick(() => {
               this.onNewConversation();
             })
@@ -104,7 +97,7 @@ export struct AgentDrawerView {
             angle: 135,
             colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
           })
-          .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
+          .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
         }
         .width('100%')
         .padding({ left: 14, right: 14 })
@@ -131,14 +124,7 @@ export struct AgentDrawerView {
             .width('100%')
             .height('100%')
             .borderRadius(18)
-            .backgroundColor(Color.Transparent)
-            .backgroundEffect({
-              radius: 18,
-              saturation: 1.6,
-              brightness: 1.04,
-              color: $r('app.color.glass_fill')
-            })
-            .clip(true)
+            .backgroundColor($r('app.color.glass_fill'))
             .onClick(() => {
               router.pushUrl({ url: 'pages/TableOcrPage' });
             })
@@ -151,7 +137,7 @@ export struct AgentDrawerView {
             angle: 135,
             colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
           })
-          .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
+          .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
         }
         .width('100%')
         .padding({ left: 14, right: 14 })
@@ -336,13 +322,7 @@ export struct AgentDrawerView {
       .width('100%')
       .padding({ left: 14, right: 14, top: 14, bottom: 14 })
       .borderRadius(17)
-      .backgroundEffect({
-        radius: this.currentAgentId === agent.id ? 18 : 0,
-        saturation: 1.6,
-        brightness: 1.04,
-        color: this.currentAgentId === agent.id ? $r('app.color.glass_fill') : Color.Transparent
-      })
-      .clip(true)
+      .backgroundColor(this.currentAgentId === agent.id ? $r('app.color.glass_fill') : Color.Transparent)
     }
     .width('100%')
     .padding(1)
@@ -352,10 +332,10 @@ export struct AgentDrawerView {
       colors: this.glassRim(this.currentAgentId === agent.id)
     })
     .shadow({
-      radius: this.currentAgentId === agent.id ? 14 : 0,
+      radius: this.currentAgentId === agent.id ? 12 : 0,
       color: this.currentAgentId === agent.id ? $r('app.color.glass_shadow') : Color.Transparent,
       offsetX: 0,
-      offsetY: this.currentAgentId === agent.id ? 4 : 0
+      offsetY: this.currentAgentId === agent.id ? 3 : 0
     })
     .margin({ bottom: 6 })
     .onClick(() => {
@@ -386,13 +366,7 @@ export struct AgentDrawerView {
       .width('100%')
       .padding({ left: 12, right: 12, top: 8, bottom: 8 })
       .borderRadius(15)
-      .backgroundEffect({
-        radius: this.currentConversationId === conv.id ? 18 : 0,
-        saturation: 1.6,
-        brightness: 1.04,
-        color: this.currentConversationId === conv.id ? $r('app.color.glass_fill') : Color.Transparent
-      })
-      .clip(true)
+      .backgroundColor(this.currentConversationId === conv.id ? $r('app.color.glass_fill') : Color.Transparent)
     }
     .width('100%')
     .padding(1)
@@ -402,10 +376,10 @@ export struct AgentDrawerView {
       colors: this.glassRim(this.currentConversationId === conv.id)
     })
     .shadow({
-      radius: this.currentConversationId === conv.id ? 14 : 0,
+      radius: this.currentConversationId === conv.id ? 12 : 0,
       color: this.currentConversationId === conv.id ? $r('app.color.glass_shadow') : Color.Transparent,
       offsetX: 0,
-      offsetY: this.currentConversationId === conv.id ? 4 : 0
+      offsetY: this.currentConversationId === conv.id ? 3 : 0
     })
     .margin({ bottom: 4 })
     .onClick(() => {

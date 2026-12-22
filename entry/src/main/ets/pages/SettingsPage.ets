@@ -372,13 +372,7 @@ struct SettingsPage {
             .height('100%')
             .padding({ left: 12, right: 12 })
             .borderRadius(15)
-            .backgroundEffect({
-              radius: 16,
-              saturation: 1.6,
-              brightness: 1.04,
-              color: $r('app.color.glass_fill')
-            })
-            .clip(true)
+            .backgroundColor($r('app.color.glass_fill'))
             .alignItems(VerticalAlign.Center)
             .onClick((): void => {
               this.openPersonalEditor('');
@@ -391,7 +385,7 @@ struct SettingsPage {
             angle: 135,
             colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
           })
-          .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
+          .shadow({ radius: 10, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 2 })
         } else if (this.view === 'model') {
           Row() {
             SymbolGlyph($r('sys.symbol.list_book'))
@@ -1609,13 +1603,7 @@ struct SettingsPage {
         .height('100%')
         .padding({ left: 16, right: 16 })
         .borderRadius(20)
-        .backgroundEffect({
-          radius: 18,
-          saturation: 1.6,
-          brightness: 1.04,
-          color: $r('app.color.glass_fill')
-        })
-        .clip(true)
+        .backgroundColor($r('app.color.glass_fill'))
         .alignItems(VerticalAlign.Center)
         .onClick((): void => {
           this.openPersonalEditor('');
@@ -1628,7 +1616,7 @@ struct SettingsPage {
         angle: 135,
         colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
       })
-      .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
+      .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
       .margin({ top: 18 })
     }
     .width('100%')
