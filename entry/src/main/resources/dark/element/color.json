@@ -81,6 +81,10 @@
       "value": "#D0D5DB"
     },
     {
+      "name": "soft_icon",
+      "value": "#9AA8B8"
+    },
+    {
       "name": "user_msg",
       "value": "#5686FE"
     },
