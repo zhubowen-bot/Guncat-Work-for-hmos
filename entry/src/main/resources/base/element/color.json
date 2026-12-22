@@ -65,8 +65,20 @@
       "value": "#E4EDFD"
     },
     {
-      "name": "control_outline",
-      "value": "#33000000"
+      "name": "glass_top",
+      "value": "#FFFFFFFF"
+    },
+    {
+      "name": "glass_bottom",
+      "value": "#F1F5FB"
+    },
+    {
+      "name": "glass_outline",
+      "value": "#1A000000"
+    },
+    {
+      "name": "glass_shadow",
+      "value": "#1F000000"
     },
     {
       "name": "user_msg",

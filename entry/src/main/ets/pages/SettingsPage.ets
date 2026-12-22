@@ -371,9 +371,12 @@ struct SettingsPage {
           .height(32)
           .padding({ left: 12, right: 12 })
           .borderRadius(16)
-          .backgroundColor($r('app.color.surface'))
-          .border({ width: 1, color: $r('app.color.control_outline') })
-          .shadow({ radius: 8, color: '#14000000', offsetX: 0, offsetY: 2 })
+          .linearGradient({
+            angle: 180,
+            colors: [[$r('app.color.glass_top'), 0], [$r('app.color.glass_bottom'), 1]]
+          })
+          .border({ width: 0.5, color: $r('app.color.glass_outline') })
+          .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
           .alignItems(VerticalAlign.Center)
           .onClick((): void => {
             this.openPersonalEditor('');
@@ -1594,9 +1597,12 @@ struct SettingsPage {
       .height(42)
       .padding({ left: 16, right: 16 })
       .borderRadius(21)
-      .backgroundColor($r('app.color.surface'))
-      .border({ width: 1, color: $r('app.color.control_outline') })
-      .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
+      .linearGradient({
+        angle: 180,
+        colors: [[$r('app.color.glass_top'), 0], [$r('app.color.glass_bottom'), 1]]
+      })
+      .border({ width: 0.5, color: $r('app.color.glass_outline') })
+      .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
       .alignItems(VerticalAlign.Center)
       .margin({ top: 18 })
       .onClick((): void => {

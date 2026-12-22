@@ -63,7 +63,7 @@ export struct AgentDrawerView {
 
         // 新建对话
         // 用包裹 Column 的 padding 实现左右内边距, 避免按钮 width('100%') + margin 溢出
-        // 与个性化指令页的新建按钮一致: 白底 + 浅灰描边 + 轻阴影 + 蓝色图标与文字
+        // 与个性化指令页的新建按钮一致: 液态玻璃质感 + 蓝色图标与文字
         Column() {
           Button() {
             Row() {
@@ -83,9 +83,12 @@ export struct AgentDrawerView {
           .width('100%')
           .height(38)
           .borderRadius(18)
-          .backgroundColor($r('app.color.surface'))
-          .border({ width: 1, color: $r('app.color.control_outline') })
-          .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
+          .linearGradient({
+            angle: 180,
+            colors: [[$r('app.color.glass_top'), 0], [$r('app.color.glass_bottom'), 1]]
+          })
+          .border({ width: 0.5, color: $r('app.color.glass_outline') })
+          .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
           .onClick(() => {
             this.onNewConversation();
           })
@@ -114,9 +117,12 @@ export struct AgentDrawerView {
           .width('100%')
           .height(38)
           .borderRadius(18)
-          .backgroundColor($r('app.color.surface'))
-          .border({ width: 1, color: $r('app.color.control_outline') })
-          .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
+          .linearGradient({
+            angle: 180,
+            colors: [[$r('app.color.glass_top'), 0], [$r('app.color.glass_bottom'), 1]]
+          })
+          .border({ width: 0.5, color: $r('app.color.glass_outline') })
+          .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
           .onClick(() => {
             router.pushUrl({ url: 'pages/TableOcrPage' });
           })
@@ -303,14 +309,20 @@ export struct AgentDrawerView {
     .width('100%')
     .padding({ left: 14, right: 14, top: 14, bottom: 14 })
     .borderRadius(18)
-    .backgroundColor(this.currentAgentId === agent.id ? $r('app.color.surface') : Color.Transparent)
-    .border({
-      width: this.currentAgentId === agent.id ? 1 : 0,
-      color: $r('app.color.control_outline')
+    .linearGradient({
+      angle: 180,
+      colors: this.glassGradient(this.currentAgentId === agent.id)
     })
-    .shadow(this.currentAgentId === agent.id ?
-      { radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 } :
-      { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+    .border({
+      width: this.currentAgentId === agent.id ? 0.5 : 0,
+      color: $r('app.color.glass_outline')
+    })
+    .shadow({
+      radius: this.currentAgentId === agent.id ? 18 : 0,
+      color: this.currentAgentId === agent.id ? $r('app.color.glass_shadow') : Color.Transparent,
+      offsetX: 0,
+      offsetY: this.currentAgentId === agent.id ? 5 : 0
+    })
     .margin({ bottom: 6 })
     .onClick(() => {
       this.onSelectAgent(agent.id);
@@ -339,18 +351,31 @@ export struct AgentDrawerView {
     .width('100%')
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
     .borderRadius(16)
-    .backgroundColor(this.currentConversationId === conv.id ? $r('app.color.surface') : Color.Transparent)
-    .border({
-      width: this.currentConversationId === conv.id ? 1 : 0,
-      color: $r('app.color.control_outline')
+    .linearGradient({
+      angle: 180,
+      colors: this.glassGradient(this.currentConversationId === conv.id)
     })
-    .shadow(this.currentConversationId === conv.id ?
-      { radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 } :
-      { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
+    .border({
+      width: this.currentConversationId === conv.id ? 0.5 : 0,
+      color: $r('app.color.glass_outline')
+    })
+    .shadow({
+      radius: this.currentConversationId === conv.id ? 18 : 0,
+      color: this.currentConversationId === conv.id ? $r('app.color.glass_shadow') : Color.Transparent,
+      offsetX: 0,
+      offsetY: this.currentConversationId === conv.id ? 5 : 0
+    })
     .margin({ bottom: 4 })
     .onClick(() => {
       this.onSelectConversation(conv.id);
     })
+  }
+
+  private glassGradient(active: boolean): Array<[ResourceColor, number]> {
+    if (!active) {
+      return [[Color.Transparent, 0], [Color.Transparent, 1]];
+    }
+    return [[$r('app.color.glass_top'), 0], [$r('app.color.glass_bottom'), 1]];
   }
 
   private getConvTitle(conv: ConversationListItem): string {
