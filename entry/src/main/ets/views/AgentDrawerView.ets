@@ -66,11 +66,11 @@ export struct AgentDrawerView {
           Row() {
             SymbolGlyph($r('sys.symbol.plus'))
               .fontSize(16)
-              .fontColor([$r('app.color.soft_ink')])
+              .fontColor([$r('app.color.text_primary')])
               .fontWeight(FontWeight.Medium)
             Text('新建对话')
               .fontSize(14)
-              .fontColor($r('app.color.soft_ink'))
+              .fontColor($r('app.color.text_primary'))
               .fontWeight(FontWeight.Medium)
               .margin({ left: 10 })
           }
@@ -87,11 +87,11 @@ export struct AgentDrawerView {
           Row() {
             SymbolGlyph($r('sys.symbol.square_grid_2x2'))
               .fontSize(16)
-              .fontColor([$r('app.color.soft_ink')])
+              .fontColor([$r('app.color.text_primary')])
               .fontWeight(FontWeight.Medium)
             Text('表格提取')
               .fontSize(14)
-              .fontColor($r('app.color.soft_ink'))
+              .fontColor($r('app.color.text_primary'))
               .fontWeight(FontWeight.Normal)
               .margin({ left: 10 })
           }
@@ -246,7 +246,7 @@ export struct AgentDrawerView {
     Column() {
       Row() {
         // Agent Loop 虚拟智能体用矢量图标(无底色), 普通智能体用自定义图标或猫头像
-        // 选中态图标与文字统一用品牌蓝; 未选中态用低饱和灰蓝图标 + 深灰文字 + 灰色介绍
+        // 选中态图标与文字统一用品牌蓝; 未选中态图标用低饱和灰蓝, 名称与介绍统一用同一种灰
         if (agent.id === 'work') {
           Image($r('app.media.ic_work'))
             .width(32)
@@ -274,7 +274,7 @@ export struct AgentDrawerView {
             .width('100%')
           Text(agent.shortDescription !== '' ? agent.shortDescription : agent.description)
             .fontSize(12)
-            .fontColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.text_secondary'))
+            .fontColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.soft_title'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
