@@ -2168,9 +2168,9 @@ console.log('[交互界面排版与一句话总结]');
     viewSrc.indexOf("el.type === 'Summary'") > 0 &&
     viewSrc.indexOf('buildSummaryCard') > 0 &&
     viewSrc.indexOf('fallbackSummary') > 0);
-  check('选项卡切换条套统一白底描边外框',
+  check('选项卡整块(标签条 + 当前正文)套统一白底描边外框',
     viewSrc.indexOf('buildTabs(el: UiElement)') > 0 &&
-    viewSrc.indexOf('切换条套一层和其他卡片一致的白底描边阴影外框') > 0 &&
+    viewSrc.indexOf('整块选项卡(标签条 + 当前标签页正文)套统一卡片外框') > 0 &&
     viewSrc.indexOf('.clip(true)') > 0);
 
   const chartSrc = readFileSync(rootDir + '/entry/src/main/ets/views/GuncatUiCharts.ets', 'utf8');
