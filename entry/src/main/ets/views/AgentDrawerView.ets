@@ -318,8 +318,9 @@ export struct AgentDrawerView {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .layoutWeight(1)
         SymbolGlyph($r('sys.symbol.trash'))
-          .fontSize(14)
-          .fontColor([$r('app.color.text_secondary')])
+          .fontSize(13)
+          .fontColor([$r('app.color.text_tertiary')])
+          .opacity(0.7)
           .padding({ left: 8, right: 8, top: 6, bottom: 6 })
           .borderRadius(12)
           .onClick(() => {

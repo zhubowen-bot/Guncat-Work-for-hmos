@@ -1100,7 +1100,7 @@ export class ChatViewModel {
     let agent: Agent = Agent.of(Constants.INTERACTIVE_AGENT_ID, '交互模式',
       'Intelligent UI 交互台: 每一轮回答都交付成一个原生可操作界面——图表 / 表格 / 卡片 / 表单, ' +
       '拖动参数即时重算, 需要换算法时点按钮让助手重新生成', '系统', '', '');
-    agent.shortDescription = 'Guncat Canvas「新」';
+    agent.shortDescription = 'Guncat Canvas';
     agent.icon = '';
     return agent;
   }
