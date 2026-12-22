@@ -268,17 +268,17 @@ export struct AgentDrawerView {
     Column() {
       Row() {
         // Agent Loop 虚拟智能体用矢量图标(无底色), 普通智能体用自定义图标或猫头像
-        // 选中态图标与文字统一用侧边栏选中蓝; 未选中态图标用低饱和灰蓝, 名称与介绍统一用同一种灰
+        // 选中态图标与文字统一用品牌蓝; 未选中态图标用低饱和灰蓝, 名称与介绍统一用同一种灰
         if (agent.id === 'work') {
           Image($r('app.media.ic_work'))
             .width(32)
             .height(32)
-            .fillColor(this.currentAgentId === agent.id ? $r('app.color.sidebar_item_selected') : $r('app.color.soft_icon'))
+            .fillColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.soft_icon'))
         } else if (agent.id === 'interactive') {
           Image($r('app.media.ic_interactive'))
             .width(32)
             .height(32)
-            .fillColor(this.currentAgentId === agent.id ? $r('app.color.sidebar_item_selected') : $r('app.color.soft_icon'))
+            .fillColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.soft_icon'))
         } else {
           Image(agent.icon !== '' ? $rawfile(agent.icon) : $r('app.media.cat_avatar'))
             .width(32)
@@ -291,13 +291,13 @@ export struct AgentDrawerView {
           Text(agent.name)
             .fontSize(14)
             .fontWeight(this.currentAgentId === agent.id ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.currentAgentId === agent.id ? $r('app.color.sidebar_item_selected') : $r('app.color.soft_title'))
+            .fontColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.soft_title'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
           Text(agent.shortDescription !== '' ? agent.shortDescription : agent.description)
             .fontSize(12)
-            .fontColor(this.currentAgentId === agent.id ? $r('app.color.sidebar_item_selected') : $r('app.color.soft_title'))
+            .fontColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.soft_title'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
@@ -334,7 +334,7 @@ export struct AgentDrawerView {
       Row() {
         Text(this.getConvTitle(conv))
           .fontSize(14)
-          .fontColor(this.currentConversationId === conv.id ? $r('app.color.sidebar_item_selected') : $r('app.color.soft_title'))
+          .fontColor(this.currentConversationId === conv.id ? $r('app.color.brand') : $r('app.color.soft_title'))
           .fontWeight(this.currentConversationId === conv.id ? FontWeight.Medium : FontWeight.Normal)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
