@@ -1209,8 +1209,10 @@ export struct GuncatUiView {
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-    .backgroundColor($r('app.color.surface_secondary'))
-    .borderRadius(12)
+    .backgroundColor($r('app.color.surface'))
+    .borderRadius(14)
+    .border({ width: 1, color: $r('app.color.border') })
+    .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
     .alignItems(VerticalAlign.Top)
   }
 
