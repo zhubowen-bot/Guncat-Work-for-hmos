@@ -2428,6 +2428,15 @@ console.log('[组件库与提示词]');
     GuncatUiPrompt.richnessForTier(true).indexOf('但也**不是越多越好**') < 0 &&
     GuncatUiPrompt.richnessForTier(true).indexOf('选择优先级') > 0 &&
     GuncatUiPrompt.richnessForTier(true).indexOf('分层配方') > 0);
+  check('丰富度口径: 档位版要求长文与卡片并行(长文段落不计入组件数, 可交互卡片同步铺满)',
+    GuncatUiPrompt.richnessForTier(true).indexOf('长文与卡片并行') > 0 &&
+    GuncatUiPrompt.richnessForTier(true).indexOf('不计入组件数') > 0 &&
+    GuncatUiPrompt.richnessForTier(true).indexOf('可交互优先') > 0 &&
+    GuncatUiPrompt.richnessForTier(false).indexOf('长文与卡片并行') < 0);
+  check('丰富度口径: 档位声明要求长文与卡片同时拉满(不删长文, 多给卡片)',
+    InteractiveTierPrompt.tierPrime(InteractiveTiers.byId('efficiency')).indexOf('长文与卡片同时拉满') > 0 &&
+    InteractiveTierPrompt.tierPrime(InteractiveTiers.byId('expert')).indexOf('可交互优先') > 0 &&
+    InteractiveTierPrompt.tierPrime(InteractiveTiers.byId('lite')).indexOf('长文与卡片同时拉满') < 0);
 
   // 组装: 轻简档必须与旧四段组装逐字节一致("直接复用现有交互模式提示词"是事实, 不是承诺)
   const liteToolIdx = PromptBuilder.buildToolNameIndex(
@@ -2513,6 +2522,8 @@ console.log('[组件库与提示词]');
     check('迁移: ' + tier.name + ' 带「交互模式适配」标注块(可审计)', (dst.match(/交互模式适配/g) || []).length >= 3);
     check('迁移: ' + tier.name + ' 是净增而不是精简(适配只加不删)',
       dst.length > src.length && dst.length > src.length * 1.02);
+    check('迁移: ' + tier.name + ' 要求长文与卡片并行(长文段落不计入组件数)',
+      dst.indexOf('长文与卡片并行') >= 0 && dst.indexOf('不计入组件数') >= 0);
     check('迁移: ' + tier.name + ' 没有残留待办占位',
       dst.indexOf('TODO') < 0 && dst.indexOf('待补充') < 0 && dst.indexOf('【待适配】') < 0);
     check('迁移: ' + tier.name + ' 原文首行内容锚点仍在(源文件前 3 个非空行至少 2 行逐字出现)',

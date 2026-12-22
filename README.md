@@ -50,7 +50,7 @@
 
 交互模式复刻的是 GPT 那套 Intelligent UI 的交付方式：回答不再是纯文本，而是一份**界面程序**，由应用渲染成原生可操作界面——柱状 / 折线 / 面积 / 横向条 / 饼环 / 径向 / 雷达 / 堆叠条、表格、指标卡、图片墙、选项卡 / 折叠面板 / 步骤条 / 卡片块，以及整套表单控件（滑块 / 开关 / 单选 / 多选 / 下拉 / 标签选择 / 选项卡 / 输入框 / 文本域）；控件的取值还能回传模型触发重算。工作模式则把 DeepSeek Harness（dsh）的核心 Agent Loop 完整移植到了端侧。
 
-交互模式还带**能力调度**：设置 →「能力」→「能力调度」可在九个提示词档位里切换。轻简档就是原来的交互模式提示词（默认零工具、最快）；其余八档把聊天引擎里对应智能体的成熟提示词**正文逐字移植**进来（效率=3.0-Flash、专家=3.0-Pro、经典=2.5-lite、论文转换=Cnvt-Paper、法律检索=Srch-Law、深度研究=Srch-Research、信息筛滤=Srch-Sift、LLM评估=Eval-LLM），只做交付形态适配（文字进界面组件、mermaid 由界面分层替代、确认参数改界面表单、平台工具映射到真实工具），并按档位追加 `record_search` / `todo_write` 与推荐思考强度；输出丰富度原则在八档统一为「组件 / 卡片 / 图表 / 分层 / 内容长度越多越好」，轻简保持原「8~14 个组件、够用为准」。分层设计与逐档适配点见[提示词适配说明](docs/prompts/interactive-tier-adaptation.md)，九档组合后的完整系统提示词见[能力调度档位导出](docs/prompts/interactive-tiers/README.md)。
+交互模式还带**能力调度**：设置 →「能力」→「能力调度」可在九个提示词档位里切换。轻简档就是原来的交互模式提示词（默认零工具、最快）；其余八档把聊天引擎里对应智能体的成熟提示词**正文逐字移植**进来（效率=3.0-Flash、专家=3.0-Pro、经典=2.5-lite、论文转换=Cnvt-Paper、法律检索=Srch-Law、深度研究=Srch-Research、信息筛滤=Srch-Sift、LLM评估=Eval-LLM），只做交付形态适配（文字进界面组件、mermaid 由界面分层替代、确认参数改界面表单、平台工具映射到真实工具），并按档位追加 `record_search` / `todo_write` 与推荐思考强度；输出丰富度原则在八档统一为「组件 / 卡片 / 图表 / 分层 / 内容长度越多越好」，并明确**长文与卡片并行**——长文段落不计入组件数量，每 1~2 个主要小节至少配 1 个卡片块 / 图表 / 指标卡 / 可交互控件（整份界面 8~12 个以上），自然可调的参数、口径、维度、时间窗优先做成表单 / 滑块 / 开关 / 选项卡片等控件；轻简保持原「8~14 个组件、够用为准」。分层设计与逐档适配点见[提示词适配说明](docs/prompts/interactive-tier-adaptation.md)，九档组合后的完整系统提示词见[能力调度档位导出](docs/prompts/interactive-tiers/README.md)。
 
 对上游的研究材料也在仓库里：[open-intelligent-ui 规格](docs/reference/open-intelligent-ui-spec.md) · [openui-lang 规范](docs/reference/openui-lang-spec.md)。
 

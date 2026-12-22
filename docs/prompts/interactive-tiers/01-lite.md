@@ -9,14 +9,14 @@
 | --- | --- |
 | 档位 id | `lite` |
 | 名称 | 轻简 |
-| 定位 | 最快 · 一句话一张界面 |
+| 定位 | 通用调度策略·轻量快速 |
 | 移植来源 | 无（轻简档复用原交互模式提示词） |
 | 档位主体文件 | 无 |
 | 默认思考强度 | `low` |
 | 档位追加工具 | 无 |
 | 交互工具面 | 27 个工具 |
-| 字符数 | 21,770 |
-| 估算 tokens | 约 10,720 |
+| 字符数 | 21,815 |
+| 估算 tokens | 约 10,749 |
 
 ## 结构一览（按拼接顺序）
 
@@ -25,7 +25,7 @@
 | 1 | ① 档位声明 · 最高优先级 · 快 | `PromptBuilder.interactivePrime` | 1,171 |
 | 2 | ② 身份与输出形态（界面语言契约开场） | `GuncatUiPrompt.PREAMBLE` | 323 |
 | 3 | ③ 语法规则 + 表达式能力 | `GuncatUiPrompt.SYNTAX` | 1,230 |
-| 4 | ④ 组件清单（由 GuncatUiLibrary 生成） | `GuncatUiLibrary.promptSection` | 8,712 |
+| 4 | ④ 组件清单（由 GuncatUiLibrary 生成） | `GuncatUiLibrary.promptSection` | 8,757 |
 | 5 | ⑤ 丰富度（轻简口径：够用为准） | `GuncatUiPrompt.richnessForTier` | 3,462 |
 | 6 | ⑥ 交互闭环（本地绑定 / 回传助手 / Action / 表单） | `GuncatUiPrompt.INTERACTION` | 1,244 |
 | 7 | ⑦ 输出顺序与流式渲染 | `GuncatUiPrompt.STREAMING` | 416 |
@@ -37,7 +37,7 @@
 | 13 | ⑬ 技能库（极小索引） | `SkillDirectoryFormatter.interactiveIndex` | 322 |
 | 14 | ⑭ 起手式 | `InteractiveTierPrompt.closing` | 41 |
 | 15 | ⑮ 交互模式职责（交付形态，最后解释权） | `InteractiveTierPrompt.duty` | 449 |
-| | **合计** | | **21,770** |
+| | **合计** | | **21,815** |
 
 ---
 
@@ -122,7 +122,7 @@
   @Each(arr, "item", 模板表达式) — 逐项展开(模板里才能用 item)
 ```
 
-## ④ 组件清单（由 GuncatUiLibrary 生成）　`8,712 字符`
+## ④ 组件清单（由 GuncatUiLibrary 生成）　`8,757 字符`
 
 ```text
 ## 组件清单
@@ -221,7 +221,7 @@
 - `Button(label: string, action?: Action, variant?: string, type?: string, size?: string)` — 按钮。**不写 action 时点一下会把 label 原文发给助手**; 需要精确控制时写 Action([...])。variant 取 primary|secondary|tertiary; type 取 normal|destructive; size 取 extra-small|small|medium|large。
 - `Buttons(buttons: 组件[], direction?: string)` — 按钮组。direction 取 row|column。
 - `IconButton(name: string, icon?: 组件, action?: Action, variant?: string, size?: string, shape?: string)` — 图标按钮。name 是唯一标识, 点一下把 name 发给助手。
-- `Icon(name: string, category?: string)` — 内置矢量图标。name 取: check, close, add, remove, arrow-right, arrow-left, arrow-up, arrow-down, chart, table, list, search, star, heart, share, download, edit, delete, info, warning, success, error, clock, calendar, user, home, settings, sparkle, refresh, filter, sort。
+- `Icon(name: string, category?: string)` — 内置矢量图标。name 取: check, close, add, remove, arrow-right, arrow-left, arrow-up, arrow-down, chart, table, list, search, star, heart, share, download, edit, delete, info, warning, success, error, clock, calendar, user, home, settings, sparkle, refresh, filter, sort。 name 只能取上述名称, 禁止用 emoji、Unicode 符号或其他字符充当图标。
 
 ```
 
