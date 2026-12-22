@@ -50,6 +50,10 @@ class WorkspaceCrumb {
 @Component
 struct WorkspaceManagerPage {
   @State private spaces: WorkspaceSpaceItem[] = [];
+  // 文件管理主页面筛选 / 排序状态
+  @State private modeFilter: string = 'all';
+  @State private spaceSort: string = 'mtime_desc';
+  private allSpaces: WorkspaceSpaceItem[] = [];
   // 视图层级: 'spaces' 对话工作区列表 | 'files' 某个工作区内的目录浏览
   @State private viewMode: string = 'spaces';
   @State private currentConvId: string = '';
@@ -201,8 +205,15 @@ struct WorkspaceManagerPage {
   @Builder
   private buildSpacesView() {
     Column() {
+      if (this.allSpaces.length > 0) {
+        this.buildSpaceControls()
+      }
       if (this.spaces.length === 0) {
-        this.buildEmptyState($r('sys.symbol.folder'), '暂无文件')
+        if (this.allSpaces.length === 0) {
+          this.buildEmptyState($r('sys.symbol.folder'), '暂无文件')
+        } else {
+          this.buildEmptyState($r('sys.symbol.folder'), '当前筛选下暂无文件夹')
+        }
       } else {
         List({ scroller: this.spaceScroller }) {
           ForEach(this.spaces, (space: WorkspaceSpaceItem) => {
@@ -222,6 +233,75 @@ struct WorkspaceManagerPage {
     .height('100%')
     .visibility(this.viewMode === 'spaces' ? Visibility.Visible : Visibility.Hidden)
     .hitTestBehavior(this.viewMode === 'spaces' ? HitTestMode.Default : HitTestMode.None)
+  }
+
+  @Builder
+  private buildSpaceControls() {
+    Row({ space: 8 }) {
+      Scroll() {
+        Row({ space: 6 }) {
+          ForEach(this.spaceFilterKeys(), (key: string) => {
+            this.buildFilterChip(key)
+          }, (key: string) => key)
+        }
+        .padding({ right: 2 })
+      }
+      .scrollable(ScrollDirection.Horizontal)
+      .scrollBar(BarState.Off)
+      .layoutWeight(1)
+      .align(Alignment.Start)
+
+      Row({ space: 4 }) {
+        Text('排序 · ' + this.sortLabel(this.spaceSort))
+          .fontSize(12)
+          .fontColor($r('app.color.text_primary'))
+          .maxLines(1)
+        SymbolGlyph($r('sys.symbol.chevron_down'))
+          .fontSize(12)
+          .fontColor([$r('app.color.text_secondary')])
+          .flexShrink(0)
+      }
+      .height(30)
+      .padding({ left: 10, right: 8 })
+      .borderRadius(15)
+      .backgroundColor($r('app.color.surface'))
+      .border({ width: 1, color: $r('app.color.divider') })
+      .alignItems(VerticalAlign.Center)
+      .flexShrink(0)
+      .bindMenu(this.buildSortMenu(), { placement: Placement.Bottom })
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 10, bottom: 2 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  private buildFilterChip(key: string) {
+    Text(this.filterLabel(key))
+      .fontSize(12)
+      .fontWeight(this.modeFilter === key ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.modeFilter === key ? $r('app.color.brand') : $r('app.color.text_secondary'))
+      .height(30)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(15)
+      .backgroundColor(this.modeFilter === key ? $r('app.color.brand_light') : $r('app.color.surface'))
+      .border({ width: 1, color: this.modeFilter === key ? $r('app.color.brand_light') : $r('app.color.divider') })
+      .onClick((): void => {
+        this.setModeFilter(key);
+      })
+  }
+
+  @Builder
+  private buildSortMenu() {
+    Column() {
+      ForEach(this.spaceSortKeys(), (key: string) => {
+        MenuItem({ content: this.sortLabel(key) })
+          .selected(this.spaceSort === key)
+          .onChange((): void => {
+            this.setSpaceSort(key);
+          })
+      }, (key: string) => key)
+    }
   }
 
   @Builder
@@ -721,13 +801,121 @@ struct WorkspaceManagerPage {
       item.mtime = WorkFileService.workspaceRootMtime(ctx, conv.id);
       items.push(item);
     }
-    items.sort((a: WorkspaceSpaceItem, b: WorkspaceSpaceItem): number => {
+    this.allSpaces = items;
+    this.applySpaceFilter();
+  }
+
+  private spaceFilterKeys(): string[] {
+    return ['all', Constants.MODE_WORK, Constants.MODE_INTERACTIVE, Constants.MODE_CHAT];
+  }
+
+  private spaceSortKeys(): string[] {
+    return ['mtime_desc', 'mtime_asc', 'created_desc', 'created_asc', 'title_asc'];
+  }
+
+  private filterLabel(key: string): string {
+    if (key === 'all') {
+      return '全部';
+    }
+    if (key === Constants.MODE_WORK) {
+      return '工作模式';
+    }
+    if (key === Constants.MODE_INTERACTIVE) {
+      return '交互模式';
+    }
+    if (key === Constants.MODE_CHAT) {
+      return '聊天';
+    }
+    return key;
+  }
+
+  private sortLabel(key: string): string {
+    if (key === 'mtime_desc') {
+      return '最近修改';
+    }
+    if (key === 'mtime_asc') {
+      return '最早修改';
+    }
+    if (key === 'created_desc') {
+      return '最近创建';
+    }
+    if (key === 'created_asc') {
+      return '最早创建';
+    }
+    if (key === 'title_asc') {
+      return '按名称';
+    }
+    return '最近修改';
+  }
+
+  private setModeFilter(key: string): void {
+    if (this.modeFilter === key) {
+      return;
+    }
+    this.modeFilter = key;
+    this.applySpaceFilter();
+    this.scrollSpacesToTop();
+  }
+
+  private setSpaceSort(key: string): void {
+    if (this.spaceSort === key) {
+      return;
+    }
+    this.spaceSort = key;
+    this.applySpaceFilter();
+    this.scrollSpacesToTop();
+  }
+
+  private scrollSpacesToTop(): void {
+    try {
+      this.spaceScroller.scrollTo({ xOffset: 0, yOffset: 0, animation: { duration: 0 } });
+    } catch (e) {
+      // List 尚未挂载或页面已销毁时忽略
+    }
+  }
+
+  // 按当前模式和排序方式生成主页面文件夹列表
+  private applySpaceFilter(): void {
+    let out: WorkspaceSpaceItem[] = [];
+    for (let i: number = 0; i < this.allSpaces.length; i++) {
+      let space: WorkspaceSpaceItem = this.allSpaces[i];
+      if (this.modeFilter !== 'all' && space.mode !== this.modeFilter) {
+        continue;
+      }
+      out.push(space);
+    }
+    out.sort((a: WorkspaceSpaceItem, b: WorkspaceSpaceItem): number => {
+      if (this.spaceSort === 'mtime_asc') {
+        if (a.mtime !== b.mtime) {
+          return a.mtime - b.mtime;
+        }
+        return a.createdAt - b.createdAt;
+      }
+      if (this.spaceSort === 'created_desc') {
+        if (b.createdAt !== a.createdAt) {
+          return b.createdAt - a.createdAt;
+        }
+        return b.mtime - a.mtime;
+      }
+      if (this.spaceSort === 'created_asc') {
+        if (a.createdAt !== b.createdAt) {
+          return a.createdAt - b.createdAt;
+        }
+        return a.mtime - b.mtime;
+      }
+      if (this.spaceSort === 'title_asc') {
+        let byTitle: number = a.title.localeCompare(b.title);
+        if (byTitle !== 0) {
+          return byTitle;
+        }
+        return b.createdAt - a.createdAt;
+      }
       if (b.mtime !== a.mtime) {
         return b.mtime - a.mtime;
       }
       return b.createdAt - a.createdAt;
     });
-    this.spaces = items;
+    this.spaces = out;
   }
 
   private conversationTitle(conv: Conversation): string {
