@@ -29,6 +29,10 @@
       "value": "#43454A"
     },
     {
+      "name": "sidebar_item_selected",
+      "value": "#79A7FF"
+    },
+    {
       "name": "sidebar_item_hover",
       "value": "#2C2C2E"
     },

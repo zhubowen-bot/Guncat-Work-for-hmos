@@ -34,7 +34,7 @@ export class WorkspaceFileInfo {
   path: string = '';
   isDir: boolean = false;
   size: number = 0;
-  // 修改时间(秒); 资料管理页显示用, 0 表示未知/悬空链接
+  // 修改时间(秒); 文件管理页显示用, 0 表示未知/悬空链接
   mtime: number = 0;
 }
 
@@ -143,7 +143,7 @@ export class WorkFileService {
     return WorkFileService.sanitizeConvId(convId);
   }
 
-  // 列出磁盘上存在的工作区目录名(资料管理页按历史对话索引时用; 只做目录枚举, 不遍历文件)
+  // 列出磁盘上存在的工作区目录名(文件管理页按历史对话索引时用; 只做目录枚举, 不遍历文件)
   static listWorkspaceDirNames(context: common.UIAbilityContext): string[] {
     let out: string[] = [];
     try {
@@ -541,7 +541,7 @@ export class WorkFileService {
   private static treeCacheAt: Map<string, number> = new Map<string, number>();
   private static treeCacheText: Map<string, string> = new Map<string, string>();
 
-  // 工作区内容被资料管理页改动后立刻作废文件树快照, 下一次助手请求就能看到最新目录
+  // 工作区内容被文件管理页改动后立刻作废文件树快照, 下一次助手请求就能看到最新目录
   private static invalidateTreeCache(root: string): void {
     WorkFileService.treeCacheAt.delete(root);
     WorkFileService.treeCacheText.delete(root);
@@ -706,7 +706,7 @@ export class WorkFileService {
     return WorkFileService.zipWorkspaceEntries(context, convId, items, '工作区为空');
   }
 
-  // 打包工作区内的某个子目录(资料管理页的文件夹导出用); 子目录名保留在压缩包路径中
+  // 打包工作区内的某个子目录(文件管理页的文件夹导出用); 子目录名保留在压缩包路径中
   static zipWorkspacePath(context: common.UIAbilityContext, convId: string, rel: string): Uint8Array {
     let root: string = WorkFileService.workspaceRoot(context, convId);
     let clean: string = rel.trim();
@@ -1032,11 +1032,11 @@ export class WorkFileService {
     }
   }
 
-  // ===== 资料管理页使用的工作区入口操作(直接作用于工作区目录, 历史对话共享同一份文件) =====
+  // ===== 文件管理页使用的工作区入口操作(直接作用于工作区目录, 历史对话共享同一份文件) =====
   // 以下方法都返回空串表示成功, 非空串是可直接展示给用户的中文错误说明。
   // 改名/删除只操作路径最后一段(操作软链本身, 不跟随到目标), 且父目录必须在工作区内。
 
-  // 校验资料管理页输入的新名称(重命名/新建文件夹共用)
+  // 校验文件管理页输入的新名称(重命名/新建文件夹共用)
   private static validateEntryName(name: string): string {
     if (name === '' || name === '.' || name === '..') {
       return '名称不能为空，也不能是 . 或 ..';
@@ -2588,7 +2588,7 @@ export class WorkFileService {
     return fileIo.statSync(abs).isDirectory();
   }
 
-  // 读取文件开头最多 maxLen 字节(资料管理页文本预览用, 超大文件只取前缀)
+  // 读取文件开头最多 maxLen 字节(文件管理页文本预览用, 超大文件只取前缀)
   static readBytesPrefixPublic(abs: string, maxLen: number): ArrayBuffer {
     let stat: fileIo.Stat = fileIo.statSync(abs);
     let readLen: number = stat.size;

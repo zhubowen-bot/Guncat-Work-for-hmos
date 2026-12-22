@@ -1,5 +1,5 @@
-// 资料管理页: 独立路由页, 像文件管理器一样浏览 / 预览 / 重命名 / 导出 / 删除
-// 所有历史对话(工作模式 / 交互模式)的沙箱工作区资料。
+// 文件管理页: 独立路由页, 像文件管理器一样浏览 / 预览 / 重命名 / 导出 / 删除
+// 所有历史对话(工作模式 / 交互模式)的沙箱工作区文件。
 // 所有写操作都直接落在 <filesDir>/workspaces/<convId>, 与对应历史对话共享同一份文件;
 // 改动后调用 WorkFileService 的缓存失效 + 刷新 ChatViewModel.workspaceFiles, 回到对话立即可见。
 import { router, promptAction } from '@kit.ArkUI';
@@ -210,7 +210,7 @@ struct WorkspaceManagerPage {
   private buildSpacesView() {
     Column() {
       if (this.spaces.length === 0) {
-        this.buildEmptyState($r('sys.symbol.folder'), '暂无资料')
+        this.buildEmptyState($r('sys.symbol.folder'), '暂无文件')
       } else {
         List({ scroller: this.spaceScroller }) {
           ForEach(this.spaces, (space: WorkspaceSpaceItem) => {
@@ -325,7 +325,7 @@ struct WorkspaceManagerPage {
 
       if (this.visibleEntries.length === 0) {
         if (this.currentDir === '') {
-          this.buildEmptyState($r('sys.symbol.folder'), '暂无资料')
+          this.buildEmptyState($r('sys.symbol.folder'), '暂无文件')
         } else {
           this.buildEmptyState($r('sys.symbol.folder'), '空文件夹')
         }
@@ -748,9 +748,9 @@ struct WorkspaceManagerPage {
 
   private headerTitle(): string {
     if (this.viewMode === 'files') {
-      return this.currentTitle !== '' ? this.currentTitle : '工作区资料';
+      return this.currentTitle !== '' ? this.currentTitle : '工作区文件';
     }
-    return '资料管理';
+    return '文件管理';
   }
 
   private openSpace(space: WorkspaceSpaceItem): void {
@@ -916,7 +916,7 @@ struct WorkspaceManagerPage {
     this.loadSpaces();
   }
 
-  // 通知聊天页: 当前会话的工作区列表重新读盘; 历史对话与资料管理页始终共享同一份文件
+  // 通知聊天页: 当前会话的工作区列表重新读盘; 历史对话与文件管理页始终共享同一份文件
   private notifyWorkspaceChanged(): void {
     if (this.vm !== null) {
       this.vm.refreshWorkspace(true);

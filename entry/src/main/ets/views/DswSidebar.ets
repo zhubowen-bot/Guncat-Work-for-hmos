@@ -101,12 +101,12 @@ export struct DswSidebar {
           this.onNewConversation();
         })
 
-        // 资料管理: 浏览 / 清理所有历史对话工作区里的文件
+        // 文件管理: 浏览 / 清理所有历史对话工作区里的文件
         Row({ space: 8 }) {
           SymbolGlyph($r('sys.symbol.folder'))
             .fontSize(15)
             .fontColor([$r('app.color.text_secondary')])
-          Text('资料管理')
+          Text('文件管理')
             .fontSize(13)
             .fontColor($r('app.color.text_secondary'))
             .maxLines(1)
