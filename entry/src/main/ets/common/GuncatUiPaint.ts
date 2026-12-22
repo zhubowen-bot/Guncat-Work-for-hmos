@@ -106,6 +106,24 @@ export class UiPoint {
   }
 }
 
+// 图表文字标签的定位框(全部按 vp)
+export class UiLabelBox {
+  x: number = 0;
+  y: number = 0;
+  w: number = 0;
+  h: number = 0;
+  // 'start' | 'center' | 'end': 标签在框内的水平对齐方式
+  align: string = 'center';
+
+  constructor(x: number, y: number, w: number, h: number, align: string) {
+    this.x = x;
+    this.y = y;
+    this.w = w;
+    this.h = h;
+    this.align = align;
+  }
+}
+
 // 数值轴: 把 [min,max] 映射到像素, 并给出"好看的"刻度
 export class UiScale {
   min: number = 0;
@@ -445,6 +463,47 @@ export class UiChartGeom {
       let x: number = c + radius * Math.cos(angle);
       let y: number = c + radius * Math.sin(angle);
       out.push('M' + UiChartGeom.n(c) + ' ' + UiChartGeom.n(c) + ' L' + UiChartGeom.n(x) + ' ' + UiChartGeom.n(y));
+    }
+    return out;
+  }
+
+  // 雷达各轴标签的定位框: 贴着对应顶点外侧摆放(左/右两侧按边缘对齐, 上/下居中),
+  // 避免把全部维度名挤在图表下方一排、看不出哪个名字对应哪条轴。
+  static radarLabelBoxes(count: number, radius: number, size: number, gap: number,
+    boxW: number, boxH: number): UiLabelBox[] {
+    let out: UiLabelBox[] = [];
+    if (count <= 0) {
+      return out;
+    }
+    let box: number = size > 0 ? size : UiChartGeom.RADAR_SIZE;
+    let c: number = box / 2;
+    for (let i: number = 0; i < count; i++) {
+      let angle: number = (i / count) * Math.PI * 2 - Math.PI / 2;
+      let cos: number = Math.cos(angle);
+      let sin: number = Math.sin(angle);
+      let vx: number = c + radius * cos;
+      let vy: number = c + radius * sin;
+      let x: number = 0;
+      let y: number = 0;
+      let align: string = 'center';
+      if (cos > 0.25) {
+        align = 'start';
+        x = vx + gap;
+        y = vy - boxH / 2;
+      } else if (cos < -0.25) {
+        align = 'end';
+        x = vx - gap - boxW;
+        y = vy - boxH / 2;
+      } else if (sin < 0) {
+        align = 'center';
+        x = vx - boxW / 2;
+        y = vy - gap - boxH;
+      } else {
+        align = 'center';
+        x = vx - boxW / 2;
+        y = vy + gap;
+      }
+      out.push(new UiLabelBox(x, y, boxW, boxH, align));
     }
     return out;
   }

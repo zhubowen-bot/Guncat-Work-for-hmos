@@ -9,6 +9,7 @@
 import {
   UiPoint,
   UiBox,
+  UiLabelBox,
   UiChartGeom,
   UiPalette,
   UiNum,
@@ -85,8 +86,6 @@ export struct GuncatUiLegend {
             Text(name)
               .fontSize(11)
               .fontColor($r('app.color.text_secondary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
           }
           .margin({ right: 12, bottom: 4 })
         }, (name: string, i: number) => 'lh' + i.toString() + name)
@@ -106,8 +105,6 @@ export struct GuncatUiLegend {
       Text(name)
         .fontSize(11)
         .fontColor($r('app.color.text_secondary'))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
     }
     .width('100%')
@@ -150,8 +147,6 @@ export struct GuncatUiBarChart {
             Text(label)
               .fontSize(10)
               .fontColor($r('app.color.text_tertiary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
               .textAlign(TextAlign.Center)
           }
@@ -439,7 +434,7 @@ export struct GuncatUiPieChart {
 
   build() {
     Column({ space: 10 }) {
-      Row({ space: 14 }) {
+      Column() {
         Stack() {
           Shape() {
             ForEach(this.ratios(), (ratio: number, i: number) => {
@@ -481,35 +476,36 @@ export struct GuncatUiPieChart {
         .constraintSize({ minWidth: GuncatUiPieChart.BOX, minHeight: GuncatUiPieChart.BOX })
         .flexShrink(0)
         .clip(false)
-
-        Column({ space: 6 }) {
-          ForEach(this.labels, (label: string, i: number) => {
-            Row({ space: 6 }) {
-              Row()
-                .width(8)
-                .height(8)
-                .constraintSize({ minWidth: 8, minHeight: 8 })
-                .flexShrink(0)
-                .borderRadius(4)
-                .backgroundColor(UiPalette.category(i))
-              Text(label)
-                .fontSize(11)
-                .fontColor($r('app.color.text_primary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-              Text(this.valueText(i))
-                .fontSize(11)
-                .fontColor($r('app.color.text_secondary'))
-            }
-            .width('100%')
-          }, (label: string, i: number) => 'pl' + i.toString() + label)
-        }
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
-      .alignItems(VerticalAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+
+      Column({ space: 6 }) {
+        ForEach(this.labels, (label: string, i: number) => {
+          Row({ space: 6 }) {
+            Row()
+              .width(8)
+              .height(8)
+              .constraintSize({ minWidth: 8, minHeight: 8 })
+              .flexShrink(0)
+              .borderRadius(4)
+              .backgroundColor(UiPalette.category(i))
+              .margin({ top: 4 })
+            Text(label)
+              .fontSize(11)
+              .fontColor($r('app.color.text_primary'))
+              .layoutWeight(1)
+            Text(this.valueText(i))
+              .fontSize(11)
+              .fontColor($r('app.color.text_secondary'))
+              .flexShrink(0)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+        }, (label: string, i: number) => 'pl' + i.toString() + label)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -630,8 +626,6 @@ export struct GuncatUiRadialChart {
             Text(label)
               .fontSize(12)
               .fontColor($r('app.color.text_primary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
             Text(UiNum.value(this.valueAt(i)))
               .fontSize(11)
@@ -734,8 +728,13 @@ export struct GuncatUiStackedBar {
 @Component
 export struct GuncatUiRadarChart {
   static readonly BOX: number = 220;
-  static readonly R: number = 84;
+  static readonly CANVAS_W: number = 280;
+  static readonly CANVAS_H: number = 230;
+  static readonly R: number = 70;
   static readonly RINGS: number = 4;
+  static readonly LABEL_W: number = 60;
+  static readonly LABEL_H: number = 28;
+  static readonly LABEL_GAP: number = 8;
 
   aboutToAppear(): void {
     GuncatUiChartUnit.ensure();
@@ -748,7 +747,7 @@ export struct GuncatUiRadarChart {
 
   build() {
     Column({ space: 8 }) {
-      Stack() {
+      Stack({ alignContent: Alignment.Center }) {
         Shape() {
           // 与饼图/径向同理: 固定 220vp 的盒子 + 绝对坐标(几何按 vp, 输出时由 UiChartGeom.unit 换算成 px)
           ForEach(UiChartGeom.radarGrid(this.labels.length, GuncatUiRadarChart.R,
@@ -781,23 +780,28 @@ export struct GuncatUiRadarChart {
         }
         .width(GuncatUiRadarChart.BOX)
         .height(GuncatUiRadarChart.BOX)
-      }
-      .width(GuncatUiRadarChart.BOX)
-      .height(GuncatUiRadarChart.BOX)
-      .constraintSize({
-        minWidth: GuncatUiRadarChart.BOX,
-        minHeight: GuncatUiRadarChart.BOX
-      })
 
-      Flex({ wrap: FlexWrap.Wrap }) {
-        ForEach(this.labels, (label: string, i: number) => {
-          Text(label)
-            .fontSize(10)
-            .fontColor($r('app.color.text_tertiary'))
-            .margin({ right: 10, bottom: 4 })
-        }, (label: string, i: number) => 'rl' + i.toString() + label)
+        // 维度名贴着各自顶点摆放, 不再统一堆在图表下方
+        ForEach(this.labelBoxes(), (box: UiLabelBox, i: number) => {
+          Stack({ alignContent: Alignment.Center }) {
+            Text(this.labelAt(i))
+              .fontSize(10)
+              .lineHeight(13)
+              .fontColor($r('app.color.text_tertiary'))
+              .width('100%')
+              .textAlign(this.labelAlign(box.align))
+          }
+          .width(box.w)
+          .height(box.h)
+          .position({ x: this.boxX(box), y: this.boxY(box) })
+        }, (box: UiLabelBox, i: number) => 'rl' + i.toString() + this.labelAt(i))
       }
-      .width('100%')
+      .width(GuncatUiRadarChart.CANVAS_W)
+      .height(GuncatUiRadarChart.CANVAS_H)
+      .constraintSize({
+        minWidth: GuncatUiRadarChart.CANVAS_W,
+        minHeight: GuncatUiRadarChart.CANVAS_H
+      })
 
       if (this.seriesNames.length > 1) {
         GuncatUiLegend({ names: this.seriesNames })
@@ -805,6 +809,34 @@ export struct GuncatUiRadarChart {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+  }
+
+  private labelAt(i: number): string {
+    return i < this.labels.length ? this.labels[i] : '';
+  }
+
+  private labelBoxes(): UiLabelBox[] {
+    return UiChartGeom.radarLabelBoxes(this.labels.length, GuncatUiRadarChart.R,
+      GuncatUiRadarChart.BOX, GuncatUiRadarChart.LABEL_GAP,
+      GuncatUiRadarChart.LABEL_W, GuncatUiRadarChart.LABEL_H);
+  }
+
+  private boxX(box: UiLabelBox): number {
+    return box.x + (GuncatUiRadarChart.CANVAS_W - GuncatUiRadarChart.BOX) / 2;
+  }
+
+  private boxY(box: UiLabelBox): number {
+    return box.y + (GuncatUiRadarChart.CANVAS_H - GuncatUiRadarChart.BOX) / 2;
+  }
+
+  private labelAlign(align: string): TextAlign {
+    if (align === 'start') {
+      return TextAlign.Start;
+    }
+    if (align === 'end') {
+      return TextAlign.End;
+    }
+    return TextAlign.Center;
   }
 }
 
@@ -826,12 +858,11 @@ export struct GuncatUiHorizontalBars {
               .fontSize(11)
               .fontColor($r('app.color.text_secondary'))
               .layoutWeight(1)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
             Text(this.valueText(i))
               .fontSize(11)
               .fontWeight(FontWeight.Medium)
               .fontColor($r('app.color.text_primary'))
+              .flexShrink(0)
           }
           .width('100%')
 

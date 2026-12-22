@@ -372,7 +372,8 @@ export class GuncatUiLibrary {
     out.push(new UiComp('Icon', g9,
       '内置矢量图标。name 取: check, close, add, remove, arrow-right, arrow-left, arrow-up, arrow-down,'
         + ' chart, table, list, search, star, heart, share, download, edit, delete, info, warning,'
-        + ' success, error, clock, calendar, user, home, settings, sparkle, refresh, filter, sort。',
+        + ' success, error, clock, calendar, user, home, settings, sparkle, refresh, filter, sort。'
+        + ' name 只能取上述名称, 禁止用 emoji、Unicode 符号或其他字符充当图标。',
       [s('name', true), sOpt('category')]));
 
     return out;

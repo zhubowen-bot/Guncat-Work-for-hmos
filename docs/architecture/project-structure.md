@@ -17,8 +17,8 @@ entry/src/main/ets/
 │   ├── ChatBubbleView.ets          # 聊天气泡（含深度思考条 / 工具步骤时间线 / WorkStepFormat）
 │   ├── WorkTurnView.ets            # Agent 模式时间线的单轮渲染（思考→工具→正文，无头像）
 │   ├── GuncatUiView.ets            # 交互模式渲染器：把 guncat-ui lang 程序渲染为原生可交互组件
-│   ├── GuncatUiCharts.ets          # 交互模式图表（柱/折线/面积/横向条/饼环/径向/雷达/堆叠条）
-│   ├── GuncatUiIcons.ets           # 交互模式图标（Unicode 字形，避免 SymbolGlyph 名字缺失时静默空白）
+│   ├── GuncatUiCharts.ets          # 交互模式图表（柱/折线/面积/横向条/饼环/径向/雷达/堆叠条，标签完整换行不截断）
+│   ├── GuncatUiIcons.ets           # 交互模式图标（HarmonyOS 系统 SymbolGlyph 单色矢量图标，无底托，禁止 emoji）
 │   ├── WorkspaceBar.ets            # Agent 模式工作区面板（文件列表/上传/导出/清空）
 │   ├── WorkArtifactsCard.ets       # 任务产物卡片（行级 diff、预览/分享）
 │   ├── DetailsPanelView.ets        # 宽屏右侧详情：本轮统计、目标、工作区文件

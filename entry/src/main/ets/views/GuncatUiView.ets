@@ -641,8 +641,6 @@ export struct GuncatUiView {
             .borderRadius(999)
             .backgroundColor($r('app.color.surface_secondary'))
             .margin({ right: 6, bottom: 6 })
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
             .copyOption(CopyOptions.LocalDevice)
         }, (row: string, i: number) => 'src' + i.toString())
       }
@@ -1172,8 +1170,6 @@ export struct GuncatUiView {
             Text(UiNode.objStr(this.liveRow(el, 'images', i), 'alt', ''))
               .fontSize(10)
               .fontColor($r('app.color.text_tertiary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
               .width('100%')
               .margin({ top: 4 })
               .copyOption(CopyOptions.LocalDevice)
@@ -1465,8 +1461,6 @@ export struct GuncatUiView {
                 .fontColor($r('app.color.brand'))
                 .layoutWeight(1)
                 .padding({ left: 10, right: 10, top: 8, bottom: 8 })
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .textAlign(this.colAlign(col))
                 .copyOption(CopyOptions.LocalDevice)
             }, (col: UiElement, ci: number) => 'th' + ci.toString())
@@ -1482,8 +1476,6 @@ export struct GuncatUiView {
                   .fontColor($r('app.color.text_primary'))
                   .layoutWeight(1)
                   .padding({ left: 10, right: 10, top: 7, bottom: 7 })
-                  .maxLines(3)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .textAlign(this.colAlignAt(el, ci))
                   .copyOption(CopyOptions.LocalDevice)
               }, (cell: string, ci: number) => 'tc' + ri.toString() + '_' + ci.toString())
@@ -1832,7 +1824,8 @@ export struct GuncatUiView {
       GuncatUiIconBadge({
         name: UiNode.element(this.live(el), 'icon') === null ? 'dot'
           : UiNode.str(UiNode.element(this.live(el), 'icon') as UiElement, 'name', 'dot'),
-        badgeSize: 30
+        badgeSize: 20,
+        color: $r('app.color.brand')
       })
       Column({ space: 2 }) {
         Text(UiNode.str(this.live(el), 'title', ''))
@@ -1840,16 +1833,12 @@ export struct GuncatUiView {
           .fontWeight(UiNode.bool(this.live(el), 'bold', false) ? FontWeight.Bold : FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
           .width('100%')
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .copyOption(CopyOptions.LocalDevice)
         if (UiNode.has(this.live(el), 'subtitle')) {
           Text(UiNode.str(this.live(el), 'subtitle', ''))
             .fontSize(11)
             .fontColor($r('app.color.text_secondary'))
             .width('100%')
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
             .copyOption(CopyOptions.LocalDevice)
         }
       }
@@ -1891,16 +1880,12 @@ export struct GuncatUiView {
           .fontWeight(UiNode.bool(this.live(el), 'bold', false) ? FontWeight.Bold : FontWeight.Medium)
           .fontColor($r('app.color.text_primary'))
           .width('100%')
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
           .copyOption(CopyOptions.LocalDevice)
         if (UiNode.has(this.live(el), 'subtitle')) {
           Text(UiNode.str(this.live(el), 'subtitle', ''))
             .fontSize(11)
             .fontColor($r('app.color.text_secondary'))
             .width('100%')
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
             .copyOption(CopyOptions.LocalDevice)
         }
       }
@@ -1914,41 +1899,47 @@ export struct GuncatUiView {
 
   @Builder
   buildMetric(el: UiElement) {
-    Row({ space: 8 }) {
-      Text(UiNode.str(this.live(el), 'value', ''))
-        .fontSize(17)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('app.color.text_primary'))
-        .copyOption(CopyOptions.LocalDevice)
-      if (UiNode.has(this.live(el), 'previousValue')) {
-        Text(UiNode.str(this.live(el), 'previousValue', ''))
-          .fontSize(12)
-          .fontColor($r('app.color.text_tertiary'))
-          .decoration({ type: TextDecorationType.LineThrough, color: $r('app.color.text_tertiary') })
+    Column({ space: 3 }) {
+      Row({ space: 8 }) {
+        Text(UiNode.str(this.live(el), 'value', ''))
+          .fontSize(17)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
           .copyOption(CopyOptions.LocalDevice)
+        if (UiNode.has(this.live(el), 'previousValue')) {
+          Text(UiNode.str(this.live(el), 'previousValue', ''))
+            .fontSize(12)
+            .fontColor($r('app.color.text_tertiary'))
+            .decoration({ type: TextDecorationType.LineThrough, color: $r('app.color.text_tertiary') })
+            .copyOption(CopyOptions.LocalDevice)
+        }
+        if (this.trendText(el) !== '') {
+          Row({ space: 2 }) {
+            SymbolGlyph(this.trendUp(el) ? $r('sys.symbol.arrow_up') : $r('sys.symbol.arrow_down'))
+              .fontSize(9)
+              .fontColor([this.trendUp(el) ? '#12805A' : '#B4372F'])
+            Text(this.trendText(el))
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.trendUp(el) ? '#12805A' : '#B4372F')
+              .copyOption(CopyOptions.LocalDevice)
+          }
+          .alignItems(VerticalAlign.Center)
+        }
       }
-      if (this.trendText(el) !== '') {
-        Text(this.trendText(el))
-          .fontSize(11)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.trendUp(el) ? '#12805A' : '#B4372F')
-          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .borderRadius(6)
-          .backgroundColor(this.trendUp(el) ? '#E3F7EC' : '#FDE8E6')
-          .copyOption(CopyOptions.LocalDevice)
-      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
       if (UiNode.has(this.live(el), 'subtext')) {
         Text(UiNode.str(this.live(el), 'subtext', ''))
           .fontSize(11)
           .fontColor($r('app.color.text_secondary'))
-          .layoutWeight(1)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
           .copyOption(CopyOptions.LocalDevice)
       }
     }
     .width('100%')
-    .alignItems(VerticalAlign.Center)
+    .alignItems(HorizontalAlign.Start)
   }
 
   private trendText(el: UiElement): string {
@@ -1960,8 +1951,7 @@ export struct GuncatUiView {
     if (value === 0) {
       return '';
     }
-    let dir: string = UiNode.objStr(trend, 'direction', 'up');
-    return (dir === 'down' ? '▼ ' : '▲ ') + UiNum.trim(Math.abs(value)) + '%';
+    return UiNum.trim(Math.abs(value)) + '%';
   }
 
   private trendUp(el: UiElement): boolean {
@@ -2503,8 +2493,6 @@ export struct GuncatUiView {
             .fontSize(12)
             .fontColor($r('app.color.text_secondary'))
             .layoutWeight(1)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
             .copyOption(CopyOptions.LocalDevice)
         } else {
           Blank()

@@ -2225,6 +2225,16 @@ console.log('[图表几何与数值格式]');
   // 自定义盒尺寸: 圆心应在盒中心
   const radarSmall = UiChartGeom.radarGrid(4, 40, 1, 100);
   check('雷达改用自定义盒尺寸', radarSmall.length === 1 && radarSmall[0].indexOf('Z') > 0);
+  // 雷达维度标签贴在各自顶点外侧: 顶部居中、右侧左对齐、左侧右对齐, 不再全部堆在图表下方
+  const labelBoxes = UiChartGeom.radarLabelBoxes(6, 70, 220, 8, 60, 28);
+  check('雷达标签框数量与维度一致', labelBoxes.length === 6);
+  check('雷达顶部标签居中', labelBoxes[0].align === 'center' &&
+    Math.abs(labelBoxes[0].x - 80) < 0.01 && labelBoxes[0].y < 40);
+  check('雷达右上标签在顶点右侧左对齐', labelBoxes[1].align === 'start' &&
+    labelBoxes[1].x > 110 + 70 * 0.866);
+  check('雷达左上标签在顶点左侧右对齐', labelBoxes[5].align === 'end' &&
+    labelBoxes[5].x + labelBoxes[5].w < 110 - 70 * 0.866);
+  check('空维度不生成标签框', UiChartGeom.radarLabelBoxes(0, 70, 220, 8, 60, 28).length === 0);
 
   // 单位换算: Path.commands 用 px, 几何按 vp 计算 → 序列化时乘 unit(= vp2px(1))
   // 真机事故: 不换算时饼图只有 1/3 大小、径向图的描边比半径还粗(变成实心色块)。
@@ -2258,6 +2268,8 @@ console.log('[组件库与提示词]');
   // 名字写错会让整组从提示词里消失(实际踩过: '列表' vs '列表与追问' → ListBlock/ListItem 不在清单里)。
   const libPrompt = GuncatUiLibrary.promptSection();
   const missingGroups = GuncatUiLibrary.GROUP_ORDER.filter((g) => libPrompt.indexOf('### ' + g) < 0);
+  check('Icon 清单禁止用 emoji/Unicode 充图标',
+    libPrompt.indexOf('禁止用 emoji') >= 0);
   check('组件清单覆盖所有分组(分组名与 definitions 逐字一致)',
     missingGroups.length === 0 && GuncatUiLibrary.GROUP_ORDER.every((g) => libPrompt.indexOf('### ' + g) >= 0));
   check('组件清单收录列表类组件(修好分组名后 ListBlock/ListItem 必须可见)',

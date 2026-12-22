@@ -21,36 +21,34 @@ export struct GuncatUiChevron {
   }
 }
 
-// 圆形图标底托(图标 + 浅色圆底)。
+// 图标位(无底色)。
 //
-// 单独抽成一个组件是为了把"固定尺寸"这件事锁死: `Stack` 单子节点天然居中, 再加
-// flexShrink(0) 与 minWidth/minHeight 双重约束, 避免上面的挤压问题。
+// 图标直接落在卡片/页面底色上, 不加任何圆形或纯色底托; 这里只负责固定尺寸与防挤压
+// (flexShrink(0) + minWidth/minHeight), 避免 Row 布局时被压到 0 宽而与相邻文本重叠。
 @Component
 export struct GuncatUiIconBadge {
   @Prop name: string = 'dot';
   // 不能叫 size: CustomComponent 已内置 size(value: SizeOptions)
-  @Prop badgeSize: number = 30;
-  @Prop color: string = '#4176E6';
-  @Prop bg: string = '#E4EDFD';
+  @Prop badgeSize: number = 20;
+  @Prop color: ResourceColor = '#4176E6';
 
   build() {
-    Stack() {
-      GuncatUiIcon({ name: this.name, iconSize: this.badgeSize * 0.5, color: this.color })
+    Row() {
+      GuncatUiIcon({ name: this.name, iconSize: this.badgeSize, color: this.color })
     }
     .width(this.badgeSize)
     .height(this.badgeSize)
     .constraintSize({ minWidth: this.badgeSize, minHeight: this.badgeSize })
     .flexShrink(0)
-    .borderRadius(this.badgeSize / 2)
-    .backgroundColor(this.bg)
+    .justifyContent(FlexAlign.Center)
   }
 }
 
 // 交互模式 (Intelligent UI) 图标。
 //
-// 用 Unicode 字形而不是系统 SymbolGlyph: SymbolGlyph 的名字在不同 ROM 上可用集合不一致,
-// 图标缺失时会渲染成空白(静默失败), 而字形在所有设备上都稳定。
-// 名字取自组件清单里 `Icon(name)` 的取值域, 未知名字退回一个中性圆点。
+// 使用 HarmonyOS 系统自带 SymbolGlyph 矢量图标: 单色、无底托、不依赖 emoji 或 Unicode 字形。
+// 名字取自组件清单里 `Icon(name)` 的取值域; 未知名字(包括模型误传的 emoji/字符)统一退回中性圆点,
+// 绝不会把原字符当图标渲染出来。
 @Component
 export struct GuncatUiIcon {
   @Prop name: string = 'dot';
@@ -61,177 +59,186 @@ export struct GuncatUiIcon {
   @Prop color: ResourceColor = '#8F8F8F';
 
   build() {
-    Text(GuncatUiIcon.glyph(this.name))
+    SymbolGlyph(GuncatUiIcon.symbol(this.name))
       .fontSize(this.iconSize)
-      .fontColor(this.color)
-      .fontWeight(FontWeight.Medium)
-      .textAlign(TextAlign.Center)
-      .includeFontPadding(false)
+      .fontColor([this.color])
       // 同 GuncatUiChevron: 图标在 Row 里绝不能被挤压(挤压会让它和相邻文本重叠)
       .flexShrink(0)
       .constraintSize({ minWidth: this.iconSize, minHeight: this.iconSize })
   }
 
-  static glyph(name: string): string {
-    if (name === 'check' || name === 'success' || name === 'done') {
-      return '✓';
+  // 名称 → 系统符号资源。只使用 SDK sysResource 中确实存在的符号, 避免缺失时静默空白。
+  static symbol(name: string): Resource {
+    switch (name) {
+      case 'check':
+        return $r('sys.symbol.checkmark');
+      case 'success':
+      case 'done':
+        return $r('sys.symbol.checkmark_circle_fill');
+      case 'close':
+        return $r('sys.symbol.xmark');
+      case 'error':
+        return $r('sys.symbol.xmark_circle_fill');
+      case 'delete':
+        return $r('sys.symbol.trash');
+      case 'add':
+      case 'plus':
+        return $r('sys.symbol.plus');
+      case 'remove':
+      case 'minus':
+        return $r('sys.symbol.minus');
+      case 'arrow-right':
+      case 'next':
+        return $r('sys.symbol.arrow_right');
+      case 'arrow-left':
+      case 'back':
+        return $r('sys.symbol.arrow_left');
+      case 'arrow-up':
+      case 'up':
+      case 'trend-up':
+        return $r('sys.symbol.arrow_up');
+      case 'arrow-down':
+      case 'down':
+      case 'trend-down':
+        return $r('sys.symbol.arrow_down');
+      case 'chevron-up':
+      case 'collapse':
+        return $r('sys.symbol.chevron_up');
+      case 'chevron-down':
+      case 'expand':
+        return $r('sys.symbol.chevron_down');
+      case 'chart':
+      case 'bar':
+      case 'bar-chart':
+        return $r('sys.symbol.histogram');
+      case 'line-chart':
+      case 'trend':
+        return $r('sys.symbol.data_line');
+      case 'pie':
+      case 'pie-chart':
+        return $r('sys.symbol.data_proportion');
+      case 'table':
+      case 'grid':
+        return $r('sys.symbol.grid');
+      case 'list':
+        return $r('sys.symbol.list_bullet');
+      case 'search':
+      case 'find':
+        return $r('sys.symbol.magnifyingglass');
+      case 'star':
+      case 'favorite':
+        return $r('sys.symbol.star');
+      case 'heart':
+      case 'like':
+        return $r('sys.symbol.heart');
+      case 'share':
+        return $r('sys.symbol.share');
+      case 'download':
+      case 'save':
+        return $r('sys.symbol.download');
+      case 'edit':
+      case 'write':
+        return $r('sys.symbol.square_and_pencil');
+      case 'info':
+      case 'note':
+        return $r('sys.symbol.info_circle');
+      case 'warning':
+      case 'alert':
+        return $r('sys.symbol.exclamationmark_triangle_fill');
+      case 'clock':
+      case 'time':
+        return $r('sys.symbol.clock');
+      case 'calendar':
+      case 'date':
+        return $r('sys.symbol.calendar');
+      case 'user':
+      case 'person':
+      case 'people':
+        return $r('sys.symbol.person');
+      case 'home':
+        return $r('sys.symbol.house');
+      case 'settings':
+      case 'config':
+        return $r('sys.symbol.gearshape');
+      case 'sparkle':
+      case 'ai':
+      case 'magic':
+        return $r('sys.symbol.wand_and_stars');
+      case 'refresh':
+      case 'reload':
+      case 'sync':
+        return $r('sys.symbol.arrow_clockwise');
+      case 'filter':
+        return $r('sys.symbol.funnel');
+      case 'sort':
+      case 'order':
+        return $r('sys.symbol.sort');
+      case 'money':
+      case 'price':
+      case 'cost':
+        return $r('sys.symbol.yuansign_circle');
+      case 'tag':
+        return $r('sys.symbol.label');
+      case 'flag':
+        return $r('sys.symbol.flag');
+      case 'target':
+      case 'goal':
+        return $r('sys.symbol.dart_target');
+      case 'file':
+      case 'document':
+        return $r('sys.symbol.doc_text');
+      case 'folder':
+      case 'dir':
+        return $r('sys.symbol.folder');
+      case 'book':
+      case 'read':
+        return $r('sys.symbol.book');
+      case 'mail':
+      case 'email':
+        return $r('sys.symbol.envelope');
+      case 'phone':
+      case 'call':
+        return $r('sys.symbol.phone');
+      case 'globe':
+      case 'web':
+        return $r('sys.symbol.compass');
+      case 'link':
+        return $r('sys.symbol.link');
+      case 'location':
+      case 'place':
+      case 'map':
+        return $r('sys.symbol.map');
+      case 'image':
+      case 'photo':
+      case 'picture':
+        return $r('sys.symbol.picture');
+      case 'play':
+        return $r('sys.symbol.play');
+      case 'pause':
+        return $r('sys.symbol.pause');
+      case 'lock':
+      case 'secure':
+        return $r('sys.symbol.lock');
+      case 'code':
+        return $r('sys.symbol.code');
+      case 'cart':
+      case 'buy':
+        return $r('sys.symbol.cart');
+      case 'box':
+      case 'package':
+      case 'product':
+        return $r('sys.symbol.archivebox');
+      case 'idea':
+      case 'bulb':
+      case 'insight':
+        return $r('sys.symbol.lightbulb');
+      case 'question':
+      case 'help':
+        return $r('sys.symbol.questionmark_circle');
+      case 'dot':
+      case 'point':
+      default:
+        return $r('sys.symbol.dot');
     }
-    if (name === 'close' || name === 'error' || name === 'delete') {
-      return '✕';
-    }
-    if (name === 'add' || name === 'plus') {
-      return '＋';
-    }
-    if (name === 'remove' || name === 'minus') {
-      return '－';
-    }
-    if (name === 'arrow-right' || name === 'next') {
-      return '→';
-    }
-    if (name === 'arrow-left' || name === 'back') {
-      return '←';
-    }
-    if (name === 'arrow-up' || name === 'up' || name === 'trend-up') {
-      return '↑';
-    }
-    if (name === 'arrow-down' || name === 'down' || name === 'trend-down') {
-      return '↓';
-    }
-    if (name === 'chevron-up' || name === 'collapse') {
-      return '⌃';
-    }
-    if (name === 'chevron-down' || name === 'expand') {
-      return '⌄';
-    }
-    if (name === 'chart' || name === 'bar' || name === 'bar-chart') {
-      return '▮';
-    }
-    if (name === 'line-chart' || name === 'trend') {
-      return '◺';
-    }
-    if (name === 'pie' || name === 'pie-chart') {
-      return '◔';
-    }
-    if (name === 'table' || name === 'grid') {
-      return '▦';
-    }
-    if (name === 'list') {
-      return '☰';
-    }
-    if (name === 'search' || name === 'find') {
-      return '⌕';
-    }
-    if (name === 'star' || name === 'favorite') {
-      return '★';
-    }
-    if (name === 'heart' || name === 'like') {
-      return '♥';
-    }
-    if (name === 'share') {
-      return '↗';
-    }
-    if (name === 'download' || name === 'save') {
-      return '⤓';
-    }
-    if (name === 'edit' || name === 'write') {
-      return '✎';
-    }
-    if (name === 'info' || name === 'note') {
-      return 'ⓘ';
-    }
-    if (name === 'warning' || name === 'alert') {
-      return '⚠';
-    }
-    if (name === 'clock' || name === 'time') {
-      return '◷';
-    }
-    if (name === 'calendar' || name === 'date') {
-      return '▤';
-    }
-    if (name === 'user' || name === 'person' || name === 'people') {
-      return '◯';
-    }
-    if (name === 'home') {
-      return '⌂';
-    }
-    if (name === 'settings' || name === 'config') {
-      return '⚙';
-    }
-    if (name === 'sparkle' || name === 'ai' || name === 'magic') {
-      return '✦';
-    }
-    if (name === 'refresh' || name === 'reload' || name === 'sync') {
-      return '↻';
-    }
-    if (name === 'filter') {
-      return '⧩';
-    }
-    if (name === 'sort' || name === 'order') {
-      return '⇅';
-    }
-    if (name === 'money' || name === 'price' || name === 'cost') {
-      return '¥';
-    }
-    if (name === 'tag') {
-      return '⬢';
-    }
-    if (name === 'flag') {
-      return '⚑';
-    }
-    if (name === 'target' || name === 'goal') {
-      return '◎';
-    }
-    if (name === 'file' || name === 'document') {
-      return '▤';
-    }
-    if (name === 'folder' || name === 'dir') {
-      return '▰';
-    }
-    if (name === 'book' || name === 'read') {
-      return '▭';
-    }
-    if (name === 'mail' || name === 'email') {
-      return '✉';
-    }
-    if (name === 'phone' || name === 'call') {
-      return '☎';
-    }
-    if (name === 'globe' || name === 'web' || name === 'link') {
-      return '⊕';
-    }
-    if (name === 'location' || name === 'place' || name === 'map') {
-      return '◉';
-    }
-    if (name === 'image' || name === 'photo' || name === 'picture') {
-      return '▣';
-    }
-    if (name === 'play') {
-      return '▶';
-    }
-    if (name === 'pause') {
-      return '❙❙';
-    }
-    if (name === 'lock' || name === 'secure') {
-      return '▣';
-    }
-    if (name === 'code') {
-      return '◇';
-    }
-    if (name === 'cart' || name === 'buy') {
-      return '▤';
-    }
-    if (name === 'box' || name === 'package' || name === 'product') {
-      return '▢';
-    }
-    if (name === 'idea' || name === 'bulb' || name === 'insight') {
-      return '✦';
-    }
-    if (name === 'question' || name === 'help') {
-      return '？';
-    }
-    if (name === 'dot' || name === 'point') {
-      return '·';
-    }
-    return '·';
   }
 }
