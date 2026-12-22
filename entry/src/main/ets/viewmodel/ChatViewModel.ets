@@ -20,6 +20,7 @@ import { ToolScheduler, ScheduledGroup } from '../common/ToolScheduler';
 import { RepeatDetector } from '../common/RepeatDetector';
 import { LoopDecisions } from '../common/LoopDecisions';
 import { CompactionRetention, RetainedUserRequirement } from '../common/CompactionRetention';
+import { ShellCommandPolicy } from '../common/ShellCommandPolicy';
 import { WorkLoopStateMachine } from '../common/WorkLoopStateMachine';
 import { WorkLoopPlanner, WorkLoopTurnInfo, WorkLoopStep } from '../common/WorkLoopPlanner';
 import { WorkLoopStepInfoBuilder } from '../common/WorkLoopStepInfoBuilder';
@@ -2867,9 +2868,7 @@ export class ChatViewModel {
         let reminders: string[] = [];
         let parallelFlags: boolean[] = [];
         for (let f: number = 0; f < turn.toolCalls.length; f++) {
-          let toolName: string = turn.toolCalls[f].name;
-          parallelFlags.push(WorkFileService.isReadOnlyTool(toolName) ||
-            (Constants.WORK_ALLOW_PARALLEL_SUBAGENTS && WorkFileService.isParallelSafeTool(toolName)));
+          parallelFlags.push(this.isParallelizableToolCall(turn.toolCalls[f]));
         }
         let groups: ScheduledGroup[] = ToolScheduler.schedule(
           parallelFlags, Constants.WORK_MAX_PARALLEL_TOOLS, Constants.WORK_ALLOW_PARALLEL_TOOLS);
@@ -3596,9 +3595,7 @@ if (this.abortSignal.aborted) {
         let reminders: string[] = [];
         let parallelFlags: boolean[] = [];
         for (let f: number = 0; f < turn.toolCalls.length; f++) {
-          let toolName: string = turn.toolCalls[f].name;
-          parallelFlags.push(WorkFileService.isReadOnlyTool(toolName) ||
-            (Constants.WORK_ALLOW_PARALLEL_SUBAGENTS && WorkFileService.isParallelSafeTool(toolName)));
+          parallelFlags.push(this.isParallelizableToolCall(turn.toolCalls[f]));
         }
         let groups: ScheduledGroup[] = ToolScheduler.schedule(
           parallelFlags, Constants.WORK_MAX_PARALLEL_TOOLS, Constants.WORK_ALLOW_PARALLEL_TOOLS);
@@ -4030,6 +4027,21 @@ if (this.abortSignal.aborted) {
       return chars * this.lastWorkPromptTokens / this.lastWorkPromptChars;
     }
     return chars / 2;
+  }
+
+  // 工具调用能否进入「连续只读/并行安全」并发组: 文件类只读工具、并行安全工具,
+  // 以及经静态判定确认只读的 shell 命令(对齐 Codex 的只读命令分类)。
+  private isParallelizableToolCall(call: ToolCallRecord): boolean {
+    if (WorkFileService.isReadOnlyTool(call.name)) {
+      return true;
+    }
+    if (Constants.WORK_ALLOW_PARALLEL_SUBAGENTS && WorkFileService.isParallelSafeTool(call.name)) {
+      return true;
+    }
+    if (call.name === Constants.WORK_SHELL_TOOL_NAME) {
+      return ShellCommandPolicy.isReadOnly(shellCommandOf(call.argsJson));
+    }
+    return false;
   }
 
   // 工具结果送回模型前的最后一步处理: 溢出暂存 + 头尾保留式截断(对齐 DeepSeek Harness
@@ -4699,6 +4711,25 @@ function msgChars(m: LoopMessage): number {
     n += m.toolCalls[c].argsJson.length + m.toolCalls[c].result.length;
   }
   return n;
+}
+
+// 从 shell 工具调用参数里取命令正文; 解析失败返回空串(按写入处理, 串行执行)
+function shellCommandOf(argsJson: string): string {
+  if (argsJson === '') {
+    return '';
+  }
+  try {
+    let parsed: Object = JSON.parse(argsJson);
+    if (typeof parsed === 'object' && parsed !== null && !(parsed instanceof Array)) {
+      let v: Object = (parsed as Record<string, Object>)['command'];
+      if (typeof v === 'string') {
+        return v as string;
+      }
+    }
+  } catch (e) {
+    return '';
+  }
+  return '';
 }
 
 // 第一级压缩(无模型参与): 把 [from, to) 范围内过长的工具结果替换为头尾节选 +

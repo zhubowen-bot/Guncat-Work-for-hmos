@@ -906,13 +906,30 @@ export class AgentLoopService {
     thinkingEnabled: boolean, reasoningEffort: string, webSearchEnabled: boolean,
     abortSignal: AbortSignal,
     toolOverrides: Record<string, Object>[] | null = null): Promise<string> {
-    let input: LoopMessage[] = messages.slice();
-    input.push(LoopMessage.user(AgentLoopService.COMPACTION_INSTRUCTION));
-    let callbacks: LoopTurnCallbacks = new LoopTurnCallbacks();
-    let turn: LoopTurnResult = await AgentLoopService.runTurnWithRetry(
-      config, input, thinkingEnabled, reasoningEffort, webSearchEnabled, callbacks, abortSignal,
-      true, 2, toolOverrides);
-    return turn.content.trim();
+    let history: LoopMessage[] = messages.slice();
+    let drops: number = 0;
+    while (true) {
+      let input: LoopMessage[] = history.slice();
+      input.push(LoopMessage.user(AgentLoopService.COMPACTION_INSTRUCTION));
+      let callbacks: LoopTurnCallbacks = new LoopTurnCallbacks();
+      try {
+        let turn: LoopTurnResult = await AgentLoopService.runTurnWithRetry(
+          config, input, thinkingEnabled, reasoningEffort, webSearchEnabled, callbacks, abortSignal,
+          true, 2, toolOverrides);
+        return turn.content.trim();
+      } catch (e) {
+        let err: Error = e as Error;
+        let overflow: boolean = err instanceof LoopError && (err as LoopError).isContextOverflow();
+        // 摘要请求自带完整历史前缀, 历史本身已超窗口时它也会超限。对齐 Codex 的压缩重试:
+        // 丢掉最旧的一条非 system 消息后继续压缩(仍由模型产出摘要), 而不是直接回退整条裁剪。
+        if (!overflow || abortSignal.aborted || history.length <= 2 ||
+          drops >= Constants.WORK_COMPACT_OVERFLOW_MAX_DROPS) {
+          throw err;
+        }
+        history.splice(1, 1);
+        drops++;
+      }
+    }
   }
 
   // 会话标题生成(对齐 DeepSeek Harness 的 session-title): 独立小请求, 不带工具,

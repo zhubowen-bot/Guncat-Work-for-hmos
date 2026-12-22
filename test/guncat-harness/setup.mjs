@@ -44,6 +44,7 @@ port('common/ToolRegistry.ts', 'ToolRegistry.ts', []);
 port('common/PromptBuilder.ts', 'PromptBuilder.ts', []);
 port('common/ProjectInstructions.ts', 'ProjectInstructions.ts', []);
 port('common/CompactionRetention.ts', 'CompactionRetention.ts', []);
+port('common/ShellCommandPolicy.ts', 'ShellCommandPolicy.ts', []);
 port('model/PersonalInstruction.ts', 'PersonalInstruction.ts', []);
 port('common/PersonalInstructionPrompt.ts', 'PersonalInstructionPrompt.ts',
   [["from '../model/PersonalInstruction'", "from './PersonalInstruction.ts'"]]);

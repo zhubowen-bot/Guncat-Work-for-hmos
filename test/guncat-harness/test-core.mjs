@@ -11,6 +11,7 @@ import { ToolRegistry, SkillMeta, SkillFileMeta } from './gen/ToolRegistry.ts';
 import { PromptBuilder } from './gen/PromptBuilder.ts';
 import { ProjectInstructionCandidate, ProjectInstructions } from './gen/ProjectInstructions.ts';
 import { CompactionRetention } from './gen/CompactionRetention.ts';
+import { ShellCommandPolicy } from './gen/ShellCommandPolicy.ts';
 import { PersonalInstruction } from './gen/PersonalInstruction.ts';
 import { PersonalInstructionPrompt } from './gen/PersonalInstructionPrompt.ts';
 import { LoopMetrics } from './gen/LoopMetrics.ts';
@@ -3095,6 +3096,33 @@ watchdog wc wget which who whoami xargs xxd yes zcat `;
     withStdinClosed('read x\nprintf "%s" "$x"', 'a\n') === 'read x\nprintf "%s" "$x"');
   check('IecParsing: 空命令同样只加前缀',
     withStdinClosed('', '') === 'if [ -r /dev/null ]; then exec 0</dev/null; fi\n');
+
+  // ===== ShellCommandPolicy: 只读 shell 命令的保守判定(可并发) =====
+  const readOnlyCmds = [
+    'ls', 'ls -la data', 'cat a.txt', 'head -n 20 data.csv', 'tail -5 log.txt',
+    'wc -l a.txt', 'grep -rn "foo" src', 'grep "a|b" file.txt', 'find . -name "*.ts"',
+    'find src -type f -size +1k', 'git status', 'git -C . log --oneline -5',
+    'git diff --stat', 'git branch -a', 'git show HEAD:README.md',
+    'cat a.txt | grep x | wc -l', 'LANG=C sort a.txt', 'sort -n data.txt',
+    'uniq -c sorted.txt', 'echo "a > b"', "echo 'literal $HOME'", 'date +%s',
+    'hostname', 'command -v ls'
+  ];
+  check('ShellCommandPolicy: 只读命令/管道被判为可并发',
+    readOnlyCmds.every((c) => ShellCommandPolicy.isReadOnly(c)));
+  const writeCmds = [
+    '', '   ', 'ls > out.txt', 'ls >> out.txt', 'ls 2>/dev/null', 'cat a.txt | tee b.txt',
+    'ls; cat a.txt', 'ls && cat a.txt', 'ls || cat a.txt', 'ls &', 'echo $(ls)',
+    'echo `ls`', 'echo $HOME', 'echo "$HOME"', 'rm -f x', 'mv a b', 'cp a b', 'touch x',
+    'mkdir d', 'tee f', 'sed -i s/a/b/ f', 'awk "{print > \\"x\\"}" f', 'python3 -c "print(1)"',
+    'sh -c ls', 'find . -delete', 'find . -exec rm {} +', 'find . -fprint out.txt',
+    'sort -o out.txt in.txt', 'sort --output=out.txt in.txt', 'uniq in.txt out.txt',
+    'git commit -m x', 'git checkout main', 'git branch -D feat', 'git tag v1',
+    'git remote add o url', 'git diff --output=x.patch', 'git -c a=b status',
+    '/bin/cat a.txt', './ls', 'date 010100002026', 'hostname newname', 'cat a.txt |',
+    '| cat a.txt', 'cat "unterminated'
+  ];
+  check('ShellCommandPolicy: 写入/不确定命令一律判为不可并发',
+    writeCmds.every((c) => !ShellCommandPolicy.isReadOnly(c)));
 }
 
 console.log('');
