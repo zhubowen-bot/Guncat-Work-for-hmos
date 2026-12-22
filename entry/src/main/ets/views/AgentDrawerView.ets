@@ -263,6 +263,7 @@ export struct AgentDrawerView {
             .height(32)
             .borderRadius(16)
             .objectFit(ImageFit.Cover)
+            .grayscale(this.currentAgentId === agent.id ? 0 : 1)
         }
         Column() {
           Text(agent.name)
