@@ -677,8 +677,17 @@ console.log('[PersonalInstruction]');
   const roundTrip = PersonalInstruction.fromJson(parsed[1].toJson());
   check('toJson/fromJson 往返保留名称与范围',
     roundTrip !== null && roundTrip.name === '表格' && roundTrip.scopes.join(',') === 'work');
+  check('enabled: 旧存档缺 enabled 字段时默认开启',
+    parsed[0].enabled === true && roundTrip !== null && roundTrip.enabled === true);
   check('create: 正文去首尾空白并去重范围',
     PersonalInstruction.create('', '  正文  ', ['work', 'work', ' ']).scopes.join(',') === 'work');
+
+  const disabled = PersonalInstruction.fromJson({
+    id: 'off', name: '关闭项', content: '不要拼进来', scopes: ['interactive'], enabled: false, updatedAt: 1
+  });
+  check('enabled: false 往返保留',
+    disabled !== null && disabled.enabled === false &&
+    PersonalInstruction.fromJson(disabled.toJson()).enabled === false);
 
   const interactiveItem = PersonalInstruction.create('', '永远用中文。', ['interactive']);
   const workItem = PersonalInstruction.create('工作偏好', '每次交付都要附自检清单。', ['work']);
@@ -697,6 +706,15 @@ console.log('[PersonalInstruction]');
   check('scope: 未勾选的引擎 / 未知范围返回空段',
     PersonalInstructionPrompt.section('guncat-3.0-pro', items) === '' &&
     PersonalInstructionPrompt.section('', items) === '');
+
+  const offItem = PersonalInstruction.create('', '关闭后不应生效。', ['work']);
+  offItem.enabled = false;
+  check('enabled: 关闭的条目不拼进提示词',
+    PersonalInstructionPrompt.section('work', [offItem, workItem]).indexOf('关闭后不应生效') === -1 &&
+    PersonalInstructionPrompt.section('work', [offItem, workItem]).indexOf('自检清单') !== -1);
+  check('enabled: 只有关闭条目时返回空段',
+    PersonalInstructionPrompt.section('work', [offItem]) === '' &&
+    PersonalInstructionPrompt.effective('work', [offItem]).length === 0);
 
   check('wrap: 标题 + 一级标题 + 包裹标签',
     workSection.indexOf('# 个性化指令（用户在设置中添加）') === 0 &&

@@ -220,7 +220,8 @@ struct PersonalInstructionEditPage {
         .height(30)
         .padding({ left: 10, right: 10 })
         .borderRadius(15)
-        .backgroundColor(this.previewOn ? $r('app.color.brand_light') : $r('app.color.raised_surface'))
+        .backgroundColor($r('app.color.raised_surface'))
+        .border({ width: 1, color: this.previewOn ? $r('app.color.brand') : Color.Transparent })
         .alignItems(VerticalAlign.Center)
         .onClick((): void => {
           this.previewOn = !this.previewOn;
@@ -551,7 +552,11 @@ struct PersonalInstructionEditPage {
     let scopes: string[] = PersonalInstruction.sortScopesByOrder(this.scopes, this.scopeOrder());
     let item: PersonalInstruction = PersonalInstruction.create(this.name, this.content, scopes);
     if (this.editId !== '') {
-      // 编辑: 保留原 id 与创建身份, 只更新内容和保存时间
+      // 编辑: 保留原 id 与启用状态, 只更新内容和保存时间
+      let existing: PersonalInstruction | null = vm.personalInstructionById(this.editId);
+      if (existing !== null) {
+        item.enabled = existing.enabled;
+      }
       item.id = this.editId;
       item.updatedAt = Date.now();
     }

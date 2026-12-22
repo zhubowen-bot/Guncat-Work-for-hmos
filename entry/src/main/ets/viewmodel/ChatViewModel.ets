@@ -920,6 +920,32 @@ export class ChatViewModel {
     return true;
   }
 
+  // 开启/关闭某一条; 内容与生效范围保持不变, 只切换是否拼进提示词
+  async setPersonalInstructionEnabled(id: string, enabled: boolean): Promise<boolean> {
+    let index: number = PersonalInstruction.indexOfId(this.personalInstructions, id);
+    if (index < 0) {
+      return false;
+    }
+    let current: PersonalInstruction = this.personalInstructions[index];
+    if (current.enabled === enabled) {
+      return true;
+    }
+    let next: PersonalInstruction = new PersonalInstruction();
+    next.id = current.id;
+    next.name = current.name;
+    next.content = current.content;
+    next.scopes = current.scopes.slice();
+    next.updatedAt = current.updatedAt;
+    next.enabled = enabled;
+    this.personalInstructions[index] = next;
+    this.personalInstructions = this.personalInstructions.slice();
+    if (this.context !== null) {
+      await PersonalInstructionStore.save(this.context, this.personalInstructions);
+    }
+    this.notifyUIChange();
+    return true;
+  }
+
   // 聊天引擎列表(排除交互/工作两个虚拟项): 编辑页的「聊天引擎」范围分组用
   chatEngines(): Agent[] {
     let out: Agent[] = [];

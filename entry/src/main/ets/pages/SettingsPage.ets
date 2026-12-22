@@ -228,6 +228,15 @@ struct SettingsPage {
     if (count === 0) {
       return '尚未添加';
     }
+    let enabledCount: number = 0;
+    for (let i: number = 0; i < this.personalInstructions.length; i++) {
+      if (this.personalInstructions[i].enabled) {
+        enabledCount++;
+      }
+    }
+    if (enabledCount < count) {
+      return '共 ' + count.toString() + ' 条 · 已开启 ' + enabledCount.toString() + ' 条';
+    }
     return '共 ' + count.toString() + ' 条 · 自动拼进生效提示词';
   }
 
@@ -237,7 +246,8 @@ struct SettingsPage {
     if (vm === null) {
       return '';
     }
-    return vm.personalScopeSummary(item);
+    let scopeText: string = vm.personalScopeSummary(item);
+    return item.enabled ? scopeText : '已关闭 · ' + scopeText;
   }
 
   // 打开个性化指令编辑页: 空 id = 新建; 编辑页通过模块级会话取本次要编辑的 id
@@ -247,6 +257,49 @@ struct SettingsPage {
     }
     PersonalInstructionEditSession.bind(id);
     router.pushUrl({ url: 'pages/PersonalInstructionEditPage' }).catch((): void => {});
+  }
+
+  // 切换某一条的启用状态: 先乐观更新列表, 落盘失败再回滚
+  private togglePersonalInstruction(item: PersonalInstruction, enabled: boolean): void {
+    let vm: ChatViewModel | null = this.vm;
+    if (vm === null) {
+      return;
+    }
+    let index: number = PersonalInstruction.indexOfId(this.personalInstructions, item.id);
+    if (index < 0) {
+      return;
+    }
+    let previous: PersonalInstruction = new PersonalInstruction();
+    previous.id = item.id;
+    previous.name = item.name;
+    previous.content = item.content;
+    previous.scopes = item.scopes.slice();
+    previous.updatedAt = item.updatedAt;
+    previous.enabled = item.enabled;
+    let next: PersonalInstruction = new PersonalInstruction();
+    next.id = item.id;
+    next.name = item.name;
+    next.content = item.content;
+    next.scopes = item.scopes.slice();
+    next.updatedAt = item.updatedAt;
+    next.enabled = enabled;
+    this.personalInstructions[index] = next;
+    this.personalInstructions = this.personalInstructions.slice();
+    vm.setPersonalInstructionEnabled(item.id, enabled).then((ok: boolean): void => {
+      if (!ok) {
+        let rollbackIndex: number = PersonalInstruction.indexOfId(this.personalInstructions, item.id);
+        if (rollbackIndex >= 0) {
+          this.personalInstructions[rollbackIndex] = previous;
+        }
+        this.personalInstructions = this.personalInstructions.slice();
+      }
+    }).catch((): void => {
+      let rollbackIndex: number = PersonalInstruction.indexOfId(this.personalInstructions, item.id);
+      if (rollbackIndex >= 0) {
+        this.personalInstructions[rollbackIndex] = previous;
+      }
+      this.personalInstructions = this.personalInstructions.slice();
+    });
   }
 
   build() {
@@ -318,7 +371,8 @@ struct SettingsPage {
           .height(32)
           .padding({ left: 12, right: 12 })
           .borderRadius(16)
-          .backgroundColor($r('app.color.brand_light'))
+          .backgroundColor(Color.Transparent)
+          .border({ width: 1, color: $r('app.color.divider') })
           .alignItems(VerticalAlign.Center)
           .onClick((): void => {
             this.openPersonalEditor('');
@@ -1539,7 +1593,8 @@ struct SettingsPage {
       .height(42)
       .padding({ left: 16, right: 16 })
       .borderRadius(21)
-      .backgroundColor($r('app.color.brand_light'))
+      .backgroundColor(Color.Transparent)
+      .border({ width: 1, color: $r('app.color.divider') })
       .alignItems(VerticalAlign.Center)
       .margin({ top: 18 })
       .onClick((): void => {
@@ -1559,7 +1614,7 @@ struct SettingsPage {
   @Builder
   private buildPersonalList() {
     Column() {
-      Text('点击条目编辑指令与生效范围。')
+      Text('用右侧开关启用或停用指令；点击条目编辑内容与生效范围。')
         .fontSize(12)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
@@ -1574,7 +1629,8 @@ struct SettingsPage {
               .margin({ left: 16 })
           }
           this.buildPersonalRow(item)
-        }, (item: PersonalInstruction) => item.id + '|' + item.updatedAt.toString())
+        }, (item: PersonalInstruction) => item.id + '|' + item.updatedAt.toString() + '|' +
+          (item.enabled ? '1' : '0'))
       }
       .width('100%')
       .backgroundColor($r('app.color.surface'))
@@ -1586,7 +1642,7 @@ struct SettingsPage {
     .width('100%')
   }
 
-  // 单条指令: 显示名 / 生效范围 / 正文摘要, 整行点击进入编辑页
+  // 单条指令: 显示名 / 生效范围 / 正文摘要 + 启用开关, 点击文字区域进入编辑页
   @Builder
   private buildPersonalRow(item: PersonalInstruction) {
     Row() {
@@ -1594,13 +1650,13 @@ struct SettingsPage {
         Text(item.displayName())
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
+          .fontColor(item.enabled ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
           .width('100%')
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Text(this.personalScopeText(item))
           .fontSize(11)
-          .fontColor($r('app.color.text_secondary'))
+          .fontColor(item.enabled ? $r('app.color.text_secondary') : $r('app.color.text_tertiary'))
           .width('100%')
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1615,18 +1671,27 @@ struct SettingsPage {
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
+      .onClick((): void => {
+        this.openPersonalEditor(item.id);
+      })
+
+      Toggle({ type: ToggleType.Switch, isOn: item.enabled })
+        .selectedColor($r('app.color.brand'))
+        .margin({ left: 8 })
+        .onChange((enabled: boolean): void => {
+          if (enabled !== item.enabled) {
+            this.togglePersonalInstruction(item, enabled);
+          }
+        })
 
       SymbolGlyph($r('sys.symbol.chevron_right'))
         .fontSize(15)
         .fontColor([$r('app.color.text_quaternary')])
-        .margin({ left: 10 })
+        .margin({ left: 4 })
     }
     .width('100%')
     .padding({ left: 16, right: 16, top: 13, bottom: 13 })
     .alignItems(VerticalAlign.Center)
-    .onClick((): void => {
-      this.openPersonalEditor(item.id);
-    })
   }
 
   // ===== 朗读 =====

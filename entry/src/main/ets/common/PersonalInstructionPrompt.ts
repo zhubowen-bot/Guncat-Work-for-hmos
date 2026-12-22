@@ -40,6 +40,9 @@ export class PersonalInstructionPrompt {
     if (scope === '') {
       return false;
     }
+    if (!item.enabled) {
+      return false;
+    }
     if (item.content.trim() === '') {
       return false;
     }
