@@ -86,7 +86,7 @@ export struct AgentDrawerView {
           Row() {
             SymbolGlyph($r('sys.symbol.square_grid_2x2'))
               .fontSize(16)
-              .fontColor([$r('app.color.text_primary')])
+              .fontColor([$r('app.color.brand')])
             Text('表格提取')
               .fontSize(14)
               .fontColor($r('app.color.text_primary'))
