@@ -66,10 +66,10 @@ export struct AgentDrawerView {
           Row() {
             SymbolGlyph($r('sys.symbol.plus'))
               .fontSize(16)
-              .fontColor([$r('app.color.brand')])
+              .fontColor([$r('app.color.text_primary')])
             Text('新建对话')
               .fontSize(14)
-              .fontColor($r('app.color.brand'))
+              .fontColor($r('app.color.text_primary'))
               .fontWeight(FontWeight.Medium)
               .margin({ left: 10 })
           }
