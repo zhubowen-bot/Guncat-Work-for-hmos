@@ -85,6 +85,10 @@
       "value": "#9AA8B8"
     },
     {
+      "name": "soft_title",
+      "value": "#BFC8D3"
+    },
+    {
       "name": "user_msg",
       "value": "#5686FE"
     },

@@ -268,7 +268,7 @@ export struct AgentDrawerView {
           Text(agent.name)
             .fontSize(14)
             .fontWeight(this.currentAgentId === agent.id ? FontWeight.Medium : FontWeight.Normal)
-            .fontColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.soft_ink'))
+            .fontColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.soft_title'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
