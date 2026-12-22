@@ -97,7 +97,7 @@ export struct AgentDrawerView {
           .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
         }
         .width('100%')
-        .padding({ left: 14, right: 14 })
+        .padding({ left: 28, right: 28 })
         .margin({ top: 10, bottom: 8 })
 
         // 工具: 表格提取
@@ -134,7 +134,7 @@ export struct AgentDrawerView {
           .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
         }
         .width('100%')
-        .padding({ left: 14, right: 14 })
+        .padding({ left: 28, right: 28 })
         .margin({ bottom: 10 })
 
         // Agent引擎分组(独立小节, 置于「聊天模式」标题上方; 小标题与条目样式和聊天模式完全一致)
