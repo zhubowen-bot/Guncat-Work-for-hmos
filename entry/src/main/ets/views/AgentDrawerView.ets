@@ -61,81 +61,50 @@ export struct AgentDrawerView {
         .shadow({ radius: 16, color: '#0C000000', offsetX: 0, offsetY: 2 })
         .alignItems(VerticalAlign.Center)
 
-        // 新建对话
-        // 用包裹 Column 的 padding 实现左右内边距, 避免按钮 width('100%') + margin 溢出
-        // 液态玻璃: 半透明内层 + 均匀细描边 + 柔和投影
+        // 快捷操作列表: 新建对话 / 表格提取, 行与行之间不留间距, 只用细分隔线区隔
         Column() {
-          Column() {
-            Button() {
-              Row() {
-                SymbolGlyph($r('sys.symbol.plus'))
-                  .fontSize(15)
-                  .fontColor([$r('app.color.brand')])
-                Text('新建对话')
-                  .fontSize(14)
-                  .fontColor($r('app.color.brand'))
-                  .fontWeight(FontWeight.Medium)
-                  .margin({ left: 8 })
-              }
-              .width('100%')
-              .height('100%')
-              .justifyContent(FlexAlign.Center)
-            }
-            .width('100%')
-            .height('100%')
-            .borderRadius(18)
-            .backgroundColor($r('app.color.glass_fill'))
-            .onClick(() => {
-              this.onNewConversation();
-            })
+          Row() {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(16)
+              .fontColor([$r('app.color.brand')])
+            Text('新建对话')
+              .fontSize(14)
+              .fontColor($r('app.color.brand'))
+              .fontWeight(FontWeight.Medium)
+              .margin({ left: 10 })
           }
           .width('100%')
-          .height(38)
-          .padding(1)
-          .borderRadius(19)
-          .backgroundColor($r('app.color.glass_stroke'))
-          .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
-        }
-        .width('100%')
-        .padding({ left: 40, right: 40 })
-        .margin({ top: 10, bottom: 8 })
+          .height(44)
+          .padding({ left: 20, right: 20 })
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            this.onNewConversation();
+          })
 
-        // 工具: 表格提取
-        Column() {
-          Column() {
-            Button() {
-              Row() {
-                SymbolGlyph($r('sys.symbol.square_grid_2x2'))
-                  .fontSize(15)
-                  .fontColor([$r('app.color.brand')])
-                Text('表格提取')
-                  .fontSize(14)
-                  .fontColor($r('app.color.brand'))
-                  .fontWeight(FontWeight.Medium)
-                  .margin({ left: 8 })
-              }
-              .width('100%')
-              .height('100%')
-              .justifyContent(FlexAlign.Center)
-            }
-            .width('100%')
-            .height('100%')
-            .borderRadius(18)
-            .backgroundColor($r('app.color.glass_fill'))
-            .onClick(() => {
-              router.pushUrl({ url: 'pages/TableOcrPage' });
-            })
+          Divider().color($r('app.color.divider')).margin({ left: 20, right: 20 })
+
+          Row() {
+            SymbolGlyph($r('sys.symbol.square_grid_2x2'))
+              .fontSize(16)
+              .fontColor([$r('app.color.brand')])
+            Text('表格提取')
+              .fontSize(14)
+              .fontColor($r('app.color.brand'))
+              .fontWeight(FontWeight.Medium)
+              .margin({ left: 10 })
           }
           .width('100%')
-          .height(38)
-          .padding(1)
-          .borderRadius(19)
-          .backgroundColor($r('app.color.glass_stroke'))
-          .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
+          .height(44)
+          .padding({ left: 20, right: 20 })
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            router.pushUrl({ url: 'pages/TableOcrPage' });
+          })
         }
         .width('100%')
-        .padding({ left: 40, right: 40 })
-        .margin({ bottom: 10 })
+        .margin({ top: 4 })
+
+        Divider().color($r('app.color.divider')).margin({ left: 20, right: 20 })
 
         // Agent引擎分组(独立小节, 置于「聊天模式」标题上方; 小标题与条目样式和聊天模式完全一致)
         Column() {
