@@ -94,7 +94,7 @@ export struct AgentDrawerView {
           .padding(1)
           .borderRadius(19)
           .backgroundColor($r('app.color.glass_stroke'))
-          .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 5 })
+          .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
         }
         .width('100%')
         .padding({ left: 14, right: 14 })
@@ -131,7 +131,7 @@ export struct AgentDrawerView {
           .padding(1)
           .borderRadius(19)
           .backgroundColor($r('app.color.glass_stroke'))
-          .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 5 })
+          .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
         }
         .width('100%')
         .padding({ left: 14, right: 14 })
@@ -323,10 +323,10 @@ export struct AgentDrawerView {
     .borderRadius(18)
     .backgroundColor(this.currentAgentId === agent.id ? $r('app.color.glass_stroke') : Color.Transparent)
     .shadow({
-      radius: this.currentAgentId === agent.id ? 16 : 0,
+      radius: this.currentAgentId === agent.id ? 14 : 0,
       color: this.currentAgentId === agent.id ? $r('app.color.glass_shadow') : Color.Transparent,
       offsetX: 0,
-      offsetY: this.currentAgentId === agent.id ? 5 : 0
+      offsetY: this.currentAgentId === agent.id ? 3 : 0
     })
     .margin({ bottom: 6 })
     .onClick(() => {
@@ -364,10 +364,10 @@ export struct AgentDrawerView {
     .borderRadius(16)
     .backgroundColor(this.currentConversationId === conv.id ? $r('app.color.glass_stroke') : Color.Transparent)
     .shadow({
-      radius: this.currentConversationId === conv.id ? 14 : 0,
+      radius: this.currentConversationId === conv.id ? 12 : 0,
       color: this.currentConversationId === conv.id ? $r('app.color.glass_shadow') : Color.Transparent,
       offsetX: 0,
-      offsetY: this.currentConversationId === conv.id ? 4 : 0
+      offsetY: this.currentConversationId === conv.id ? 2 : 0
     })
     .margin({ bottom: 4 })
     .onClick(() => {

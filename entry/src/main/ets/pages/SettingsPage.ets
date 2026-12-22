@@ -382,7 +382,7 @@ struct SettingsPage {
           .padding(1)
           .borderRadius(16)
           .backgroundColor($r('app.color.glass_stroke'))
-          .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
+          .shadow({ radius: 10, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 2 })
         } else if (this.view === 'model') {
           Row() {
             SymbolGlyph($r('sys.symbol.list_book'))
@@ -1610,7 +1610,7 @@ struct SettingsPage {
       .padding(1)
       .borderRadius(21)
       .backgroundColor($r('app.color.glass_stroke'))
-      .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 5 })
+      .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
       .margin({ top: 18 })
     }
     .width('100%')
