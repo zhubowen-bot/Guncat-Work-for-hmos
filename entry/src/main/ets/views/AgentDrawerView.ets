@@ -63,7 +63,7 @@ export struct AgentDrawerView {
 
         // 新建对话
         // 用包裹 Column 的 padding 实现左右内边距, 避免按钮 width('100%') + margin 溢出
-        // 液态玻璃: 通透模糊内层 + 亮暗渐变玻璃边
+        // 液态玻璃: 半透明内层 + 均匀细描边 + 柔和投影
         Column() {
           Column() {
             Button() {
@@ -93,11 +93,8 @@ export struct AgentDrawerView {
           .height(38)
           .padding(1)
           .borderRadius(19)
-          .linearGradient({
-            angle: 135,
-            colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
-          })
-          .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
+          .backgroundColor($r('app.color.glass_stroke'))
+          .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 5 })
         }
         .width('100%')
         .padding({ left: 14, right: 14 })
@@ -133,11 +130,8 @@ export struct AgentDrawerView {
           .height(38)
           .padding(1)
           .borderRadius(19)
-          .linearGradient({
-            angle: 135,
-            colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
-          })
-          .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
+          .backgroundColor($r('app.color.glass_stroke'))
+          .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 5 })
         }
         .width('100%')
         .padding({ left: 14, right: 14 })
@@ -327,15 +321,12 @@ export struct AgentDrawerView {
     .width('100%')
     .padding(1)
     .borderRadius(18)
-    .linearGradient({
-      angle: 135,
-      colors: this.glassRim(this.currentAgentId === agent.id)
-    })
+    .backgroundColor(this.currentAgentId === agent.id ? $r('app.color.glass_stroke') : Color.Transparent)
     .shadow({
-      radius: this.currentAgentId === agent.id ? 12 : 0,
+      radius: this.currentAgentId === agent.id ? 16 : 0,
       color: this.currentAgentId === agent.id ? $r('app.color.glass_shadow') : Color.Transparent,
       offsetX: 0,
-      offsetY: this.currentAgentId === agent.id ? 3 : 0
+      offsetY: this.currentAgentId === agent.id ? 5 : 0
     })
     .margin({ bottom: 6 })
     .onClick(() => {
@@ -371,27 +362,17 @@ export struct AgentDrawerView {
     .width('100%')
     .padding(1)
     .borderRadius(16)
-    .linearGradient({
-      angle: 135,
-      colors: this.glassRim(this.currentConversationId === conv.id)
-    })
+    .backgroundColor(this.currentConversationId === conv.id ? $r('app.color.glass_stroke') : Color.Transparent)
     .shadow({
-      radius: this.currentConversationId === conv.id ? 12 : 0,
+      radius: this.currentConversationId === conv.id ? 14 : 0,
       color: this.currentConversationId === conv.id ? $r('app.color.glass_shadow') : Color.Transparent,
       offsetX: 0,
-      offsetY: this.currentConversationId === conv.id ? 3 : 0
+      offsetY: this.currentConversationId === conv.id ? 4 : 0
     })
     .margin({ bottom: 4 })
     .onClick(() => {
       this.onSelectConversation(conv.id);
     })
-  }
-
-  private glassRim(active: boolean): Array<[ResourceColor, number]> {
-    if (!active) {
-      return [[Color.Transparent, 0], [Color.Transparent, 1]];
-    }
-    return [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]];
   }
 
   private getConvTitle(conv: ConversationListItem): string {

@@ -381,11 +381,8 @@ struct SettingsPage {
           .height(32)
           .padding(1)
           .borderRadius(16)
-          .linearGradient({
-            angle: 135,
-            colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
-          })
-          .shadow({ radius: 10, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 2 })
+          .backgroundColor($r('app.color.glass_stroke'))
+          .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
         } else if (this.view === 'model') {
           Row() {
             SymbolGlyph($r('sys.symbol.list_book'))
@@ -1612,11 +1609,8 @@ struct SettingsPage {
       .height(42)
       .padding(1)
       .borderRadius(21)
-      .linearGradient({
-        angle: 135,
-        colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
-      })
-      .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
+      .backgroundColor($r('app.color.glass_stroke'))
+      .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 5 })
       .margin({ top: 18 })
     }
     .width('100%')

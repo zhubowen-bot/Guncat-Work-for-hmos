@@ -69,16 +69,12 @@
       "value": "#F7FFFFFF"
     },
     {
-      "name": "glass_rim_light",
-      "value": "#FFFFFFFF"
-    },
-    {
-      "name": "glass_rim_dark",
-      "value": "#26000000"
+      "name": "glass_stroke",
+      "value": "#1F000000"
     },
     {
       "name": "glass_shadow",
-      "value": "#1A000000"
+      "value": "#1F000000"
     },
     {
       "name": "user_msg",
