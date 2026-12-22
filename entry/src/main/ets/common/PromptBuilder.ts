@@ -1,6 +1,6 @@
 // PromptBuilder: System Prompt 分块构建器(纯逻辑, 无 HarmonyOS 依赖)
 // 目标: 把工作模式 System Prompt 拆成可独立测试的块:
-//   身份/工作区/工具目录/方法论/工作流/压缩/输出/Mermaid/反幻觉/安全/能力边界/交付自检
+//   身份/工作区/工具目录/方法论/工作流/压缩/输出/反幻觉/安全/能力边界/交付自检
 // 每块可独立断言; 组合入口 build(skillsSection) 保持与旧 buildWorkSystemPrompt 输出一致。
 // 后续可在此基础上做 A/B: 动态工具目录注入、分块 token 预算、评估指标采集。
 import { Constants } from './Constants';
@@ -208,22 +208,6 @@ export class PromptBuilder {
     return lines.join('\n');
   }
 
-  static mermaid(): string {
-    let lines: string[] = [];
-    lines.push('# Mermaid 导图（最终总结必附）');
-    lines.push('- **最终总结末尾必须附上 mermaid 导图**：把任务目标、关键执行路径与产出文件浓缩成一张竖屏可读的总览图（图前配一行小标题，如 **任务导图**），方便用户一眼回顾全貌。导图是总结的标配部分，漏掉视为交付不完整；唯一例外是无任何工具调用的单轮极简回复。');
-    lines.push('- Mermaid 输出规范（渲染目标设备：手机竖屏，严格遵守）：');
-    lines.push('1. 只使用 flowchart TD（自上而下）或 sequenceDiagram；禁止 mindmap、pie、quadrantChart、gantt、graph LR。即使内容天然像脑图，也必须转写成 flowchart TD——竖屏上脑图径向铺开成宽图，缩到屏宽后文字不可读。');
-    lines.push('2. 每张 flowchart 节点总数 ≤ 8；同一层并行分支 ≤ 3；宁可加深层级，不加宽分支。流程更长时拆成多张图，每张图前配一行小标题。');
-    lines.push('3. 节点内文字尽量短：中文 ≤ 10 字，英文 ≤ 3 个短词；只允许汉字、字母、数字与空格，禁止任何标点——尤其不得出现英文双引号，标签内多一个引号就会解析失败；解释性内容写在图外正文，禁止塞进节点。');
-    lines.push('4. 禁止 subgraph 嵌套，最多允许一层 subgraph。');
-    lines.push('5. 连线保持单向自上而下，避免回环箭头与交叉线；需要表达循环时用正文文字补充说明。每行只写一条连线，不把多条边挤在同一行。');
-    lines.push('6. 节点 id 用单字母（A、B、C…），显示文本写在带引号的方括号内，如 A["第一步"]。');
-    lines.push('7. 每张图首行添加布局参数：flowchart 用 %%{init: {"flowchart": {"nodeSpacing": 40, "rankSpacing": 60, "useMaxWidth": true}}}%%；sequenceDiagram 用 %%{init: {"sequence": {"useMaxWidth": true}}}%%。');
-    lines.push('8. 输出前自查（缺一不可）：开始围栏的语言标记精确为 mermaid；首行是 init 布局参数，随后才是 flowchart TD 或 sequenceDiagram；节点数、分支数、字数均未超限；每行恰好一条连线，节点文字内无标点、引号成对；围栏已正确闭合。任何一项不符，重写后再输出。');
-    return lines.join('\n');
-  }
-
   static antiHallucination(): string {
     let lines: string[] = [];
     lines.push('# 反幻觉纪律（严格遵守）');
@@ -258,14 +242,12 @@ export class PromptBuilder {
 
   static preDeliveryChecklist(): string {
     let lines: string[] = [];
-    lines.push('# 交付前自检清单（必须执行，结果必须在最终总结输出为「自检报告」逐项 PASS/FAIL，不能只在内部执行）');
+    lines.push('# 交付前自检清单（内部执行，不输出给用户）');
     lines.push('- [ ] 产出物全部存在且非空（list_files 验证过）？');
-    lines.push('- [ ] 最终总结已包含「自检报告」逐项 PASS/FAIL（含发现与修复记录）？');
     lines.push('- [ ] 面向用户阅读的交付物已是手机可读格式（docx/xlsx/pptx，除非用户另有要求）？');
     lines.push('- [ ] 关键内容抽查核对过（read_file / search_files）？');
     lines.push('- [ ] 所有失败的工具调用都已如实报告？');
     lines.push('- [ ] 总结覆盖了每个产出文件的路径与用途？没有"等""略"类省略？');
-    lines.push('- [ ] 最终总结已按规范附上 mermaid 导图（flowchart TD / sequenceDiagram，节点≤8，节点文字无标点无引号，首行 init 参数，围栏闭合）？');
     lines.push('- [ ] 结论都有工作区内容或工具结果支撑？不确定处已标注？');
     lines.push('- [ ] 全程使用用户的语言？');
     return lines.join('\n');
@@ -451,7 +433,6 @@ export class PromptBuilder {
     sections.push(PromptBuilder.workflow());
     sections.push(PromptBuilder.compression());
     sections.push(PromptBuilder.output());
-    sections.push(PromptBuilder.mermaid());
     sections.push(PromptBuilder.antiHallucination());
     sections.push(PromptBuilder.safety());
     sections.push(PromptBuilder.capability());

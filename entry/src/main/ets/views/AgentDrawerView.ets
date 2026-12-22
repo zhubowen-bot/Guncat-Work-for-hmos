@@ -63,7 +63,7 @@ export struct AgentDrawerView {
 
         // 新建对话
         // 用包裹 Column 的 padding 实现左右内边距, 避免按钮 width('100%') + margin 溢出
-        // 保留原有品牌浅蓝底方案, 仅把文字加号换成真正的 plus 图标
+        // 与个性化指令页的新建按钮一致: 轻描边 + 蓝色图标与文字
         Column() {
           Button() {
             Row() {
@@ -83,7 +83,8 @@ export struct AgentDrawerView {
           .width('100%')
           .height(38)
           .borderRadius(18)
-          .backgroundColor($r('app.color.brand_light'))
+          .backgroundColor(Color.Transparent)
+          .border({ width: 1, color: $r('app.color.divider') })
           .onClick(() => {
             this.onNewConversation();
           })
@@ -300,7 +301,11 @@ export struct AgentDrawerView {
     .width('100%')
     .padding({ left: 14, right: 14, top: 14, bottom: 14 })
     .borderRadius(18)
-    .backgroundColor(this.currentAgentId === agent.id ? $r('app.color.brand_light') : Color.Transparent)
+    .backgroundColor(Color.Transparent)
+    .border({
+      width: this.currentAgentId === agent.id ? 1 : 0,
+      color: $r('app.color.divider')
+    })
     .margin({ bottom: 6 })
     .onClick(() => {
       this.onSelectAgent(agent.id);
@@ -329,7 +334,11 @@ export struct AgentDrawerView {
     .width('100%')
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
     .borderRadius(16)
-    .backgroundColor(this.currentConversationId === conv.id ? $r('app.color.brand_light') : Color.Transparent)
+    .backgroundColor(Color.Transparent)
+    .border({
+      width: this.currentConversationId === conv.id ? 1 : 0,
+      color: $r('app.color.divider')
+    })
     .margin({ bottom: 4 })
     .onClick(() => {
       this.onSelectConversation(conv.id);

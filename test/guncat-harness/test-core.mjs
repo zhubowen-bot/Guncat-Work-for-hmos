@@ -555,7 +555,6 @@ console.log('[PromptBuilder]');
   check('工作流块', PromptBuilder.workflow().indexOf('# 工作流程') !== -1);
   check('压缩块', PromptBuilder.compression().indexOf('# 上下文压缩') !== -1);
   check('输出块', PromptBuilder.output().indexOf('输出丰富性') !== -1);
-  check('Mermaid 块', PromptBuilder.mermaid().indexOf('flowchart TD') !== -1);
   check('反幻觉块', PromptBuilder.antiHallucination().indexOf('# 反幻觉') !== -1);
   check('安全块', PromptBuilder.safety().indexOf('# 安全') !== -1);
   check('能力边界块', PromptBuilder.capability().indexOf('# 能力边界') !== -1);
@@ -563,6 +562,9 @@ console.log('[PromptBuilder]');
   const p = PromptBuilder.build('【技能】test-skill');
   check('组装包含技能块', p.indexOf('【技能】test-skill') !== -1);
   check('组装以开始指令结尾', p.trimEnd().endsWith('现在开始：收到任务后，先分析复杂度，再按上述流程执行。'));
+  check('工作模式不固定要求 mermaid 导图', p.indexOf('最终总结末尾必须附上 mermaid 导图') === -1);
+  check('工作模式不要求输出自检报告', p.indexOf('自检报告') === -1 && p.indexOf('PASS/FAIL') === -1);
+  check('自检清单仅在内部执行', p.indexOf('内部执行，不输出给用户') !== -1);
 
   const defs2 = [
     { name: 'read_file', description: '读文件', parameters: { type: 'object', properties: {} } },
