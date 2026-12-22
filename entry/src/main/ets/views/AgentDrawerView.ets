@@ -63,35 +63,48 @@ export struct AgentDrawerView {
 
         // 新建对话
         // 用包裹 Column 的 padding 实现左右内边距, 避免按钮 width('100%') + margin 溢出
-        // 与个性化指令页的新建按钮一致: 液态玻璃质感 + 蓝色图标与文字
+        // 液态玻璃: 通透模糊内层 + 亮暗渐变玻璃边
         Column() {
-          Button() {
-            Row() {
-              SymbolGlyph($r('sys.symbol.plus'))
-                .fontSize(15)
-                .fontColor([$r('app.color.brand')])
-              Text('新建对话')
-                .fontSize(14)
-                .fontColor($r('app.color.brand'))
-                .fontWeight(FontWeight.Medium)
-                .margin({ left: 8 })
+          Column() {
+            Button() {
+              Row() {
+                SymbolGlyph($r('sys.symbol.plus'))
+                  .fontSize(15)
+                  .fontColor([$r('app.color.brand')])
+                Text('新建对话')
+                  .fontSize(14)
+                  .fontColor($r('app.color.brand'))
+                  .fontWeight(FontWeight.Medium)
+                  .margin({ left: 8 })
+              }
+              .width('100%')
+              .height('100%')
+              .justifyContent(FlexAlign.Center)
             }
             .width('100%')
             .height('100%')
-            .justifyContent(FlexAlign.Center)
+            .borderRadius(18)
+            .backgroundColor(Color.Transparent)
+            .backgroundEffect({
+              radius: 18,
+              saturation: 1.6,
+              brightness: 1.04,
+              color: $r('app.color.glass_fill')
+            })
+            .clip(true)
+            .onClick(() => {
+              this.onNewConversation();
+            })
           }
           .width('100%')
           .height(38)
-          .borderRadius(18)
+          .padding(1)
+          .borderRadius(19)
           .linearGradient({
-            angle: 180,
-            colors: [[$r('app.color.glass_top'), 0], [$r('app.color.glass_bottom'), 1]]
+            angle: 135,
+            colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
           })
-          .border({ width: 0.5, color: $r('app.color.glass_outline') })
-          .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
-          .onClick(() => {
-            this.onNewConversation();
-          })
+          .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
         }
         .width('100%')
         .padding({ left: 14, right: 14 })
@@ -99,33 +112,46 @@ export struct AgentDrawerView {
 
         // 工具: 表格提取
         Column() {
-          Button() {
-            Row() {
-              SymbolGlyph($r('sys.symbol.square_grid_2x2'))
-                .fontSize(15)
-                .fontColor([$r('app.color.brand')])
-              Text('表格提取')
-                .fontSize(14)
-                .fontColor($r('app.color.brand'))
-                .fontWeight(FontWeight.Medium)
-                .margin({ left: 8 })
+          Column() {
+            Button() {
+              Row() {
+                SymbolGlyph($r('sys.symbol.square_grid_2x2'))
+                  .fontSize(15)
+                  .fontColor([$r('app.color.brand')])
+                Text('表格提取')
+                  .fontSize(14)
+                  .fontColor($r('app.color.brand'))
+                  .fontWeight(FontWeight.Medium)
+                  .margin({ left: 8 })
+              }
+              .width('100%')
+              .height('100%')
+              .justifyContent(FlexAlign.Center)
             }
             .width('100%')
             .height('100%')
-            .justifyContent(FlexAlign.Center)
+            .borderRadius(18)
+            .backgroundColor(Color.Transparent)
+            .backgroundEffect({
+              radius: 18,
+              saturation: 1.6,
+              brightness: 1.04,
+              color: $r('app.color.glass_fill')
+            })
+            .clip(true)
+            .onClick(() => {
+              router.pushUrl({ url: 'pages/TableOcrPage' });
+            })
           }
           .width('100%')
           .height(38)
-          .borderRadius(18)
+          .padding(1)
+          .borderRadius(19)
           .linearGradient({
-            angle: 180,
-            colors: [[$r('app.color.glass_top'), 0], [$r('app.color.glass_bottom'), 1]]
+            angle: 135,
+            colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
           })
-          .border({ width: 0.5, color: $r('app.color.glass_outline') })
-          .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
-          .onClick(() => {
-            router.pushUrl({ url: 'pages/TableOcrPage' });
-          })
+          .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
         }
         .width('100%')
         .padding({ left: 14, right: 14 })
@@ -266,62 +292,70 @@ export struct AgentDrawerView {
 
   @Builder
   buildAgentItem(agent: Agent) {
-    Row() {
-      // Agent Loop 虚拟智能体用矢量图标(无底色), 普通智能体用自定义图标或猫头像
-      // 侧边栏图标用 #0A59F7, 与轻简/效率/专家三个模式图标的蓝一致(非应用品牌蓝)
-      if (agent.id === 'work') {
-        Image($r('app.media.ic_work'))
-          .width(32)
-          .height(32)
-          .fillColor('#0A59F7')
-      } else if (agent.id === 'interactive') {
-        Image($r('app.media.ic_interactive'))
-          .width(32)
-          .height(32)
-          .fillColor('#0A59F7')
-      } else {
-        Image(agent.icon !== '' ? $rawfile(agent.icon) : $r('app.media.cat_avatar'))
-          .width(32)
-          .height(32)
-          .borderRadius(16)
-          .objectFit(ImageFit.Cover)
+    Column() {
+      Row() {
+        // Agent Loop 虚拟智能体用矢量图标(无底色), 普通智能体用自定义图标或猫头像
+        // 侧边栏图标用 #0A59F7, 与轻简/效率/专家三个模式图标的蓝一致(非应用品牌蓝)
+        if (agent.id === 'work') {
+          Image($r('app.media.ic_work'))
+            .width(32)
+            .height(32)
+            .fillColor('#0A59F7')
+        } else if (agent.id === 'interactive') {
+          Image($r('app.media.ic_interactive'))
+            .width(32)
+            .height(32)
+            .fillColor('#0A59F7')
+        } else {
+          Image(agent.icon !== '' ? $rawfile(agent.icon) : $r('app.media.cat_avatar'))
+            .width(32)
+            .height(32)
+            .borderRadius(16)
+            .objectFit(ImageFit.Cover)
+        }
+        Column() {
+          Text(agent.name)
+            .fontSize(14)
+            .fontWeight(this.currentAgentId === agent.id ? FontWeight.Medium : FontWeight.Normal)
+            .fontColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          Text(agent.shortDescription !== '' ? agent.shortDescription : agent.description)
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+            .margin({ top: 2 })
+        }
+        .layoutWeight(1)
+        .margin({ left: 10 })
+        .alignItems(HorizontalAlign.Start)
       }
-      Column() {
-        Text(agent.name)
-          .fontSize(14)
-          .fontWeight(this.currentAgentId === agent.id ? FontWeight.Medium : FontWeight.Normal)
-          .fontColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        Text(agent.shortDescription !== '' ? agent.shortDescription : agent.description)
-          .fontSize(12)
-          .fontColor($r('app.color.text_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-          .margin({ top: 2 })
-      }
-      .layoutWeight(1)
-      .margin({ left: 10 })
-      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+      .borderRadius(17)
+      .backgroundEffect({
+        radius: this.currentAgentId === agent.id ? 18 : 0,
+        saturation: 1.6,
+        brightness: 1.04,
+        color: this.currentAgentId === agent.id ? $r('app.color.glass_fill') : Color.Transparent
+      })
+      .clip(true)
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+    .padding(1)
     .borderRadius(18)
     .linearGradient({
-      angle: 180,
-      colors: this.glassGradient(this.currentAgentId === agent.id)
-    })
-    .border({
-      width: this.currentAgentId === agent.id ? 0.5 : 0,
-      color: $r('app.color.glass_outline')
+      angle: 135,
+      colors: this.glassRim(this.currentAgentId === agent.id)
     })
     .shadow({
-      radius: this.currentAgentId === agent.id ? 18 : 0,
+      radius: this.currentAgentId === agent.id ? 14 : 0,
       color: this.currentAgentId === agent.id ? $r('app.color.glass_shadow') : Color.Transparent,
       offsetX: 0,
-      offsetY: this.currentAgentId === agent.id ? 5 : 0
+      offsetY: this.currentAgentId === agent.id ? 4 : 0
     })
     .margin({ bottom: 6 })
     .onClick(() => {
@@ -331,39 +365,47 @@ export struct AgentDrawerView {
 
   @Builder
   buildConvItem(conv: ConversationListItem) {
-    Row() {
-      Text(this.getConvTitle(conv))
-        .fontSize(14)
-        .fontColor(this.currentConversationId === conv.id ? $r('app.color.brand') : $r('app.color.text_primary'))
-        .fontWeight(this.currentConversationId === conv.id ? FontWeight.Medium : FontWeight.Normal)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .layoutWeight(1)
-      SymbolGlyph($r('sys.symbol.trash'))
-        .fontSize(14)
-        .fontColor([$r('app.color.text_secondary')])
-        .padding({ left: 8, right: 8, top: 6, bottom: 6 })
-        .borderRadius(12)
-        .onClick(() => {
-          this.onDeleteConversation(conv.id);
-        })
+    Column() {
+      Row() {
+        Text(this.getConvTitle(conv))
+          .fontSize(14)
+          .fontColor(this.currentConversationId === conv.id ? $r('app.color.brand') : $r('app.color.text_primary'))
+          .fontWeight(this.currentConversationId === conv.id ? FontWeight.Medium : FontWeight.Normal)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.trash'))
+          .fontSize(14)
+          .fontColor([$r('app.color.text_secondary')])
+          .padding({ left: 8, right: 8, top: 6, bottom: 6 })
+          .borderRadius(12)
+          .onClick(() => {
+            this.onDeleteConversation(conv.id);
+          })
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .borderRadius(15)
+      .backgroundEffect({
+        radius: this.currentConversationId === conv.id ? 18 : 0,
+        saturation: 1.6,
+        brightness: 1.04,
+        color: this.currentConversationId === conv.id ? $r('app.color.glass_fill') : Color.Transparent
+      })
+      .clip(true)
     }
     .width('100%')
-    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .padding(1)
     .borderRadius(16)
     .linearGradient({
-      angle: 180,
-      colors: this.glassGradient(this.currentConversationId === conv.id)
-    })
-    .border({
-      width: this.currentConversationId === conv.id ? 0.5 : 0,
-      color: $r('app.color.glass_outline')
+      angle: 135,
+      colors: this.glassRim(this.currentConversationId === conv.id)
     })
     .shadow({
-      radius: this.currentConversationId === conv.id ? 18 : 0,
+      radius: this.currentConversationId === conv.id ? 14 : 0,
       color: this.currentConversationId === conv.id ? $r('app.color.glass_shadow') : Color.Transparent,
       offsetX: 0,
-      offsetY: this.currentConversationId === conv.id ? 5 : 0
+      offsetY: this.currentConversationId === conv.id ? 4 : 0
     })
     .margin({ bottom: 4 })
     .onClick(() => {
@@ -371,11 +413,11 @@ export struct AgentDrawerView {
     })
   }
 
-  private glassGradient(active: boolean): Array<[ResourceColor, number]> {
+  private glassRim(active: boolean): Array<[ResourceColor, number]> {
     if (!active) {
       return [[Color.Transparent, 0], [Color.Transparent, 1]];
     }
-    return [[$r('app.color.glass_top'), 0], [$r('app.color.glass_bottom'), 1]];
+    return [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]];
   }
 
   private getConvTitle(conv: ConversationListItem): string {

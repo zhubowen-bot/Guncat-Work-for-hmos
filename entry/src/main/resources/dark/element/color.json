@@ -65,16 +65,16 @@
       "value": "#34415B"
     },
     {
-      "name": "glass_top",
-      "value": "#3E3E42"
+      "name": "glass_fill",
+      "value": "#1FFFFFFF"
     },
     {
-      "name": "glass_bottom",
-      "value": "#2A2A2D"
+      "name": "glass_rim_light",
+      "value": "#4DFFFFFF"
     },
     {
-      "name": "glass_outline",
-      "value": "#24FFFFFF"
+      "name": "glass_rim_dark",
+      "value": "#80000000"
     },
     {
       "name": "glass_shadow",

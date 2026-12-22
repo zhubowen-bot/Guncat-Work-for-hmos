@@ -359,28 +359,39 @@ struct SettingsPage {
           .margin({ left: 8 })
 
         if (this.view === 'personal') {
-          Row() {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(14)
-              .fontColor([$r('app.color.brand')])
-            Text('新建')
-              .fontSize(13)
-              .fontColor($r('app.color.brand'))
-              .margin({ left: 4 })
+          Column() {
+            Row() {
+              SymbolGlyph($r('sys.symbol.plus'))
+                .fontSize(14)
+                .fontColor([$r('app.color.brand')])
+              Text('新建')
+                .fontSize(13)
+                .fontColor($r('app.color.brand'))
+                .margin({ left: 4 })
+            }
+            .height('100%')
+            .padding({ left: 12, right: 12 })
+            .borderRadius(15)
+            .backgroundEffect({
+              radius: 16,
+              saturation: 1.6,
+              brightness: 1.04,
+              color: $r('app.color.glass_fill')
+            })
+            .clip(true)
+            .alignItems(VerticalAlign.Center)
+            .onClick((): void => {
+              this.openPersonalEditor('');
+            })
           }
           .height(32)
-          .padding({ left: 12, right: 12 })
+          .padding(1)
           .borderRadius(16)
           .linearGradient({
-            angle: 180,
-            colors: [[$r('app.color.glass_top'), 0], [$r('app.color.glass_bottom'), 1]]
+            angle: 135,
+            colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
           })
-          .border({ width: 0.5, color: $r('app.color.glass_outline') })
           .shadow({ radius: 12, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 3 })
-          .alignItems(VerticalAlign.Center)
-          .onClick((): void => {
-            this.openPersonalEditor('');
-          })
         } else if (this.view === 'model') {
           Row() {
             SymbolGlyph($r('sys.symbol.list_book'))
@@ -1585,29 +1596,40 @@ struct SettingsPage {
         .textAlign(TextAlign.Center)
         .width('100%')
         .margin({ top: 8 })
-      Row() {
-        SymbolGlyph($r('sys.symbol.plus'))
-          .fontSize(14)
-          .fontColor([$r('app.color.brand')])
-        Text('新建个性化指令')
-          .fontSize(14)
-          .fontColor($r('app.color.brand'))
-          .margin({ left: 6 })
+      Column() {
+        Row() {
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(14)
+            .fontColor([$r('app.color.brand')])
+          Text('新建个性化指令')
+            .fontSize(14)
+            .fontColor($r('app.color.brand'))
+            .margin({ left: 6 })
+        }
+        .height('100%')
+        .padding({ left: 16, right: 16 })
+        .borderRadius(20)
+        .backgroundEffect({
+          radius: 18,
+          saturation: 1.6,
+          brightness: 1.04,
+          color: $r('app.color.glass_fill')
+        })
+        .clip(true)
+        .alignItems(VerticalAlign.Center)
+        .onClick((): void => {
+          this.openPersonalEditor('');
+        })
       }
       .height(42)
-      .padding({ left: 16, right: 16 })
+      .padding(1)
       .borderRadius(21)
       .linearGradient({
-        angle: 180,
-        colors: [[$r('app.color.glass_top'), 0], [$r('app.color.glass_bottom'), 1]]
+        angle: 135,
+        colors: [[$r('app.color.glass_rim_light'), 0], [$r('app.color.glass_rim_dark'), 1]]
       })
-      .border({ width: 0.5, color: $r('app.color.glass_outline') })
-      .shadow({ radius: 16, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
-      .alignItems(VerticalAlign.Center)
+      .shadow({ radius: 14, color: $r('app.color.glass_shadow'), offsetX: 0, offsetY: 4 })
       .margin({ top: 18 })
-      .onClick((): void => {
-        this.openPersonalEditor('');
-      })
     }
     .width('100%')
     .padding({ left: 24, right: 24, top: 40, bottom: 36 })
