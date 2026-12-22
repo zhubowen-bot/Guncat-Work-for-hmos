@@ -62,14 +62,14 @@ export struct DswSidebar {
       if (this.collapsed) {
         // 折叠栏: 竖排图标(展开/新建/工作区/设置)
         Column({ space: 12 }) {
-          this.buildRailButton($r('sys.symbol.chevron_right'), (): void => this.onToggleCollapse())
-          this.buildRailButton($r('sys.symbol.plus'), (): void => this.onNewConversation())
-          this.buildRailButton($r('sys.symbol.folder'), (): void => this.onOpenWorkspaceManager())
-          this.buildRailButton($r('sys.symbol.doc_text'), (): void => this.onOpenDetails())
+          this.buildRailButton($r('sys.symbol.chevron_right'), $r('app.color.text_primary'), (): void => this.onToggleCollapse())
+          this.buildRailButton($r('sys.symbol.plus'), $r('app.color.brand'), (): void => this.onNewConversation())
+          this.buildRailButton($r('sys.symbol.folder'), $r('app.color.text_primary'), (): void => this.onOpenWorkspaceManager())
+          this.buildRailButton($r('sys.symbol.doc_text'), $r('app.color.text_primary'), (): void => this.onOpenDetails())
           Blank()
           this.buildRailAvatar((): void => this.onPlayGuide())
-          this.buildRailButton($r('sys.symbol.grid'), (): void => this.onUsage())
-          this.buildRailButton($r('sys.symbol.gearshape'), (): void => this.onSettings())
+          this.buildRailButton($r('sys.symbol.grid'), $r('app.color.text_primary'), (): void => this.onUsage())
+          this.buildRailButton($r('sys.symbol.gearshape'), $r('app.color.text_primary'), (): void => this.onSettings())
         }
         .width('100%')
         .layoutWeight(1)
@@ -81,11 +81,11 @@ export struct DswSidebar {
           Row({ space: 6 }) {
             SymbolGlyph($r('sys.symbol.plus'))
               .fontSize(15)
-              .fontColor([$r('app.color.text_primary')])
+              .fontColor([$r('app.color.brand')])
             Text('新建会话')
               .fontSize(14)
               .fontWeight(FontWeight.Medium)
-              .fontColor($r('app.color.text_primary'))
+              .fontColor($r('app.color.brand'))
           }
           .width('100%')
           .height('100%')
@@ -188,11 +188,11 @@ export struct DswSidebar {
   }
 
   @Builder
-  private buildRailButton(icon: Resource, onTap: () => void) {
+  private buildRailButton(icon: Resource, color: ResourceColor, onTap: () => void) {
     Button() {
       SymbolGlyph(icon)
         .fontSize(19)
-        .fontColor([$r('app.color.text_primary')])
+        .fontColor([color])
     }
     .width(36)
     .height(36)
