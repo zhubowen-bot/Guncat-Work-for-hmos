@@ -54,12 +54,9 @@ struct WorkspaceManagerPage {
   @State private viewMode: string = 'spaces';
   @State private currentConvId: string = '';
   @State private currentTitle: string = '';
-  @State private currentMode: string = '';
   @State private currentDir: string = '';
   @State private visibleEntries: WorkspaceFileInfo[] = [];
   @State private breadcrumbs: WorkspaceCrumb[] = [];
-  @State private workspaceItemCount: number = 0;
-  @State private workspaceTotalSize: number = 0;
   @State private entriesTruncated: boolean = false;
   // 操作进行中(导出 / 上传等异步系统面板打开期间)时忽略重复点击
   @State private busy: boolean = false;
@@ -84,11 +81,29 @@ struct WorkspaceManagerPage {
   private vm: ChatViewModel | null = null;
   // 全量条目(工作区最多 400 项), 进入子目录/改名后本地过滤, 不重复扫描磁盘
   private allEntries: WorkspaceFileInfo[] = [];
+  // 列表滚动位置: 进入子目录再退回时恢复父目录原来的滚动位置
+  private spaceScroller: Scroller = new Scroller();
+  private fileScroller: Scroller = new Scroller();
+  private spaceScrollOffset: number = 0;
+  private dirScrollOffsets: Map<string, number> = new Map<string, number>();
+  private spaceScrollTimer: number = -1;
+  private fileScrollTimer: number = -1;
 
   aboutToAppear(): void {
     this.context = getContext(this) as common.UIAbilityContext;
     this.vm = SettingsSession.current();
     this.loadSpaces();
+  }
+
+  aboutToDisappear(): void {
+    if (this.spaceScrollTimer !== -1) {
+      clearTimeout(this.spaceScrollTimer);
+      this.spaceScrollTimer = -1;
+    }
+    if (this.fileScrollTimer !== -1) {
+      clearTimeout(this.fileScrollTimer);
+      this.fileScrollTimer = -1;
+    }
   }
 
   onBackPress(): boolean {
@@ -155,25 +170,14 @@ struct WorkspaceManagerPage {
           }
         })
 
-        Column() {
-          Text(this.headerTitle())
-            .fontSize(20)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-          Text(this.headerSubtitle())
-            .fontSize(11)
-            .fontColor($r('app.color.text_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-            .margin({ top: 2 })
-        }
-        .layoutWeight(1)
-        .margin({ left: 8 })
-        .alignItems(HorizontalAlign.Start)
+        Text(this.headerTitle())
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+          .margin({ left: 8 })
 
         Button() {
           SymbolGlyph($r('sys.symbol.arrow_clockwise'))
@@ -191,7 +195,7 @@ struct WorkspaceManagerPage {
       }
       .width('100%')
       .constraintSize({ maxWidth: 720 })
-      .height(58)
+      .height(56)
       .padding({ left: 10, right: 12 })
       .alignItems(VerticalAlign.Center)
     }
@@ -206,10 +210,9 @@ struct WorkspaceManagerPage {
   private buildSpacesView() {
     Column() {
       if (this.spaces.length === 0) {
-        this.buildEmptyState($r('sys.symbol.folder'), '还没有可管理的资料',
-          '在工作模式或交互模式里上传、生成文件后，对应对话的工作区会出现在这里。')
+        this.buildEmptyState($r('sys.symbol.folder'), '暂无资料')
       } else {
-        List() {
+        List({ scroller: this.spaceScroller }) {
           ForEach(this.spaces, (space: WorkspaceSpaceItem) => {
             ListItem() {
               this.buildSpaceCard(space)
@@ -322,14 +325,12 @@ struct WorkspaceManagerPage {
 
       if (this.visibleEntries.length === 0) {
         if (this.currentDir === '') {
-          this.buildEmptyState($r('sys.symbol.folder'), '这个工作区还是空的',
-            '点上方「上传」添加文件，或回到历史对话让助手生成资料。')
+          this.buildEmptyState($r('sys.symbol.folder'), '暂无资料')
         } else {
-          this.buildEmptyState($r('sys.symbol.folder'), '文件夹为空',
-            '可以点「上传」添加文件，或新建子文件夹。')
+          this.buildEmptyState($r('sys.symbol.folder'), '空文件夹')
         }
       } else {
-        List() {
+        List({ scroller: this.fileScroller }) {
           ForEach(this.visibleEntries, (item: WorkspaceFileInfo) => {
             ListItem() {
               this.buildEntryRow(item)
@@ -378,8 +379,7 @@ struct WorkspaceManagerPage {
           if (this.busy || crumb.path === this.currentDir) {
             return;
           }
-          this.currentDir = crumb.path;
-          this.applyVisible();
+          this.navigateToDir(crumb.path);
         })
     }
     .alignItems(VerticalAlign.Center)
@@ -427,12 +427,14 @@ struct WorkspaceManagerPage {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
-          Text(this.entrySubtitle(item))
-            .fontSize(10)
-            .fontColor($r('app.color.text_tertiary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
+          if (this.entrySubtitle(item) !== '') {
+            Text(this.entrySubtitle(item))
+              .fontSize(10)
+              .fontColor($r('app.color.text_tertiary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .width('100%')
+          }
         }
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
@@ -495,7 +497,7 @@ struct WorkspaceManagerPage {
   }
 
   @Builder
-  private buildEmptyState(icon: Resource, title: string, subtitle: string) {
+  private buildEmptyState(icon: Resource, title: string) {
     Column({ space: 10 }) {
       SymbolGlyph(icon)
         .fontSize(42)
@@ -504,12 +506,6 @@ struct WorkspaceManagerPage {
         .fontSize(15)
         .fontWeight(FontWeight.Medium)
         .fontColor($r('app.color.text_secondary'))
-      Text(subtitle)
-        .fontSize(12)
-        .fontColor($r('app.color.text_tertiary'))
-        .textAlign(TextAlign.Center)
-        .lineHeight(18)
-        .padding({ left: 24, right: 24 })
     }
     .width('100%')
     .layoutWeight(1)
@@ -723,6 +719,7 @@ struct WorkspaceManagerPage {
       return b.createdAt - a.createdAt;
     });
     this.spaces = items;
+    this.scrollSpacesTo(this.spaceScrollOffset);
   }
 
   private conversationTitle(conv: Conversation): string {
@@ -756,25 +753,18 @@ struct WorkspaceManagerPage {
     return '资料管理';
   }
 
-  private headerSubtitle(): string {
-    if (this.viewMode === 'files') {
-      let text: string = this.modeLabel(this.currentMode) + ' · 共 ' +
-        this.workspaceItemCount.toString() + ' 项';
-      if (this.workspaceTotalSize > 0) {
-        text += ' · ' + WorkFileService.formatSize(this.workspaceTotalSize);
-      }
-      return text;
-    }
-    return this.spaces.length.toString() + ' 个对话工作区 · 修改会同步到对应对话';
-  }
-
   private openSpace(space: WorkspaceSpaceItem): void {
+    this.spaceScrollOffset = this.readScrollerOffset(this.spaceScroller);
     this.currentConvId = space.convId;
     this.currentTitle = space.title;
-    this.currentMode = space.mode;
     this.currentDir = '';
+    this.dirScrollOffsets = new Map<string, number>();
+    this.allEntries = [];
+    this.visibleEntries = [];
+    this.breadcrumbs = [];
+    this.entriesTruncated = false;
     this.viewMode = 'files';
-    this.refreshEntries();
+    this.refreshEntries(false);
   }
 
   private refreshCurrentView(): void {
@@ -782,29 +772,81 @@ struct WorkspaceManagerPage {
       return;
     }
     if (this.viewMode === 'spaces') {
+      this.spaceScrollOffset = this.readScrollerOffset(this.spaceScroller);
       this.loadSpaces();
     } else {
-      this.refreshEntries();
+      this.refreshEntries(true);
     }
   }
 
-  // 重新扫描当前工作区, 同步列表/计数/截断提示; 同时让聊天页的工作区索引重新读盘
-  private refreshEntries(): void {
+  // 重新扫描当前工作区, 同步列表与截断提示; preserveScroll=true 时停留在当前滚动位置
+  private refreshEntries(preserveScroll: boolean): void {
     if (this.context === null || this.currentConvId === '') {
       return;
     }
+    let keepScroll: number = preserveScroll ? this.readScrollerOffset(this.fileScroller) : 0;
     let all: WorkspaceFileInfo[] = WorkFileService.listWorkspace(this.context, this.currentConvId);
     this.allEntries = all;
-    let totalSize: number = 0;
-    for (let i: number = 0; i < all.length; i++) {
-      if (!all[i].isDir) {
-        totalSize += all[i].size;
-      }
-    }
-    this.workspaceItemCount = all.length;
-    this.workspaceTotalSize = totalSize;
     this.entriesTruncated = all.length >= Constants.WORK_LIST_MAX_ENTRIES;
     this.applyVisible();
+    this.scrollFilesTo(keepScroll);
+  }
+
+  private readScrollerOffset(scroller: Scroller): number {
+    try {
+      return scroller.currentOffset().yOffset;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  private saveCurrentDirScroll(): void {
+    this.dirScrollOffsets.set(this.currentDir, this.readScrollerOffset(this.fileScroller));
+  }
+
+  private restoreDirScroll(): void {
+    let saved: number | undefined = this.dirScrollOffsets.get(this.currentDir);
+    this.scrollFilesTo(saved !== undefined ? saved : 0);
+  }
+
+  private scrollFilesTo(yOffset: number): void {
+    if (this.fileScrollTimer !== -1) {
+      clearTimeout(this.fileScrollTimer);
+      this.fileScrollTimer = -1;
+    }
+    let target: number = yOffset > 0 ? yOffset : 0;
+    this.fileScrollTimer = setTimeout((): void => {
+      this.fileScrollTimer = -1;
+      try {
+        this.fileScroller.scrollTo({ xOffset: 0, yOffset: target, animation: { duration: 0 } });
+      } catch (e) {
+        // Scroller 尚未挂载或页面已销毁时忽略
+      }
+    }, 30);
+  }
+
+  private scrollSpacesTo(yOffset: number): void {
+    if (this.spaceScrollTimer !== -1) {
+      clearTimeout(this.spaceScrollTimer);
+      this.spaceScrollTimer = -1;
+    }
+    let target: number = yOffset > 0 ? yOffset : 0;
+    this.spaceScrollTimer = setTimeout((): void => {
+      this.spaceScrollTimer = -1;
+      try {
+        this.spaceScroller.scrollTo({ xOffset: 0, yOffset: target, animation: { duration: 0 } });
+      } catch (e) {
+        // Scroller 尚未挂载或页面已销毁时忽略
+      }
+    }, 30);
+  }
+
+  // 进入子目录: 先记住当前目录的滚动位置, 再按目标目录的已存位置恢复
+  private navigateToDir(path: string): void {
+    this.saveCurrentDirScroll();
+    this.currentDir = path;
+    this.applyVisible();
+    this.restoreDirScroll();
   }
 
   // 用全量条目过滤出当前目录的直接子项(目录在前、名称有序, 沿用 listWorkspace 的顺序)
@@ -856,21 +898,20 @@ struct WorkspaceManagerPage {
 
   private goUpLevel(): void {
     if (this.currentDir !== '') {
+      this.saveCurrentDirScroll();
       let cut: number = this.currentDir.lastIndexOf('/');
       this.currentDir = cut >= 0 ? this.currentDir.substring(0, cut) : '';
       this.applyVisible();
+      this.restoreDirScroll();
       return;
     }
     this.viewMode = 'spaces';
     this.currentConvId = '';
     this.currentTitle = '';
-    this.currentMode = '';
     this.currentDir = '';
     this.allEntries = [];
     this.visibleEntries = [];
     this.breadcrumbs = [];
-    this.workspaceItemCount = 0;
-    this.workspaceTotalSize = 0;
     this.entriesTruncated = false;
     this.loadSpaces();
   }
@@ -884,8 +925,7 @@ struct WorkspaceManagerPage {
 
   private onEntryTap(item: WorkspaceFileInfo): void {
     if (item.isDir) {
-      this.currentDir = this.entryRel(item);
-      this.applyVisible();
+      this.navigateToDir(this.entryRel(item));
       return;
     }
     this.previewEntry(item);
@@ -910,7 +950,7 @@ struct WorkspaceManagerPage {
 
   private entrySubtitle(item: WorkspaceFileInfo): string {
     if (item.isDir) {
-      return '文件夹';
+      return '';
     }
     let text: string = WorkFileService.formatSize(item.size);
     if (item.mtime > 0) {
@@ -969,7 +1009,7 @@ struct WorkspaceManagerPage {
     let abs: string = this.resolveEntryAbs(item);
     if (abs === '') {
       promptAction.showToast({ message: '文件不存在或已被删除', duration: 1500 });
-      this.refreshEntries();
+      this.refreshEntries(true);
       return;
     }
     try {
@@ -997,7 +1037,7 @@ struct WorkspaceManagerPage {
     let abs: string = this.resolveEntryAbs(item);
     if (abs === '') {
       promptAction.showToast({ message: '文件不存在或已被删除', duration: 1500 });
-      this.refreshEntries();
+      this.refreshEntries(true);
       return;
     }
     this.previewTitle = this.baseName(item.path);
@@ -1017,7 +1057,7 @@ struct WorkspaceManagerPage {
     let abs: string = this.resolveEntryAbs(item);
     if (abs === '') {
       promptAction.showToast({ message: '文件不存在或已被删除', duration: 1500 });
-      this.refreshEntries();
+      this.refreshEntries(true);
       return;
     }
     let uri: string = fileUri.getUriFromPath(abs);
@@ -1077,7 +1117,7 @@ struct WorkspaceManagerPage {
     let shareAbs: string = WorkFileService.makeAigcShareCopy(ctx, this.currentConvId, item.path);
     if (shareAbs === '') {
       promptAction.showToast({ message: '文件不存在或已被删除', duration: 1500 });
-      this.refreshEntries();
+      this.refreshEntries(true);
       return;
     }
     let rel: string = item.path;
@@ -1135,7 +1175,7 @@ struct WorkspaceManagerPage {
     if (this.context === null || this.currentConvId === '' || this.busy) {
       return;
     }
-    if (this.workspaceItemCount === 0) {
+    if (this.allEntries.length === 0) {
       promptAction.showToast({ message: '工作区为空，没有可导出的文件', duration: 1800 });
       return;
     }
@@ -1179,7 +1219,7 @@ struct WorkspaceManagerPage {
         promptAction.showToast({ message: '文件保存失败', duration: 2000 });
         return;
       }
-      this.refreshEntries();
+      this.refreshEntries(true);
       this.notifyWorkspaceChanged();
       promptAction.showToast({
         message: '已导入 ' + saved.length.toString() + ' 个文件',
@@ -1239,7 +1279,7 @@ struct WorkspaceManagerPage {
       return;
     }
     this.closeNameDialog();
-    this.refreshEntries();
+    this.refreshEntries(true);
     this.notifyWorkspaceChanged();
     promptAction.showToast({ message: '已保存', duration: 1200 });
   }
@@ -1273,10 +1313,10 @@ struct WorkspaceManagerPage {
     let error: string = WorkFileService.removeEntry(ctx, this.currentConvId, rel);
     if (error !== '') {
       promptAction.showToast({ message: error, duration: 2000 });
-      this.refreshEntries();
+      this.refreshEntries(true);
       return;
     }
-    this.refreshEntries();
+    this.refreshEntries(true);
     this.notifyWorkspaceChanged();
     promptAction.showToast({ message: '已删除', duration: 1200 });
   }
