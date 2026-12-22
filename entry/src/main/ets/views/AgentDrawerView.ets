@@ -86,10 +86,10 @@ export struct AgentDrawerView {
           Row() {
             SymbolGlyph($r('sys.symbol.square_grid_2x2'))
               .fontSize(16)
-              .fontColor([$r('app.color.brand')])
+              .fontColor([$r('app.color.text_primary')])
             Text('表格提取')
               .fontSize(14)
-              .fontColor($r('app.color.brand'))
+              .fontColor($r('app.color.text_primary'))
               .fontWeight(FontWeight.Medium)
               .margin({ left: 10 })
           }
@@ -114,7 +114,7 @@ export struct AgentDrawerView {
             .fontColor($r('app.color.text_secondary'))
             .letterSpacing(0.5)
             .width('100%')
-            .padding({ left: 20, right: 20, top: 4, bottom: 10 })
+            .padding({ left: 20, right: 20, top: 12, bottom: 10 })
           Column() {
             ForEach(this.workAgents(), (agent: Agent) => {
               this.buildAgentItem(agent);
