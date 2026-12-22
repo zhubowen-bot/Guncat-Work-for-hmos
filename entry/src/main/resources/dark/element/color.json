@@ -65,6 +65,10 @@
       "value": "#34415B"
     },
     {
+      "name": "control_outline",
+      "value": "#33FFFFFF"
+    },
+    {
       "name": "user_msg",
       "value": "#5686FE"
     },

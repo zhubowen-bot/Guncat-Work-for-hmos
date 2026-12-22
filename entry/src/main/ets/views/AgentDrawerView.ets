@@ -63,7 +63,7 @@ export struct AgentDrawerView {
 
         // 新建对话
         // 用包裹 Column 的 padding 实现左右内边距, 避免按钮 width('100%') + margin 溢出
-        // 与个性化指令页的新建按钮一致: 轻描边 + 蓝色图标与文字
+        // 与个性化指令页的新建按钮一致: 白底 + 浅灰描边 + 轻阴影 + 蓝色图标与文字
         Column() {
           Button() {
             Row() {
@@ -83,8 +83,9 @@ export struct AgentDrawerView {
           .width('100%')
           .height(38)
           .borderRadius(18)
-          .backgroundColor(Color.Transparent)
-          .border({ width: 1, color: $r('app.color.divider') })
+          .backgroundColor($r('app.color.surface'))
+          .border({ width: 1, color: $r('app.color.control_outline') })
+          .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
           .onClick(() => {
             this.onNewConversation();
           })
@@ -102,7 +103,7 @@ export struct AgentDrawerView {
                 .fontColor([$r('app.color.brand')])
               Text('表格提取')
                 .fontSize(14)
-                .fontColor($r('app.color.text_primary'))
+                .fontColor($r('app.color.brand'))
                 .fontWeight(FontWeight.Medium)
                 .margin({ left: 8 })
             }
@@ -113,8 +114,9 @@ export struct AgentDrawerView {
           .width('100%')
           .height(38)
           .borderRadius(18)
-          .backgroundColor($r('app.color.raised_surface'))
-          .shadow({ radius: 12, color: '#12000000', offsetX: 0, offsetY: 3 })
+          .backgroundColor($r('app.color.surface'))
+          .border({ width: 1, color: $r('app.color.control_outline') })
+          .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
           .onClick(() => {
             router.pushUrl({ url: 'pages/TableOcrPage' });
           })
@@ -301,11 +303,14 @@ export struct AgentDrawerView {
     .width('100%')
     .padding({ left: 14, right: 14, top: 14, bottom: 14 })
     .borderRadius(18)
-    .backgroundColor(Color.Transparent)
+    .backgroundColor(this.currentAgentId === agent.id ? $r('app.color.surface') : Color.Transparent)
     .border({
       width: this.currentAgentId === agent.id ? 1 : 0,
-      color: $r('app.color.divider')
+      color: $r('app.color.control_outline')
     })
+    .shadow(this.currentAgentId === agent.id ?
+      { radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 } :
+      { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
     .margin({ bottom: 6 })
     .onClick(() => {
       this.onSelectAgent(agent.id);
@@ -334,11 +339,14 @@ export struct AgentDrawerView {
     .width('100%')
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
     .borderRadius(16)
-    .backgroundColor(Color.Transparent)
+    .backgroundColor(this.currentConversationId === conv.id ? $r('app.color.surface') : Color.Transparent)
     .border({
       width: this.currentConversationId === conv.id ? 1 : 0,
-      color: $r('app.color.divider')
+      color: $r('app.color.control_outline')
     })
+    .shadow(this.currentConversationId === conv.id ?
+      { radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 } :
+      { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 })
     .margin({ bottom: 4 })
     .onClick(() => {
       this.onSelectConversation(conv.id);

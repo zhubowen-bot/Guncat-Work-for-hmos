@@ -371,8 +371,9 @@ struct SettingsPage {
           .height(32)
           .padding({ left: 12, right: 12 })
           .borderRadius(16)
-          .backgroundColor(Color.Transparent)
-          .border({ width: 1, color: $r('app.color.divider') })
+          .backgroundColor($r('app.color.surface'))
+          .border({ width: 1, color: $r('app.color.control_outline') })
+          .shadow({ radius: 8, color: '#14000000', offsetX: 0, offsetY: 2 })
           .alignItems(VerticalAlign.Center)
           .onClick((): void => {
             this.openPersonalEditor('');
@@ -1593,8 +1594,9 @@ struct SettingsPage {
       .height(42)
       .padding({ left: 16, right: 16 })
       .borderRadius(21)
-      .backgroundColor(Color.Transparent)
-      .border({ width: 1, color: $r('app.color.divider') })
+      .backgroundColor($r('app.color.surface'))
+      .border({ width: 1, color: $r('app.color.control_outline') })
+      .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
       .alignItems(VerticalAlign.Center)
       .margin({ top: 18 })
       .onClick((): void => {
