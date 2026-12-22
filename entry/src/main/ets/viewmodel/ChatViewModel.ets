@@ -386,6 +386,8 @@ export class ChatViewModel {
         this.conversations[i].agentId = Constants.INTERACTIVE_AGENT_ID;
       }
     }
+    // 同一智能体名下只该有一条空的新对话: 清掉旧版本可能堆出来的重复空草稿
+    this.pruneStaleEmptyDrafts();
     // 启动清扫: 清掉没有对应会话的工作区目录与会话事件日志(旧版本残留/删除过程中崩溃/运行中被删后又被写回)。
     // 延后到首屏之后再做: 它要遍历 workspaces/sessions 目录, 大目录时会让冷启动
     // 多卡几百毫秒。清扫只处理孤儿, 晚一两秒没有任何副作用。
@@ -462,6 +464,77 @@ export class ChatViewModel {
     return latest;
   }
 
+  // 带工作区文件的空草稿(分享/拍照先落盘、用户还没发消息)。这类空对话不能删,
+  // 新建对话时直接复用它, 避免同一智能体堆出第二条空对话。
+  private findLatestFileBackedEmptyDraftForAgent(agentId: string): Conversation | null {
+    let latest: Conversation | null = null;
+    for (let i: number = 0; i < this.conversations.length; i++) {
+      let c: Conversation = this.conversations[i];
+      if (c.agentId !== agentId || c.messages.length > 0) {
+        continue;
+      }
+      if (!this.conversationWorkspaceHasFiles(c)) {
+        continue;
+      }
+      if (latest === null || c.createdAt > latest.createdAt) {
+        latest = c;
+      }
+    }
+    return latest;
+  }
+
+  // 同一智能体名下只保留一条空的新对话: 清掉其余没有工作区文件的空草稿。
+  // keepId 指定的空草稿保留(调用方准备复用它); 带工作区文件的空草稿一律不删。
+  private pruneEmptyConversationsForAgent(agentId: string, keepId: string): void {
+    let next: Conversation[] = [];
+    let removed: boolean = false;
+    for (let i: number = 0; i < this.conversations.length; i++) {
+      let c: Conversation = this.conversations[i];
+      if (c.agentId !== agentId || c.messages.length > 0 || c.id === keepId ||
+        this.conversationWorkspaceHasFiles(c)) {
+        next.push(c);
+        continue;
+      }
+      this.deleteConversationData(c.id);
+      removed = true;
+      if (c.id === this.currentConversationId) {
+        this.currentConversationId = '';
+      }
+    }
+    if (removed) {
+      this.conversations = next;
+      this.persistConversations();
+    }
+  }
+
+  // 启动时清理旧版本遗留的重复空草稿: 每个智能体只保留最新一条, 且只删没有工作区文件的。
+  private pruneStaleEmptyDrafts(): void {
+    let agentIds: string[] = [];
+    let kept: Conversation[] = [];
+    for (let i: number = 0; i < this.conversations.length; i++) {
+      let c: Conversation = this.conversations[i];
+      if (c.messages.length > 0) {
+        continue;
+      }
+      let idx: number = -1;
+      for (let k: number = 0; k < agentIds.length; k++) {
+        if (agentIds[k] === c.agentId) {
+          idx = k;
+          break;
+        }
+      }
+      if (idx === -1) {
+        agentIds.push(c.agentId);
+        kept.push(c);
+      } else if (c.createdAt > kept[idx].createdAt) {
+        kept[idx] = c;
+      }
+    }
+    for (let i: number = 0; i < agentIds.length; i++) {
+      this.pruneEmptyConversationsForAgent(agentIds[i], kept[i].id);
+    }
+  }
+
   // 切换智能体('work' / 'interactive' 即工作模式 / 交互模式虚拟智能体)
   async selectAgent(agentId: string): Promise<void> {
     let target: Agent | null = null;
@@ -494,7 +567,7 @@ export class ChatViewModel {
   //
   // 与 selectAgent 的差别:
   //   1. 只找空对话, 不找 latest —— 目标模式有历史时也不会被带进历史;
-  //   2. 目标模式已有空对话就复用(来回换挡始终停在同一条新对话上);
+  //   2. 目标模式已有空对话就复用(来回换挡始终停在同一条新对话上), 同智能体名下多余的空草稿顺手回收;
   //   3. 没有空对话才新建, 且不清理换挡前的空对话 —— 交互/工作两个模式各自保留一份
   //      未使用的新对话, 反复换挡不会一边建一边删, 也不会越换越多。
   // 侧边栏/抽屉选择智能体仍走 selectAgent(打开该智能体最新会话), 那里才是"看历史"的入口。
@@ -517,6 +590,8 @@ export class ChatViewModel {
       await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_AGENT_ID, agentId);
     }
     let draft: Conversation | null = this.findLatestEmptyConversationForAgent(agentId);
+    // 该智能体名下多余的空草稿(历史版本点新建堆出来的)顺手回收, 只留准备复用的这一条
+    this.pruneEmptyConversationsForAgent(agentId, draft !== null ? draft.id : '');
     if (draft !== null) {
       if (draft.id !== this.currentConversationId) {
         await this.openConversation(draft.id);
@@ -585,9 +660,23 @@ export class ChatViewModel {
 
   // 新建对话(模式由当前智能体决定: work → 工作模式, interactive → 交互模式, 其他 → 聊天模式)
   async startNewConversation(): Promise<void> {
-    // 清空空对话(用户主动点"新建"时, 上一份空草稿直接回收; 胶囊换挡走 createConversationForCurrentAgent,
-    // 不清理另一模式的空草稿, 见 selectAgentForNewConversation 的说明)
-    await this.cleanupEmptyConversation();
+    if (this.currentAgent === null) {
+      return;
+    }
+    let agentId: string = this.currentAgent.id;
+    // 同一智能体名下只允许有一条空的新对话。用户可能正站在该模式的历史会话上点"新建",
+    // 之前留下的空草稿并不在当前位 —— 按智能体清理所有没有工作区文件的空草稿, 不只是当前这条。
+    let fileDraft: Conversation | null = this.findLatestFileBackedEmptyDraftForAgent(agentId);
+    this.pruneEmptyConversationsForAgent(agentId, fileDraft !== null ? fileDraft.id : '');
+    if (fileDraft !== null) {
+      // 带工作区文件的空草稿(分享/拍照先落盘)不能删: 直接复用它, 不再堆出第二条空对话
+      if (fileDraft.id !== this.currentConversationId) {
+        await this.openConversation(fileDraft.id);
+      } else {
+        this.notifyUIChange();
+      }
+      return;
+    }
     await this.createConversationForCurrentAgent();
   }
 
@@ -624,26 +713,6 @@ export class ChatViewModel {
     }
     // 立即刷新侧栏/抽屉的会话列表投影, 新建的会话马上可见
     this.notifyUIChange();
-  }
-
-  private async cleanupEmptyConversation(): Promise<void> {
-    let conv: Conversation | null = this.currentConversation;
-    if (conv !== null && conv.messages.length === 0) {
-      // 空对话不等于空工作区: 系统分享/拍照是先落工作区、用户还没发消息就有文件的。
-      // 这种"空对话"不能删 —— 删掉会话只是把它的 id 从列表里抹掉, 沙箱目录还在磁盘上,
-      // 但用户再也看不到那份文件了(报障现象就是"分享同步过, 工作区里却丢了")。
-      if (this.conversationWorkspaceHasFiles(conv)) {
-        return;
-      }
-      // 闭包内不继承可空变量的收窄, 先落成非空局部量
-      let emptyConv: Conversation = conv;
-      this.conversations = this.conversations.filter((c: Conversation): boolean => c.id !== emptyConv.id);
-      this.currentConversationId = '';
-      // 空对话通常连目录都没有(工作区目录是第一次写文件/取快照时才建的), deleteWorkspace 对不存在
-      // 的目录是空操作; 这里照样调一次, 是为了兜住"上传了文件又删掉、目录只剩空壳"的情形。
-      this.deleteConversationData(emptyConv.id);
-      this.persistConversations();
-    }
   }
 
   // 删除会话在磁盘上的全部痕迹: 工作区目录 + 会话事件日志。

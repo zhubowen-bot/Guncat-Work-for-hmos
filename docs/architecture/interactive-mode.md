@@ -28,7 +28,7 @@ Agent Loop 模式（`work` 与 `interactive`）里**模型的文件入口是沙�
 1. **附件区在 Agent Loop 模式只是暂存**：`sendMessage()` 的 Agent Loop 分支不把 `pendingFiles` 变成 `Message.attachments`，只把"文件已上传到工作区"写进消息（图片另附一句"用 `view_image` 读"）。此前这里会把暂存文件一并当附件送出，表现为"分享的文件同步过工作区、却像没同步"。
 2. **发送前兜底同步**：分享到达时若还在聊天模式（没有工作区可用），文件只暂存；用户随后切到交互/工作模式直接发送时，`sendMessage()` 会先把它补写进当前会话的工作区（`syncStagedFilesToWorkspace`），写失败的留在附件区并提示，不静默丢弃。
 3. **同一来源只落盘一次**：`ChatViewModel.workspaceSyncedSources`（`会话id\n源 uri → 工作区文件名`）挡住"分享到达同步一次 + 发送前兜底再同步一次"造成的重复副本。
-4. **带文件的空会话不能清**：`cleanupEmptyConversation()` 现在会先看该会话工作区是否已有文件——分享/拍照是先落工作区、用户还没发消息就有文件，删掉会话只会让目录变成孤儿（用户看到的正是"工作区里那份丢了"）。
+4. **带文件的空会话不能清**：`findLatestFileBackedEmptyDraftForAgent()` 会先看空会话的工作区是否已有文件——分享/拍照是先落工作区、用户还没发消息就有文件，这类草稿不删，新建对话时直接复用；`pruneEmptyConversationsForAgent()` 只回收同一智能体名下没有工作区文件的多余空草稿，保证每个智能体只保留一条空的新对话。
 
 ## 2. 提示词分叉
 

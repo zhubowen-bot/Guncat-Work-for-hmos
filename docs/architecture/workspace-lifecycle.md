@@ -42,7 +42,7 @@
 | 任务执行中删会话 | 目录删了，循环随后写入工具结果 → 目录重新出现，界面上再也看不到 | 删除前先 `stopStreaming()`；循环 `finally` 里再 `reapDeletedConversation()` 补删一次 |
 | 删除过程中进程被杀（闪退/OOM/强退） | 目录只删了一半，或列表已删、目录还在 | 启动清扫（见下）按会话列表补齐 |
 | 旧版本根本没有删工作区 | 升级上来的设备带着一批孤儿目录，永久占空间 | 启动清扫一次回收 |
-| 空对话被"自动清理" | `cleanupEmptyConversation` 只从列表移除，不留文件 | 移除时同样调 `deleteConversationData()`（空目录也清） |
+| 空对话被"自动清理" | `pruneEmptyConversationsForAgent` 只从列表移除，不留文件 | 移除时同样调 `deleteConversationData()`（空目录也清）；带工作区文件的空草稿不清理，启动清扫与新建时也遵守这条保护 |
 
 ### 启动清扫（`ChatViewModel.sweepOrphanData()`）
 
