@@ -66,11 +66,11 @@ export struct AgentDrawerView {
           Row() {
             SymbolGlyph($r('sys.symbol.plus'))
               .fontSize(16)
-              .fontColor([$r('app.color.quick_entry_icon')])
+              .fontColor([$r('app.color.text_primary')])
               .fontWeight(FontWeight.Medium)
             Text('新建对话')
               .fontSize(14)
-              .fontColor($r('app.color.quick_entry_text'))
+              .fontColor($r('app.color.text_primary'))
               .fontWeight(FontWeight.Medium)
               .margin({ left: 10 })
           }
@@ -87,11 +87,11 @@ export struct AgentDrawerView {
           Row() {
             SymbolGlyph($r('sys.symbol.square_grid_2x2'))
               .fontSize(16)
-              .fontColor([$r('app.color.quick_entry_icon')])
+              .fontColor([$r('app.color.text_primary')])
               .fontWeight(FontWeight.Medium)
             Text('表格提取')
               .fontSize(14)
-              .fontColor($r('app.color.quick_entry_text'))
+              .fontColor($r('app.color.text_primary'))
               .fontWeight(FontWeight.Normal)
               .margin({ left: 10 })
           }
@@ -246,17 +246,17 @@ export struct AgentDrawerView {
     Column() {
       Row() {
         // Agent Loop 虚拟智能体用矢量图标(无底色), 普通智能体用自定义图标或猫头像
-        // 侧边栏图标用 #0A59F7, 与轻简/效率/专家三个模式图标的蓝一致(非应用品牌蓝)
+        // 选中态图标与文字统一用品牌蓝, 未选中态图标与文字统一用主文字色
         if (agent.id === 'work') {
           Image($r('app.media.ic_work'))
             .width(32)
             .height(32)
-            .fillColor('#0A59F7')
+            .fillColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.text_primary'))
         } else if (agent.id === 'interactive') {
           Image($r('app.media.ic_interactive'))
             .width(32)
             .height(32)
-            .fillColor('#0A59F7')
+            .fillColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.text_primary'))
         } else {
           Image(agent.icon !== '' ? $rawfile(agent.icon) : $r('app.media.cat_avatar'))
             .width(32)
@@ -274,7 +274,7 @@ export struct AgentDrawerView {
             .width('100%')
           Text(agent.shortDescription !== '' ? agent.shortDescription : agent.description)
             .fontSize(12)
-            .fontColor($r('app.color.text_secondary'))
+            .fontColor(this.currentAgentId === agent.id ? $r('app.color.brand') : $r('app.color.text_primary'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .width('100%')
