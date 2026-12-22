@@ -25,6 +25,7 @@ import { UsageMeter } from './UsageMeter';
 import { AbortSignal } from '../common/Types';
 import { Constants } from '../common/Constants';
 import { PromptBuilder } from '../common/PromptBuilder';
+import { ProjectInstructions } from '../common/ProjectInstructions';
 import { ToolRegistry } from '../common/ToolRegistry';
 import { PromptBudget, PromptBudgetSnapshot } from '../common/PromptBudget';
 import { LLMProtocol } from '../common/LLMProtocol';
@@ -1797,6 +1798,17 @@ export class AgentLoopService {
       lines.push('</session_schedules>');
     }
     return lines.join('\n');
+  }
+
+  // 从历史末尾向前找最近一条项目指令块; 内容相同就不重复追加。
+  static findLastProjectInstructions(messages: LoopMessage[]): string {
+    for (let i: number = messages.length - 1; i >= 0; i--) {
+      let m: LoopMessage = messages[i];
+      if (m.role === 'user' && m.content.startsWith(ProjectInstructions.PREFIX)) {
+        return m.content;
+      }
+    }
+    return '';
   }
 
   // 从历史末尾向前找最近一条运行时快照的内容(没有则返回空串);

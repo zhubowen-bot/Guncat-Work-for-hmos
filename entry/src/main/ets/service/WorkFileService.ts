@@ -17,6 +17,7 @@ import { HarnessTools } from './HarnessTools';
 import { arrayBufferToBase64 } from '../common/Utils';
 import { ToolRegistry } from '../common/ToolRegistry';
 import { Constants } from '../common/Constants';
+import { ProjectInstructionCandidate, ProjectInstructions } from '../common/ProjectInstructions';
 import { AigcMark } from '../common/AigcMark';
 import { FileObservation } from '../common/FileObservation';
 import { OrphanSweep } from '../common/OrphanSweep';
@@ -518,6 +519,49 @@ export class WorkFileService {
     WorkFileService.treeCacheAt.set(root, now);
     WorkFileService.treeCacheText.set(root, text);
     return text;
+  }
+
+  // 读取工作区根目录优先级最高的有效项目指令文件, 返回已经带来源/安全边界的模型可见块。
+  // 只按上限读取前 96KB, 不把数 MB 的文件整份读入内存; 无文件或全是空文件时返回空串。
+  static loadProjectInstructions(context: common.UIAbilityContext, convId: string): string {
+    let root: string = WorkFileService.workspaceRoot(context, convId);
+    if (!fileIo.accessSync(root)) {
+      return '';
+    }
+    for (let i: number = 0; i < Constants.WORK_INSTRUCTION_FILES.length; i++) {
+      let rel: string = Constants.WORK_INSTRUCTION_FILES[i];
+      let abs: string | null = WorkFileService.resolveSafe(root, rel);
+      if (abs === null || !fileIo.accessSync(abs)) {
+        continue;
+      }
+      let stat: fileIo.Stat;
+      try {
+        stat = fileIo.statSync(abs);
+      } catch (e) {
+        continue;
+      }
+      if (!stat.isFile() || stat.size === 0) {
+        continue;
+      }
+      try {
+        let bytes: Uint8Array = WorkFileService.readBytes(abs,
+          Constants.WORK_INSTRUCTION_MAX_BYTES);
+        if (WorkFileService.looksBinary(bytes)) {
+          continue;
+        }
+        let decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+        let candidate: ProjectInstructionCandidate = new ProjectInstructionCandidate();
+        candidate.path = rel;
+        candidate.content = decoder.decodeToString(bytes, { stream: false });
+        let selected = ProjectInstructions.select([candidate], Constants.WORK_INSTRUCTION_MAX_CHARS);
+        if (selected !== null) {
+          return ProjectInstructions.render(selected);
+        }
+      } catch (e) {
+        continue;
+      }
+    }
+    return '';
   }
 
   static ensureWorkspace(context: common.UIAbilityContext, convId: string): void {

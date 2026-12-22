@@ -42,6 +42,8 @@ port('common/ToolExecutionGuard.ts', 'ToolExecutionGuard.ts', []);
 port('common/ToolSchemaValidator.ts', 'ToolSchemaValidator.ts', []);
 port('common/ToolRegistry.ts', 'ToolRegistry.ts', []);
 port('common/PromptBuilder.ts', 'PromptBuilder.ts', []);
+port('common/ProjectInstructions.ts', 'ProjectInstructions.ts', []);
+port('common/CompactionRetention.ts', 'CompactionRetention.ts', []);
 port('model/PersonalInstruction.ts', 'PersonalInstruction.ts', []);
 port('common/PersonalInstructionPrompt.ts', 'PersonalInstructionPrompt.ts',
   [["from '../model/PersonalInstruction'", "from './PersonalInstruction.ts'"]]);

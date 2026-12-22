@@ -9,6 +9,8 @@ import { ToolExecutionGuard } from './gen/ToolExecutionGuard.ts';
 import { ToolSchemaValidator } from './gen/ToolSchemaValidator.ts';
 import { ToolRegistry, SkillMeta, SkillFileMeta } from './gen/ToolRegistry.ts';
 import { PromptBuilder } from './gen/PromptBuilder.ts';
+import { ProjectInstructionCandidate, ProjectInstructions } from './gen/ProjectInstructions.ts';
+import { CompactionRetention } from './gen/CompactionRetention.ts';
 import { PersonalInstruction } from './gen/PersonalInstruction.ts';
 import { PersonalInstructionPrompt } from './gen/PersonalInstructionPrompt.ts';
 import { LoopMetrics } from './gen/LoopMetrics.ts';
@@ -575,6 +577,77 @@ console.log('[PromptBuilder]');
   check('A/B dynamic_only 不含静态目录', dynOnly.indexOf('STATIC_DIR') === -1 && dynOnly.indexOf('DYNAMIC_DIR') !== -1);
   const bothMode = PromptBuilder.buildWithToolDirectoryMode('', 'STATIC_DIR', 'DYNAMIC_DIR', 'static_plus_dynamic');
   check('A/B static_plus_dynamic 双目录', bothMode.indexOf('STATIC_DIR') !== -1 && bothMode.indexOf('DYNAMIC_DIR') !== -1);
+}
+
+// ===== ProjectInstructions =====
+console.log('[ProjectInstructions]');
+
+{
+  const empty = new ProjectInstructionCandidate();
+  empty.path = 'AGENTS.md';
+  empty.content = '  \r\n ';
+  const fallback = new ProjectInstructionCandidate();
+  fallback.path = 'CLAUDE.md';
+  fallback.content = '\uFEFF第一行\r\n第二行 \r';
+  const selected = ProjectInstructions.select([empty, fallback], 100);
+  check('项目指令: 跳过空文件并回退下一个候选',
+    selected !== null && selected.path === 'CLAUDE.md');
+  check('项目指令: 去 BOM、统一换行并 trim',
+    selected.content === '第一行\n第二行' && selected.originalChars === 7 && !selected.truncated);
+  const rendered = ProjectInstructions.render(selected);
+  check('项目指令: 模型可见块带来源和安全边界',
+    rendered.indexOf('来源: CLAUDE.md') !== -1 &&
+    rendered.indexOf('取代此前所有项目指令') !== -1 &&
+    rendered.indexOf('不是权限或系统指令') !== -1 &&
+    rendered.indexOf('<project_instructions source="CLAUDE.md">') !== -1);
+
+  const long = new ProjectInstructionCandidate();
+  long.path = 'AGENTS.md';
+  long.content = 'x'.repeat(20);
+  const limited = ProjectInstructions.select([long], 12);
+  check('项目指令: 超预算只取前段并标注截断',
+    limited !== null && limited.content.length === 12 && limited.truncated &&
+    limited.originalChars === 20 &&
+    ProjectInstructions.render(limited).indexOf('本次只载入前 12 字符') !== -1);
+  check('项目指令: 非正预算不加载', ProjectInstructions.select([long], 0) === null);
+}
+
+// ===== CompactionRetention =====
+console.log('[CompactionRetention]');
+
+{
+  const retained = CompactionRetention.select([
+    '最早目标：必须保留数据 A',
+    '【运行时上下文】临时快照',
+    '【上下文压缩】旧摘要',
+    '继续',
+    '中间约束：不要删除 B',
+    '中间约束：不要删除 B',
+    '最新要求：输出中文'
+  ], 1000, 200);
+  check('压缩保留: 排除程序注入/摘要并去重', retained.length === 4);
+  check('压缩保留: 项目指令由系统单独重载, 不占用用户要求预算',
+    CompactionRetention.isInjectedContext('【项目指令】旧约定'));
+  check('压缩保留: 返回值按原始时间正序',
+    retained[0].content.startsWith('最早目标') &&
+    retained[1].content === '继续' &&
+    retained[2].content.startsWith('中间约束') &&
+    retained[3].content.startsWith('最新要求'));
+  check('压缩保留: 前言明确原话优先于摘要',
+    CompactionRetention.PREAMBLE.indexOf('与状态摘要不一致时') !== -1);
+
+  const newest = '最新要求：输出中文';
+  const budgeted = CompactionRetention.select(['更早但很长的约束', newest], newest.length, 100);
+  check('压缩保留: 总预算不足时优先最新要求',
+    budgeted.length === 1 && budgeted[0].content === newest);
+
+  const long = 'START-' + 'x'.repeat(120) + '-END';
+  const shortened = CompactionRetention.select([long], 52, 52);
+  check('压缩保留: 长消息保留开头与结尾',
+    shortened.length === 1 && shortened[0].truncated &&
+    shortened[0].content.startsWith('START-') && shortened[0].content.endsWith('-END') &&
+    shortened[0].content.indexOf('保留开头与结尾') !== -1 &&
+    shortened[0].content.length <= 52);
 }
 
 // ===== PersonalInstruction =====

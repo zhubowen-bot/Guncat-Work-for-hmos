@@ -51,6 +51,8 @@ for (const [relSrc, relDst, replaces] of [
   ['common/ToolSchemaValidator.ts', 'ToolSchemaValidator.ts', []],
   ['common/ToolRegistry.ts', 'ToolRegistry.ts', []],
   ['common/PromptBuilder.ts', 'PromptBuilder.ts', []],
+  ['common/ProjectInstructions.ts', 'ProjectInstructions.ts', []],
+  ['common/CompactionRetention.ts', 'CompactionRetention.ts', []],
   ['model/PersonalInstruction.ts', 'PersonalInstruction.ts', []],
   ['common/PersonalInstructionPrompt.ts', 'PersonalInstructionPrompt.ts', []],
   ['common/InteractiveTiers.ts', 'InteractiveTiers.ts', []],

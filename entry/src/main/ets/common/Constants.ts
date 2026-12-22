@@ -127,6 +127,9 @@ export class Constants {
   static readonly WORK_COMPACT_KEEP_MESSAGES: number = 12;
   // 上下文压缩摘要的最大字符数
   static readonly WORK_SUMMARY_MAX_CHARS: number = 2400;
+  // 压缩后另行保留的原始用户要求: 单条与合计双限额, 防止摘要漏掉关键约束
+  static readonly WORK_COMPACT_RETAIN_USER_MAX_CHARS: number = 16000;
+  static readonly WORK_COMPACT_RETAIN_PER_MESSAGE_CHARS: number = 6000;
   // 深度思考条展开时工具结果的最大展示字符数
   static readonly WORK_STEP_DISPLAY_CHARS: number = 500;
   // LLM 请求自动重试次数(429/5xx/408/409/425/网络传输/流截断/空响应), 指数退避 500ms→8s+抖动;
@@ -250,9 +253,11 @@ export class Constants {
   // 本轮所有引用正文的合计上限(字符)
   static readonly WORK_MENTION_TOTAL_MAX_CHARS: number = 60000;
   // ===== 工作区项目指令文件(AGENTS.md 一类) =====
-  // 这些文件不会被系统自动注入(手机端内存与上下文都紧), 而是在提示词里明确要求模型
-  // 开工前自己 read_file 读一遍; 用户说「以后都按这个来」时也写进第一项。
+  // 每轮只自动载入优先级最高的一个有效文件; 正文字符预算与工具结果上限同级,
+  // 超长部分明确标注并保留 read_file 续读入口, 不把整份大文件塞进运行时快照。
   static readonly WORK_INSTRUCTION_FILES: string[] = ['AGENTS.md', 'CLAUDE.md', 'GUNCAT.md'];
+  static readonly WORK_INSTRUCTION_MAX_CHARS: number = 24000;
+  static readonly WORK_INSTRUCTION_MAX_BYTES: number = 96 * 1024;
   // web_fetch: 下载字节上限 / 送回模型字符上限
   static readonly WORK_WEBFETCH_MAX_BYTES: number = 2 * 1024 * 1024;
   static readonly WORK_WEBFETCH_MAX_CHARS: number = 24000;

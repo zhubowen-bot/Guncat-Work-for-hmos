@@ -19,6 +19,7 @@ import { LoopMetrics } from '../common/LoopMetrics';
 import { ToolScheduler, ScheduledGroup } from '../common/ToolScheduler';
 import { RepeatDetector } from '../common/RepeatDetector';
 import { LoopDecisions } from '../common/LoopDecisions';
+import { CompactionRetention, RetainedUserRequirement } from '../common/CompactionRetention';
 import { WorkLoopStateMachine } from '../common/WorkLoopStateMachine';
 import { WorkLoopPlanner, WorkLoopTurnInfo, WorkLoopStep } from '../common/WorkLoopPlanner';
 import { WorkLoopStepInfoBuilder } from '../common/WorkLoopStepInfoBuilder';
@@ -3855,6 +3856,13 @@ if (this.abortSignal.aborted) {
       goalText = GoalService.render(goal);
     }
     scheduleText = ScheduleService.renderList(ScheduleService.list(root));
+    let projectInstructions: string = WorkFileService.loadProjectInstructions(ctx, convId);
+    // 项目指令独立成消息、只在正文/来源变化时追加; 不放进每次文件树变化的快照里,
+    // 否则 24KB 约定会随文件树反复复制进上下文。
+    if (projectInstructions !== '' &&
+      projectInstructions !== AgentLoopService.findLastProjectInstructions(messages)) {
+      messages.push(LoopMessage.user(projectInstructions));
+    }
     let snapshot: string = AgentLoopService.buildRuntimeSnapshot(tree, todoText, goalText, scheduleText);
     if (LoopDecisions.shouldAppendSnapshot(AgentLoopService.findLastSnapshot(messages), snapshot)) {
       messages.push(LoopMessage.user(snapshot));
@@ -3899,6 +3907,9 @@ if (this.abortSignal.aborted) {
     }
     // 第二级: 前缀复用式摘要压缩
     let compacted: boolean = false;
+    // 摘要/原始要求是压缩后的骨架; 仍超预算时先从保留的最近历史中最旧处丢,
+    // 不能沿用 index=1 把刚生成的状态摘要第一个删掉。
+    let fallbackTrimStart: number = 1;
     if (oldEnd > 1) {
       let summary: string = '';
       try {
@@ -3914,12 +3925,31 @@ if (this.abortSignal.aborted) {
           summary = summary.substring(0, Constants.WORK_SUMMARY_MAX_CHARS) + '…';
         }
         let kept: LoopMessage[] = messages.slice(oldEnd);
+        // 摘要由模型改写, 可能漏掉早期约束。额外保留压缩前的真实用户消息原话,
+        // 与 Codex 压缩后保留 user message 的做法一致; 运行时快照与工具图片不进入这里。
+        let oldUserTexts: string[] = [];
+        for (let k: number = 1; k < oldEnd; k++) {
+          let oldMsg: LoopMessage = messages[k];
+          if (oldMsg.role === 'user' && oldMsg.imageDataUrl === '') {
+            oldUserTexts.push(oldMsg.content);
+          }
+        }
+        let retained: RetainedUserRequirement[] = CompactionRetention.select(oldUserTexts,
+          Constants.WORK_COMPACT_RETAIN_USER_MAX_CHARS,
+          Constants.WORK_COMPACT_RETAIN_PER_MESSAGE_CHARS);
         let rebuilt: LoopMessage[] = [LoopMessage.system(this.modeSystemPrompt(loopMode)),
           LoopMessage.user('【上下文压缩】以下为此前 ' + (oldEnd - 1).toString() +
-            ' 条执行历史的状态摘要, 请基于它继续任务:\n' + summary)];
+            ' 条执行历史的状态摘要, 请基于它继续任务；后续附带的原始用户消息优先于摘要中的改写:\n' + summary)];
+        if (retained.length > 0) {
+          rebuilt.push(LoopMessage.user(CompactionRetention.PREAMBLE));
+          for (let k: number = 0; k < retained.length; k++) {
+            rebuilt.push(LoopMessage.user(retained[k].content));
+          }
+        }
         for (let k: number = 0; k < kept.length; k++) {
           rebuilt.push(kept[k]);
         }
+        fallbackTrimStart = rebuilt.length - kept.length;
         messages.splice(0, messages.length);
         for (let k: number = 0; k < rebuilt.length; k++) {
           messages.push(rebuilt[k]);
@@ -3939,8 +3969,9 @@ if (this.abortSignal.aborted) {
     while (messages.length > 2 &&
       (remainingChars >= Constants.WORK_CONTEXT_MAX_CHARS ||
         this.estimateWorkTokens(remainingChars) >= threshold)) {
-      remainingChars -= msgChars(messages[1]);
-      messages.splice(1, 1);
+      let dropAt: number = fallbackTrimStart < messages.length ? fallbackTrimStart : 1;
+      remainingChars -= msgChars(messages[dropAt]);
+      messages.splice(dropAt, 1);
       compacted = true;
     }
     if (compacted) {

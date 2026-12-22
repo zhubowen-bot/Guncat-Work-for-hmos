@@ -42,8 +42,9 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 
 - **循环驱动引擎（默认启用）**：`WORK_USE_DRIVER_LOOP=true`，`executeWorkLoop` 先分派到 `executeWorkLoopDriver`，由 `WorkLoopDriverBridge.runWithStep` + `runDriverStep` 驱动循环级状态机/计划器；旧 `executeWorkLoop` 保留可回退（改回 `false` 即可）。
 - **每轮一条消息**是时间线 UI 的数据基础：消息列表天然按「思考→工具→正文」时序排列，不再复用单条大消息。
-- **上下文自动压缩（缓存感知，对齐 DeepSeek Harness）**：预算优先用上一请求真实 prompt tokens（usage 锚定）对比 `WORK_CONTEXT_WINDOW_TOKENS`×0.85（1M×0.85=85 万 token），无 usage 数据时按会话实测字符→token 比例估算。超预算时两级处理：先无模型修剪早期过长工具结果（头尾节选 + 精确省略提示），不够再把早期历史交给模型压缩成「状态摘要」（≤2400 字，保留最近 12 条原样）——摘要请求自带完整前缀（静态系统提示词+工具定义+历史），对模型侧 KV 缓存是上一请求的延续而非冷启动，前缀按缓存命中计价。摘要失败或仍超预算才回退为从最旧处整条丢弃；若请求直接报上下文超限，强制压缩后自动重试一次。任务清单与工作区文件不参与压缩，始终可被模型 `read_file` 找回——这是长任务跨上下文存续状态的关键。时间线上会标注「已自动压缩早期历史」。
+- **上下文自动压缩（缓存感知，对齐 DeepSeek Harness；约束保留对齐 Codex）**：预算优先用上一请求真实 prompt tokens（usage 锚定）对比 `WORK_CONTEXT_WINDOW_TOKENS`×0.85（1M×0.85=85 万 token），无 usage 数据时按会话实测字符→token 比例估算。超预算时两级处理：先无模型修剪早期过长工具结果（头尾节选 + 精确省略提示），不够再把早期历史交给模型压缩成「状态摘要」（≤2400 字，保留最近 12 条原样）。摘要之外，`CompactionRetention` 再按时间顺序保留真实用户消息原话（总计 16000 字符、单条 6000 字符，优先最新；超长时保留头尾），运行时快照/旧摘要/工具图片/系统项目指令不进入保留集，避免模型摘要漏掉关键约束。摘要请求自带完整前缀（静态系统提示词+工具定义+历史），对模型侧 KV 缓存是上一请求的延续而非冷启动，前缀按缓存命中计价。摘要失败或仍超预算才回退为从最旧历史整条丢弃；已有摘要时先从保留的最近历史中丢，避免把刚生成的摘要第一个删掉。若请求直接报上下文超限，强制压缩后自动重试一次。任务清单与工作区文件不参与压缩，始终可被模型 `read_file` 找回——这是长任务跨上下文存续状态的关键。时间线上会标注「已自动压缩早期历史」。
 - **前缀缓存设计**：系统提示词全静态（构建一次不再变）；日期/文件树/任务清单以「运行时上下文」快照 user 消息追加到历史末尾、且仅在内容变化时追加；历史严格追加式增长（压缩是唯一改写历史的操作）——相邻两轮请求共享逐字节相同前缀，模型侧 KV 缓存可跨轮命中，写文件后也只有末尾一小段需要重算。
+- **项目指令自动载入（对齐 Codex 的 AGENTS.md 发现/预算语义）**：每个模型轮次前，`WorkFileService.loadProjectInstructions()` 按 `AGENTS.md → CLAUDE.md → GUNCAT.md` 选工作区根目录第一个非空文本文件，最多读取 96KB，`ProjectInstructions` 统一换行、去 BOM、按 24000 字符裁剪，再作为独立的【项目指令】user 消息追加；只有正文/来源变化才追加，不随文件树快照重复复制。它不修改静态系统提示词，所以仍保持 KV 缓存前缀稳定。渲染块明确写出「最新取代旧指令」、来源与「项目约定不是权限」，并保留 `read_file` 续读截断部分的入口。
 - **中断**：`stopStreaming()` 同时调用 `ChatService.abort()` 与 `AgentLoopService.abort()`；中断轮若无产出则移除消息，否则追加「⏹ 任务已手动停止」。
 - **步数保险**：`WORK_MAX_STEPS(200)` 仅作为失控保护（防止工具调用死循环持续消耗），正常长任务触不到；触发后在最后一条消息标注「发送“继续”可接着执行」。
 - **用户插话（steering，对齐 dsh 的 next-step 注入）**：任务执行中用户再发一条消息**不打断任务**，而是进 `SteerQueue`（`common/SteerQueue.ts`）排队；只在**轮边界**注入 ——
@@ -51,16 +52,16 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
   ② 本轮已经决定收尾、但队列里还有插话时，计划器返回 `WorkLoopStep.STEER` 让驱动再跑一轮（收尾竞态另由 `WORK_STEER_TAIL_ROUNDS` 兜底），否则这条补充会挂在时间线上却没人回应。
   任何在途工具/流式输出都不会被切断，`tool_calls` 与 `tool_result` 的协议配对也不会被拆散。执行中点发送该走哪条路（正常发送 / 插话 / 提示等待）由 `SendRoute.decide()` 一处判定。
 
-## 2.1 核心层纯逻辑迭代（R13–R79，维护者看这里）
+## 2.1 核心层纯逻辑迭代（R13–R80，维护者看这里）
 
 6.1 之后对 Agent Loop 核心层做了系统性迭代，把“可决策、可测试”的部分抽成 `common/` 纯逻辑模块，运行期只做 IO 注入。改循环逻辑先看这批文件：
 
-- **决策/编排层**：`ToolScheduler`（调度分组 + `SchedulerSummary` 统计）、`RepeatDetector`（重复防护）、`LoopDecisions`（快照去重/溢出压缩/max_tokens/无效步判定）、`WorkLoopPlanner`（单轮 TOOL/FINISH/ABORT/COMPACT/STEER + `describe` 可读描述）、`WorkLoopSimulator`（全循环回归）、`WorkLoopDriver`（循环主体纯驱动：状态机+计划器+重试/压缩回调）、`SteerQueue` + `SendRoute`（插话队列 + 执行中发送路由，只在轮边界注入）、`WorkLoopDriverBridge` + `LoopTurnInfoMapper` + `WorkLoopStepInfoBuilder`（真实循环接入桥梁/单步信息纯构造）、`WorkLoopStateMachine`（idle/running/paused/awaiting_user/aborting）。
+- **决策/编排层**：`ToolScheduler`（调度分组 + `SchedulerSummary` 统计）、`RepeatDetector`（重复防护）、`LoopDecisions`（快照去重/溢出压缩/max_tokens/无效步判定）、`ProjectInstructions`（项目指令优先级/预算/安全边界）、`CompactionRetention`（压缩时用户原话保留）、`WorkLoopPlanner`（单轮 TOOL/FINISH/ABORT/COMPACT/STEER + `describe` 可读描述）、`WorkLoopSimulator`（全循环回归）、`WorkLoopDriver`（循环主体纯驱动：状态机+计划器+重试/压缩回调）、`SteerQueue` + `SendRoute`（插话队列 + 执行中发送路由，只在轮边界注入）、`WorkLoopDriverBridge` + `LoopTurnInfoMapper` + `WorkLoopStepInfoBuilder`（真实循环接入桥梁/单步信息纯构造）、`WorkLoopStateMachine`（idle/running/paused/awaiting_user/aborting）。
 - **协议层**：`LLMProtocol`（协议/端点单一事实源）、`ToolDefAdapter`（三协议工具形态）、`SSEProtocolAdapter` + `SSEAdapterFactory`（SSE 解析统一流水线，工作/聊天共用）。
 - **错误/重试**：`RetryPolicy`（指数退避+jitter+retry-after 独立封顶 60s+可重试 kind）、`RetryAfterParser`（Retry-After 头解析）、`ToolRetryPolicy`（工具级重试）、`HttpErrorClassifier`（状态码 → 分类/文案，408/425→transport、409→server）、`HttpTimeouts`（按请求体放大 connectTimeout + 传输错误人话化）、`LoopError`（显式 `retryable`/`userMessage`，纯层可单测）。
 - **插件/技能**：`ToolRegistry`（工具+技能元数据单一事实源）、`PluginManifestLoader`（manifest 解析/apply/unload）、`PluginHotLoader`（rawfile 热加载/reloadAll）、`PluginToolExecutor`（插件工具声明式实现注册）、`SkillDirectoryFormatter`（技能目录 full_index/trigger_only A/B）。
 - **可观测**：`LoopMetrics`（重试/压缩/max_tokens 计数）、`SessionLogAggregator`（协议维度 + 工具延迟 p50/p90/p99 + 跨会话聚合）、`PromptBudget`（token 预算估算）。
-- **测试**：`test/guncat-harness` 纯逻辑用例 **760 项全绿**；改 `common/` 后跑 `node setup.mjs && node test-core.mjs`，再 `node check-setup.mjs && tsc -p check/tsconfig.json`，最后 `assembleHap` 真机构建。
+- **测试**：`test/guncat-harness` 纯逻辑用例 **882 项全绿**；改 `common/` 后跑 `node setup.mjs && node test-core.mjs`，再 `node check-setup.mjs && tsc -p check/tsconfig.json`，最后 `assembleHap` 真机构建。
 
 ## 2.2 网络中断与自动重试（对齐安卓版，2026-10）
 
