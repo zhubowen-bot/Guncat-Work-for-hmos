@@ -194,6 +194,10 @@ struct ChatPage {
   // 让出键盘高度, 输入时整块输入区都留在键盘上方; 空态 hero 图标由锚点 onAreaChange 跟随新落点。
   onPageShow(): void {
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
+    // 从资料管理 / 设置等独立页返回时重新读盘当前会话工作区, 外部改动立即可见
+    if (this.vm.ready) {
+      this.vm.refreshWorkspace(true);
+    }
   }
 
   aboutToAppear(): void {
@@ -512,6 +516,14 @@ struct ChatPage {
     });
   }
 
+  // 资料管理页独立路由: 交接当前 VM, 用于读取实时对话列表并在改动后刷新工作区索引
+  private openWorkspaceManager(): void {
+    SettingsSession.bind(this.vm);
+    router.pushUrl({ url: 'pages/WorkspaceManagerPage' }).catch((): void => {
+      this.showToast('无法打开资料管理');
+    });
+  }
+
   // 用量页独立路由: 只读取本地日聚合账本, 不把统计对象挂到聊天页状态里。
   private openUsage(): void {
     router.pushUrl({ url: 'pages/UsagePage' }).catch((): void => {
@@ -673,6 +685,9 @@ struct ChatPage {
                 this.refreshTick++;
                 this.scrollToBottomDelayed();
               });
+            },
+            onOpenWorkspaceManager: () => {
+              this.openWorkspaceManager();
             },
             onSettings: () => {
               this.openSettings();
@@ -892,6 +907,10 @@ struct ChatPage {
               this.refreshTick++;
               this.scrollToBottomDelayed();
             });
+          },
+          onOpenWorkspaceManager: () => {
+            this.drawerOpen = false;
+            this.openWorkspaceManager();
           },
           onPlayGuide: () => {
             this.playGuideOpen = true;

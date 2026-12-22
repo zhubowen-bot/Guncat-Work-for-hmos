@@ -12,7 +12,8 @@ entry/src/main/ets/
 │   ├── SettingsPage.ets            # 独立设置页：模型/能力/声音/系统分组 + 二级详情（自动保存）
 │   ├── DeepSeekGuidePage.ets       # 模型配置「配置指引」：DeepSeek 注册、API Key 创建与粘贴五步说明
 │   ├── UsagePage.ets               # 用量与成本：账本汇总、53 周热力图、峰谷/额度、CSV 导出
-│   └── TableOcrPage.ets
+│   ├── TableOcrPage.ets            # 表格提取插件
+│   └── WorkspaceManagerPage.ets    # 资料管理页：按历史对话浏览 / 预览 / 重命名 / 导出 / 删除工作区文件
 ├── views/
 │   ├── ChatBubbleView.ets          # 聊天气泡（含深度思考条 / 工具步骤时间线 / WorkStepFormat）
 │   ├── WorkTurnView.ets            # Agent 模式时间线的单轮渲染（思考→工具→正文，无头像）
@@ -22,7 +23,7 @@ entry/src/main/ets/
 │   ├── WorkspaceBar.ets            # Agent 模式工作区面板（文件列表/上传/导出/清空）
 │   ├── WorkArtifactsCard.ets       # 任务产物卡片（行级 diff、预览/分享）
 │   ├── DetailsPanelView.ets        # 宽屏右侧详情：本轮统计、目标、工作区文件
-│   ├── DswSidebar.ets              # 宽屏侧边栏（Agent 分组 / 会话 / 用量 / 设置）
+│   ├── DswSidebar.ets              # 宽屏侧边栏（新建会话 / 资料管理 / Agent 分组 / 会话 / 用量 / 设置）
 │   ├── AskUserCard.ets             # ask_user_question 的单选/多选/补充卡片
 │   ├── PlayGuidePanel.ets          # 「玩转应用」页
 │   ├── RichTextView.ets
@@ -39,7 +40,7 @@ entry/src/main/ets/
 │   ├── ChatService.ts              # 三协议 SSE 流式（解析函数已导出供 AgentLoopService 复用）
 │   ├── AgentLoopService.ts         # Agent Loop：三协议 tool-calling 单轮请求 + 按模式的系统提示词（静态, 缓存红线）
 │   ├── WorkToolRunner.ets          # 工作模式工具统一分发入口（Office 生成/PPT 读写等 .ets 能力）
-│   ├── WorkFileService.ts          # 沙箱工作区 + 文件类/技能类工具实现 + 工具 Schema（toolDefs）
+│   ├── WorkFileService.ts          # 沙箱工作区 + 文件类/技能类工具实现 + 工具 Schema（toolDefs）+ 资料管理入口操作
 │   ├── IecRuntime.ets              # IEC 原生执行核接入：启服务、铺 launcher、并发上限、跑命令
 │   ├── IecShellService.ets         # shell 工具实现（参数校验/环境/格式化/spill），挂在 HarnessTools 钩子上
 │   ├── PythonService.ts            # run_python 工具：原生 CPython（libpython3.12.so）

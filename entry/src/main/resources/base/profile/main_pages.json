@@ -6,6 +6,7 @@
     "pages/TableOcrPage",
     "pages/UsagePage",
     "pages/PersonalInstructionEditPage",
-    "pages/LegalPage"
+    "pages/LegalPage",
+    "pages/WorkspaceManagerPage"
   ]
 }

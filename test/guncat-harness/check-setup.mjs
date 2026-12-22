@@ -231,7 +231,7 @@ writeFileSync(join(stubsDir, '@kit.CoreFileKit.ts'),
   `  function close(fileOrFd: File | number): Promise<void>;\n` +
   `  function closeSync(fileOrFd: File | number): void;\n` +
 `  function unlinkSync(path: string): void;  function rmdirSync(path: string): void;\n` +
-`  function copyFileSync(src: string, dest: string): void;\n` +
+`  function copyFileSync(src: string | number, dest: string | number): void;\n` +
 `  function renameSync(oldPath: string, newPath: string): void;\n` +
 `  function moveFileSync(src: string, dst: string): void;  function moveDirSync(src: string, dst: string): void;\n}\n` +
   `export declare namespace picker {\n` +

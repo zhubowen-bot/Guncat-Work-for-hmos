@@ -19,6 +19,7 @@ export struct AgentDrawerView {
   private onSelectConversation: (id: string) => void = (_id: string): void => {};
   private onDeleteConversation: (id: string) => void = (_id: string): void => {};
   private onNewConversation: () => void = (): void => {};
+  private onOpenWorkspaceManager: () => void = (): void => {};
   private onPlayGuide: () => void = (): void => {};
   private onClose: () => void = (): void => {};
 
@@ -61,7 +62,7 @@ export struct AgentDrawerView {
         .shadow({ radius: 16, color: '#0C000000', offsetX: 0, offsetY: 2 })
         .alignItems(VerticalAlign.Center)
 
-        // 快捷操作列表: 新建对话 / 表格提取, 行与行之间不留间距, 只用细分隔线区隔
+        // 快捷操作列表: 新建对话 / 资料管理 / 表格提取, 行与行之间不留间距, 只用细分隔线区隔
         Column() {
           Row() {
             SymbolGlyph($r('sys.symbol.plus'))
@@ -80,6 +81,27 @@ export struct AgentDrawerView {
           .alignItems(VerticalAlign.Center)
           .onClick(() => {
             this.onNewConversation();
+          })
+
+          Divider().color($r('app.color.divider')).margin({ left: 20, right: 20 })
+
+          Row() {
+            SymbolGlyph($r('sys.symbol.folder'))
+              .fontSize(16)
+              .fontColor([$r('app.color.text_primary')])
+              .fontWeight(FontWeight.Medium)
+            Text('资料管理')
+              .fontSize(14)
+              .fontColor($r('app.color.text_primary'))
+              .fontWeight(FontWeight.Normal)
+              .margin({ left: 10 })
+          }
+          .width('100%')
+          .height(44)
+          .padding({ left: 20, right: 20 })
+          .alignItems(VerticalAlign.Center)
+          .onClick(() => {
+            this.onOpenWorkspaceManager();
           })
 
           Divider().color($r('app.color.divider')).margin({ left: 20, right: 20 })

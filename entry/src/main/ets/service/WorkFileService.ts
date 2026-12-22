@@ -34,6 +34,8 @@ export class WorkspaceFileInfo {
   path: string = '';
   isDir: boolean = false;
   size: number = 0;
+  // 修改时间(秒); 资料管理页显示用, 0 表示未知/悬空链接
+  mtime: number = 0;
 }
 
 // 工具执行结果(ok=false 时 output 为错误说明, 会原样送回模型; imageDataUrl 供 view_image 注入视觉消息)
@@ -125,15 +127,61 @@ export class WorkFileService {
 
   // ===== 路径基础 =====
 
+  // 全部会话工作区的根目录(<filesDir>/workspaces)
+  static workspaceBaseDir(context: common.UIAbilityContext): string {
+    return context.filesDir + '/' + Constants.WORKSPACE_ROOT_DIR;
+  }
+
   // 工作区根目录
   static workspaceRoot(context: common.UIAbilityContext, convId: string): string {
-    return context.filesDir + '/' + Constants.WORKSPACE_ROOT_DIR + '/' +
+    return WorkFileService.workspaceBaseDir(context) + '/' +
       WorkFileService.sanitizeConvId(convId);
   }
 
   // 会话 id 在磁盘上的目录名(启动清扫要按同一口径把"存活会话"换算成目录名, 否则会误删)
   static workspaceDirName(convId: string): string {
     return WorkFileService.sanitizeConvId(convId);
+  }
+
+  // 列出磁盘上存在的工作区目录名(资料管理页按历史对话索引时用; 只做目录枚举, 不遍历文件)
+  static listWorkspaceDirNames(context: common.UIAbilityContext): string[] {
+    let out: string[] = [];
+    try {
+      let base: string = WorkFileService.workspaceBaseDir(context);
+      if (!fileIo.accessSync(base)) {
+        return out;
+      }
+      let names: string[] = fileIo.listFileSync(base);
+      for (let i: number = 0; i < names.length; i++) {
+        if (names[i] === '__iec_selftest') {
+          continue;
+        }
+        try {
+          if (fileIo.statSync(base + '/' + names[i]).isDirectory()) {
+            out.push(names[i]);
+          }
+        } catch (e) {
+          continue;
+        }
+      }
+      out.sort();
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'listWorkspaceDirNames failed: %{public}s', JSON.stringify(e));
+    }
+    return out;
+  }
+
+  // 工作区目录的修改时间(秒); 不存在返回 0
+  static workspaceRootMtime(context: common.UIAbilityContext, convId: string): number {
+    try {
+      let root: string = WorkFileService.workspaceRoot(context, convId);
+      if (!fileIo.accessSync(root)) {
+        return 0;
+      }
+      return fileIo.statSync(root).mtime;
+    } catch (e) {
+      return 0;
+    }
   }
 
   // 会话 id 由 generateConversationId 生成, 此处兜底过滤非法字符, 防止路径拼接被注入
@@ -400,6 +448,8 @@ export class WorkFileService {
     // 每个条目只 stat 一次: 旧实现对每个文件先 stat(isDirectory) 再 stat(size),
     // 400 个文件时一次刷新就是 800 次同步系统调用, 全发生在 UI 线程。
     let sizes: Map<string, number> = new Map<string, number>();
+    let mtimes: Map<string, number> = new Map<string, number>();
+    let dirTimes: Map<string, number> = new Map<string, number>();
     for (let i: number = 0; i < names.length; i++) {
       let name: string = names[i];
       if (name.endsWith(WorkFileService.IEC_LINK_SUFFIX) &&
@@ -417,9 +467,11 @@ export class WorkFileService {
         let st: fileIo.Stat = fileIo.statSync(abs);
         if (st.isDirectory()) {
           dirs.push(name);
+          dirTimes.set(name, st.mtime);
         } else {
           files.push(name);
           sizes.set(name, st.size);
+          mtimes.set(name, st.mtime);
         }
       } catch (e) {
         continue;
@@ -434,6 +486,8 @@ export class WorkFileService {
       info.path = WorkFileService.toRelative(root, absDir) + '/';
       info.isDir = true;
       info.size = 0;
+      const dirTime: number | undefined = dirTimes.get(dirs[i]);
+      info.mtime = dirTime !== undefined ? dirTime : 0;
       out.push(info);
       if (out.length >= Constants.WORK_LIST_MAX_ENTRIES) {
         return;
@@ -446,6 +500,7 @@ export class WorkFileService {
       }
       let absFile: string = dir + '/' + files[i];
       let size: number = 0;
+      let mtime: number = 0;
       if (linkSet.has(files[i])) {
         // 链接条目显示目标大小，而不是 8 字节的标记文件大小
         let resolved: string | null = WorkFileService.followIecLinks(root, absFile, 0);
@@ -456,6 +511,7 @@ export class WorkFileService {
           let st: fileIo.Stat = fileIo.statSync(resolved);
           if (!st.isDirectory()) {
             size = st.size;
+            mtime = st.mtime;
           }
         } catch (e) {
           size = 0;   // 悬空链接照样列出
@@ -466,11 +522,14 @@ export class WorkFileService {
           continue;
         }
         size = cachedSize;
+        const cachedMtime: number | undefined = mtimes.get(files[i]);
+        mtime = cachedMtime !== undefined ? cachedMtime : 0;
       }
       let info: WorkspaceFileInfo = new WorkspaceFileInfo();
       info.path = WorkFileService.toRelative(root, absFile);
       info.isDir = false;
       info.size = size;
+      info.mtime = mtime;
       out.push(info);
     }
   }
@@ -481,6 +540,12 @@ export class WorkFileService {
   // 刚写完的文件即使晚一步出现也不影响决策(工具结果里已经有路径)。
   private static treeCacheAt: Map<string, number> = new Map<string, number>();
   private static treeCacheText: Map<string, string> = new Map<string, string>();
+
+  // 工作区内容被资料管理页改动后立刻作废文件树快照, 下一次助手请求就能看到最新目录
+  private static invalidateTreeCache(root: string): void {
+    WorkFileService.treeCacheAt.delete(root);
+    WorkFileService.treeCacheText.delete(root);
+  }
 
   static listWorkspaceTree(context: common.UIAbilityContext, convId: string): string {
     const root: string = WorkFileService.workspaceRoot(context, convId);
@@ -570,12 +635,12 @@ export class WorkFileService {
 
   // ===== 上传 / 导出 / 清理 =====
 
-  // 把系统选择器选出的文件写入工作区根目录, 返回实际写入的文件名(重名自动追加序号)
+  // 把系统选择器选出的文件写入工作区根目录(或指定的已存在子目录), 返回实际写入的文件名(重名自动追加序号)
   static savePickedFiles(context: common.UIAbilityContext, convId: string,
-    files: PickedFile[]): string[] {
+    files: PickedFile[], parentRel: string = ''): string[] {
     let saved: string[] = [];
     for (let i: number = 0; i < files.length; i++) {
-      let name: string = WorkFileService.savePickedFile(context, convId, files[i]);
+      let name: string = WorkFileService.savePickedFile(context, convId, files[i], parentRel);
       if (name !== '') {
         saved.push(name);
       }
@@ -583,16 +648,26 @@ export class WorkFileService {
     return saved;
   }
 
-  // 把单个文件写入工作区根目录, 返回实际写入的文件名(重名自动追加序号); 失败返回空串。
+  // 把单个文件写入工作区根目录(或指定的已存在子目录), 返回实际写入的文件名(重名自动追加序号); 失败返回空串。
   // 逐文件返回结果是调用方"按来源去重 + 失败留痕"的前提: savePickedFiles 只回一个名字数组,
   // 中途某个文件写失败就会让下标与输入错位, 调用方分不清哪一份没落盘(系统分享场景会静默丢文件)。
-  static savePickedFile(context: common.UIAbilityContext, convId: string, file: PickedFile): string {
+  static savePickedFile(context: common.UIAbilityContext, convId: string, file: PickedFile,
+    parentRel: string = ''): string {
     WorkFileService.ensureWorkspace(context, convId);
     let root: string = WorkFileService.workspaceRoot(context, convId);
     try {
+      let targetDir: string = root;
+      if (parentRel !== '') {
+        let dirAbs: string | null = WorkFileService.resolveSafe(root, parentRel);
+        if (dirAbs === null || !fileIo.accessSync(dirAbs) || !fileIo.statSync(dirAbs).isDirectory()) {
+          return '';
+        }
+        targetDir = dirAbs;
+      }
       let name: string = WorkFileService.sanitizeFileName(file.name);
-      name = WorkFileService.uniqueName(root, name);
-      WorkFileService.writeBytes(root + '/' + name, new Uint8Array(file.buffer));
+      name = WorkFileService.uniqueName(targetDir, name);
+      WorkFileService.writeBytes(targetDir + '/' + name, new Uint8Array(file.buffer));
+      WorkFileService.invalidateTreeCache(root);
       return name;
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'savePickedFile failed: %{public}s', JSON.stringify(e));
@@ -627,8 +702,39 @@ export class WorkFileService {
 
   // 打包整个工作区为 zip 字节(STORE 方式, 复用导出模块的 ZipWriter)
   static zipWorkspace(context: common.UIAbilityContext, convId: string): Uint8Array {
-    let root: string = WorkFileService.workspaceRoot(context, convId);
     let items: WorkspaceFileInfo[] = WorkFileService.listWorkspace(context, convId);
+    return WorkFileService.zipWorkspaceEntries(context, convId, items, '工作区为空');
+  }
+
+  // 打包工作区内的某个子目录(资料管理页的文件夹导出用); 子目录名保留在压缩包路径中
+  static zipWorkspacePath(context: common.UIAbilityContext, convId: string, rel: string): Uint8Array {
+    let root: string = WorkFileService.workspaceRoot(context, convId);
+    let clean: string = rel.trim();
+    while (clean.length > 1 && clean.endsWith('/')) {
+      clean = clean.substring(0, clean.length - 1);
+    }
+    if (clean === '' || clean === '.') {
+      return WorkFileService.zipWorkspace(context, convId);
+    }
+    let abs: string | null = WorkFileService.resolveSafe(root, clean);
+    if (abs === null || abs === root || !fileIo.accessSync(abs) || !fileIo.statSync(abs).isDirectory()) {
+      throw new Error('文件夹不存在或已被删除');
+    }
+    let all: WorkspaceFileInfo[] = WorkFileService.listWorkspace(context, convId);
+    let prefix: string = clean + '/';
+    let subset: WorkspaceFileInfo[] = [];
+    for (let i: number = 0; i < all.length; i++) {
+      let p: string = all[i].path;
+      if (p === prefix || p.startsWith(prefix)) {
+        subset.push(all[i]);
+      }
+    }
+    return WorkFileService.zipWorkspaceEntries(context, convId, subset, '文件夹为空');
+  }
+
+  private static zipWorkspaceEntries(context: common.UIAbilityContext, convId: string,
+    items: WorkspaceFileInfo[], emptyMessage: string): Uint8Array {
+    let root: string = WorkFileService.workspaceRoot(context, convId);
     let hasFile: boolean = false;
     // 整包导出在内存里同时持有"全部源文件 + zip 输出"。没有上限时, 工作区里
     // 一个几百 MB 的视频就能直接把应用撑爆。超限时明确拒绝, 而不是闪退。
@@ -662,30 +768,7 @@ export class WorkFileService {
       }
       let data: Uint8Array = WorkFileService.readBytes(abs);
       // 导出副本里的文本类文件补显式标识; 工作区原文件保持不变。
-      let lower: string = item.path.toLowerCase();
-      if (lower.endsWith('.md') || lower.endsWith('.txt') || lower.endsWith('.svg') ||
-        lower.endsWith('.html') || lower.endsWith('.htm')) {
-        try {
-          let decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
-          let text: string = decoder.decodeToString(data, { stream: false });
-          let marked: string = text;
-          if (lower.endsWith('.md')) {
-            marked = AigcMark.stampMarkdown(text);
-          } else if (lower.endsWith('.txt')) {
-            marked = AigcMark.stampPlainText(text);
-          } else if (lower.endsWith('.html') || lower.endsWith('.htm')) {
-            marked = AigcMark.stampHtml(text);
-          } else {
-            marked = AigcMark.stampSvg(text, AigcMark.newProduceId());
-          }
-          if (marked !== text) {
-            let encoder: util.TextEncoder = new util.TextEncoder();
-            data = encoder.encode(marked);
-          }
-        } catch (e) {
-          // 不是可解码的 UTF-8 文本时保持原字节, 不破坏文件。
-        }
-      }
+      data = WorkFileService.stampExportTextData(item.path, data, produceId);
       let entry: ZipEntry = new ZipEntry();
       entry.name = item.path;
       entry.data = data;
@@ -693,7 +776,7 @@ export class WorkFileService {
       hasFile = true;
     }
     if (!hasFile) {
-      throw new Error('工作区为空');
+      throw new Error(emptyMessage);
     }
     let notice: ZipEntry = new ZipEntry();
     notice.name = noticeName;
@@ -703,14 +786,57 @@ export class WorkFileService {
     return ZipWriter.create(entries);
   }
 
-  // 系统文档保存面板导出 zip 字节, 返回最终文件名; 用户取消时抛错
-  static async saveZipViaPicker(context: common.UIAbilityContext, bytes: Uint8Array): Promise<string> {
-    let now: Date = new Date();
-    let pad = (n: number): string => {
-      return n < 10 ? '0' + n : '' + n;
-    };
-    let baseName: string = '工作区导出_' + now.getFullYear() + pad(now.getMonth() + 1) +
-      pad(now.getDate()) + '_' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+  // 导出副本的显式标识: 仅处理 md/txt/html/svg, 解码失败保持原字节
+  private static stampExportTextData(rel: string, data: Uint8Array, produceId: string): Uint8Array {
+    let lower: string = rel.toLowerCase();
+    if (!lower.endsWith('.md') && !lower.endsWith('.txt') && !lower.endsWith('.svg') &&
+      !lower.endsWith('.html') && !lower.endsWith('.htm')) {
+      return data;
+    }
+    try {
+      let decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+      let text: string = decoder.decodeToString(data, { stream: false });
+      let marked: string = text;
+      if (lower.endsWith('.md')) {
+        marked = AigcMark.stampMarkdown(text);
+      } else if (lower.endsWith('.txt')) {
+        marked = AigcMark.stampPlainText(text);
+      } else if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+        marked = AigcMark.stampHtml(text);
+      } else {
+        marked = AigcMark.stampSvg(text, produceId);
+      }
+      if (marked !== text) {
+        let encoder: util.TextEncoder = new util.TextEncoder();
+        return encoder.encode(marked);
+      }
+    } catch (e) {
+      // 不是可解码的 UTF-8 文本时保持原字节, 不破坏文件。
+    }
+    return data;
+  }
+
+  // 系统文档保存面板导出 zip 字节, 返回最终文件名; 用户取消时抛错。
+  // preferredName 为空时沿用"工作区导出_时间"; 文件夹导出可传文件夹名。
+  static async saveZipViaPicker(context: common.UIAbilityContext, bytes: Uint8Array,
+    preferredName: string = ''): Promise<string> {
+    let baseName: string = '';
+    if (preferredName.trim() !== '') {
+      baseName = WorkFileService.sanitizeFileName(preferredName.trim());
+      if (baseName.toLowerCase().endsWith('.zip')) {
+        baseName = baseName.substring(0, baseName.length - 4);
+      }
+      if (baseName === '') {
+        baseName = '工作区导出';
+      }
+    } else {
+      let now: Date = new Date();
+      let pad = (n: number): string => {
+        return n < 10 ? '0' + n : '' + n;
+      };
+      baseName = '工作区导出_' + now.getFullYear() + pad(now.getMonth() + 1) +
+        pad(now.getDate()) + '_' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+    }
     let options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
     options.newFileNames = [baseName];
     options.fileSuffixChoices = ['.zip'];
@@ -733,6 +859,96 @@ export class WorkFileService {
     return baseName + '.zip';
   }
 
+  // 通过系统保存面板导出工作区中的单个文件, 返回最终文件名; 用户取消时抛错。
+  // 文本类文件只在导出的副本上补显式标识, 工作区原文件保持不变; 大文件/二进制走原生复制, 不进内存。
+  static async exportFileViaPicker(context: common.UIAbilityContext, convId: string,
+    rel: string): Promise<string> {
+    let root: string = WorkFileService.workspaceRoot(context, convId);
+    let abs: string | null = WorkFileService.resolveSafe(root, rel);
+    if (abs === null || abs === root || !fileIo.accessSync(abs) || fileIo.statSync(abs).isDirectory()) {
+      throw new Error('文件不存在或已被删除');
+    }
+    let baseName: string = rel.substring(rel.lastIndexOf('/') + 1);
+    let dot: number = baseName.lastIndexOf('.');
+    let options: picker.DocumentSaveOptions = new picker.DocumentSaveOptions();
+    if (dot > 0) {
+      options.newFileNames = [baseName.substring(0, dot)];
+      options.fileSuffixChoices = [baseName.substring(dot)];
+    } else {
+      options.newFileNames = [baseName];
+    }
+    let viewPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
+    let uris: string[] = await viewPicker.save(options);
+    if (uris.length === 0) {
+      throw new Error('已取消导出');
+    }
+    let uri: string = uris[0];
+    let file: fileIo.File = fileIo.openSync(uri,
+      fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+    try {
+      let stat: fileIo.Stat = fileIo.statSync(abs);
+      let lower: string = rel.toLowerCase();
+      let stampable: boolean = lower.endsWith('.md') || lower.endsWith('.txt') ||
+        lower.endsWith('.svg') || lower.endsWith('.html') || lower.endsWith('.htm');
+      if (stampable && stat.size <= 4 * 1024 * 1024) {
+        let data: Uint8Array = WorkFileService.readBytes(abs);
+        data = WorkFileService.stampExportTextData(rel, data, AigcMark.newProduceId());
+        let buffer: ArrayBuffer = data.buffer as ArrayBuffer;
+        if (data.byteOffset !== 0 || data.byteLength !== buffer.byteLength) {
+          buffer = data.slice().buffer as ArrayBuffer;
+        }
+        fileIo.writeSync(file.fd, buffer);
+      } else {
+        fileIo.copyFileSync(abs, file.fd);
+      }
+    } finally {
+      fileIo.closeSync(file);
+    }
+    return baseName;
+  }
+
+  // 分享前为文本类文件生成带显式标识的临时副本(cacheDir, 不改工作区原文件), 其他格式原样返回。
+  // 路径非法/文件不存在返回空串; 写临时副本失败时回退原文件, 保证分享仍可用。
+  static makeAigcShareCopy(context: common.UIAbilityContext, convId: string, rel: string): string {
+    let root: string = WorkFileService.workspaceRoot(context, convId);
+    let abs: string | null = WorkFileService.resolveSafe(root, rel);
+    if (abs === null || abs === root || !fileIo.accessSync(abs) || fileIo.statSync(abs).isDirectory()) {
+      return '';
+    }
+    let lower: string = rel.toLowerCase();
+    if (!lower.endsWith('.md') && !lower.endsWith('.txt') && !lower.endsWith('.svg') &&
+      !lower.endsWith('.html') && !lower.endsWith('.htm')) {
+      return abs;
+    }
+    try {
+      let buf: ArrayBuffer = WorkFileService.readBytesPublic(abs, 4 * 1024 * 1024);
+      let decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+      let text: string = decoder.decodeToString(new Uint8Array(buf), { stream: false });
+      let marked: string = text;
+      if (lower.endsWith('.md')) {
+        marked = AigcMark.stampMarkdown(text);
+      } else if (lower.endsWith('.txt')) {
+        marked = AigcMark.stampPlainText(text);
+      } else if (lower.endsWith('.html') || lower.endsWith('.htm')) {
+        marked = AigcMark.stampHtml(text);
+      } else {
+        marked = AigcMark.stampSvg(text, AigcMark.newProduceId());
+      }
+      if (marked === text) {
+        return abs;
+      }
+      let dir: string = context.cacheDir + '/aigc_share';
+      WorkFileService.ensureDir(dir);
+      let name: string = rel.substring(rel.lastIndexOf('/') + 1);
+      let out: string = dir + '/' + AigcMark.newProduceId() + '_' + name;
+      let encoder: util.TextEncoder = new util.TextEncoder();
+      WorkFileService.writeBytes(out, encoder.encode(marked));
+      return out;
+    } catch (e) {
+      return abs;
+    }
+  }
+
   // 删除整个工作区目录(会话删除时清理孤儿数据)
   static deleteWorkspace(context: common.UIAbilityContext, convId: string): void {
     try {
@@ -742,6 +958,7 @@ export class WorkFileService {
       }
       // 目录没了，登记也就没意义（同名文件重建后必须重新读过才能编辑）
       FileObservation.forgetRoot(root);
+      WorkFileService.invalidateTreeCache(root);
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'deleteWorkspace failed: %{public}s', JSON.stringify(e));
     }
@@ -807,10 +1024,186 @@ export class WorkFileService {
       WorkFileService.deleteRecursive(abs);
       FileObservation.forget(abs);
       FileObservation.forgetRoot(abs);
+      WorkFileService.invalidateTreeCache(root);
       return true;
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'removePath failed: %{public}s', JSON.stringify(e));
       return false;
+    }
+  }
+
+  // ===== 资料管理页使用的工作区入口操作(直接作用于工作区目录, 历史对话共享同一份文件) =====
+  // 以下方法都返回空串表示成功, 非空串是可直接展示给用户的中文错误说明。
+  // 改名/删除只操作路径最后一段(操作软链本身, 不跟随到目标), 且父目录必须在工作区内。
+
+  // 校验资料管理页输入的新名称(重命名/新建文件夹共用)
+  private static validateEntryName(name: string): string {
+    if (name === '' || name === '.' || name === '..') {
+      return '名称不能为空，也不能是 . 或 ..';
+    }
+    if (name.indexOf('/') !== -1 || name.indexOf('\\') !== -1) {
+      return '名称不能包含斜杠';
+    }
+    if (name.indexOf('\0') !== -1) {
+      return '名称包含非法字符';
+    }
+    if (name.endsWith(WorkFileService.IEC_LINK_SUFFIX)) {
+      return '名称不能以 ' + WorkFileService.IEC_LINK_SUFFIX + ' 结尾';
+    }
+    if (name.length > 120) {
+      return '名称过长（最多 120 个字符）';
+    }
+    return '';
+  }
+
+  private static stripTrailingSlash(rel: string): string {
+    let clean: string = rel.trim();
+    while (clean.length > 1 && clean.endsWith('/')) {
+      clean = clean.substring(0, clean.length - 1);
+    }
+    return clean;
+  }
+
+  // 重命名工作区内的文件或文件夹; newName 只允许单段名称(不含路径分隔符)
+  static renameEntry(context: common.UIAbilityContext, convId: string, rel: string,
+    newName: string): string {
+    try {
+      let cleanRel: string = WorkFileService.stripTrailingSlash(rel);
+      let cleanName: string = newName.trim();
+      if (cleanRel === '' || cleanRel === '.' || cleanRel === './') {
+        return '不能重命名工作区根目录';
+      }
+      let invalid: string = WorkFileService.validateEntryName(cleanName);
+      if (invalid !== '') {
+        return invalid;
+      }
+      let root: string = WorkFileService.workspaceRoot(context, convId);
+      let cut: number = cleanRel.lastIndexOf('/');
+      let oldName: string = cut >= 0 ? cleanRel.substring(cut + 1) : cleanRel;
+      if (oldName === cleanName) {
+        return '';
+      }
+      let newRel: string = cut >= 0 ? cleanRel.substring(0, cut + 1) + cleanName : cleanName;
+      let src: string | null = WorkFileService.resolveSafeParentFollow(root, cleanRel);
+      let dst: string | null = WorkFileService.resolveSafeParentFollow(root, newRel);
+      if (src === null || dst === null) {
+        return '名称或路径不合法';
+      }
+      if (src === root || dst === root) {
+        return '不能重命名工作区根目录';
+      }
+      let srcMarker: string = src + WorkFileService.IEC_LINK_SUFFIX;
+      let dstMarker: string = dst + WorkFileService.IEC_LINK_SUFFIX;
+      let srcHasReal: boolean = fileIo.accessSync(src);
+      let srcHasMarker: boolean = fileIo.accessSync(srcMarker);
+      if (!srcHasReal && !srcHasMarker) {
+        return '文件或文件夹不存在';
+      }
+      if (fileIo.accessSync(dst) || fileIo.accessSync(dstMarker)) {
+        return '已存在同名文件或文件夹';
+      }
+      if (srcHasMarker) {
+        // 软链标记改名即可; 若同时存在同名残留普通条目, 一并搬走保持链接优先语义
+        fileIo.moveFileSync(srcMarker, dstMarker);
+        if (srcHasReal) {
+          if (fileIo.statSync(src).isDirectory()) {
+            fileIo.moveDirSync(src, dst);
+          } else {
+            fileIo.moveFileSync(src, dst);
+          }
+        }
+      } else if (fileIo.statSync(src).isDirectory()) {
+        fileIo.moveDirSync(src, dst);
+      } else {
+        fileIo.moveFileSync(src, dst);
+      }
+      // 旧路径的"已读过"登记随改名失效; 新路径需要重新读取后才能被助手编辑
+      FileObservation.forget(src);
+      FileObservation.forgetRoot(src);
+      FileObservation.forget(dst);
+      FileObservation.forgetRoot(dst);
+      WorkFileService.invalidateTreeCache(root);
+      return '';
+    } catch (e) {
+      let msg: string = e instanceof Error ? (e as Error).message : String(e);
+      hilog.error(DOMAIN, TAG, 'renameEntry failed: %{public}s', msg);
+      return '重命名失败: ' + msg;
+    }
+  }
+
+  // 删除工作区内的文件、文件夹或软链条目; 软链只删链接本身, 不跟随删除目标
+  static removeEntry(context: common.UIAbilityContext, convId: string, rel: string): string {
+    try {
+      let cleanRel: string = WorkFileService.stripTrailingSlash(rel);
+      if (cleanRel === '' || cleanRel === '.' || cleanRel === './') {
+        return '不能删除工作区根目录';
+      }
+      let root: string = WorkFileService.workspaceRoot(context, convId);
+      let abs: string | null = WorkFileService.resolveSafeParentFollow(root, cleanRel);
+      if (abs === null) {
+        return '路径不合法';
+      }
+      if (abs === root) {
+        return '不能删除工作区根目录';
+      }
+      let marker: string = abs + WorkFileService.IEC_LINK_SUFFIX;
+      let hasReal: boolean = fileIo.accessSync(abs);
+      let hasMarker: boolean = fileIo.accessSync(marker);
+      if (!hasReal && !hasMarker) {
+        return '文件或文件夹不存在';
+      }
+      if (hasMarker) {
+        fileIo.unlinkSync(marker);
+      }
+      if (hasReal) {
+        WorkFileService.deleteRecursive(abs);
+      }
+      FileObservation.forget(abs);
+      FileObservation.forgetRoot(abs);
+      WorkFileService.invalidateTreeCache(root);
+      return '';
+    } catch (e) {
+      let msg: string = e instanceof Error ? (e as Error).message : String(e);
+      hilog.error(DOMAIN, TAG, 'removeEntry failed: %{public}s', msg);
+      return '删除失败: ' + msg;
+    }
+  }
+
+  // 在指定目录(空串 = 工作区根目录)下新建文件夹
+  static createFolderEntry(context: common.UIAbilityContext, convId: string,
+    parentRel: string, name: string): string {
+    try {
+      let cleanName: string = name.trim();
+      let invalid: string = WorkFileService.validateEntryName(cleanName);
+      if (invalid !== '') {
+        return invalid;
+      }
+      let root: string = WorkFileService.workspaceRoot(context, convId);
+      let cleanParent: string = WorkFileService.stripTrailingSlash(parentRel);
+      if (cleanParent === '.') {
+        cleanParent = '';
+      }
+      let targetRel: string = cleanParent === '' ? cleanName : cleanParent + '/' + cleanName;
+      let abs: string | null = WorkFileService.resolveSafeParentFollow(root, targetRel);
+      if (abs === null || abs === root) {
+        return '路径不合法';
+      }
+      if (cleanParent !== '') {
+        let parentAbs: string | null = WorkFileService.resolveSafe(root, cleanParent);
+        if (parentAbs === null || !fileIo.accessSync(parentAbs) || !fileIo.statSync(parentAbs).isDirectory()) {
+          return '当前目录不存在或已被删除';
+        }
+      }
+      if (fileIo.accessSync(abs) || fileIo.accessSync(abs + WorkFileService.IEC_LINK_SUFFIX)) {
+        return '已存在同名文件或文件夹';
+      }
+      WorkFileService.ensureDir(abs);
+      WorkFileService.invalidateTreeCache(root);
+      return '';
+    } catch (e) {
+      let msg: string = e instanceof Error ? (e as Error).message : String(e);
+      hilog.error(DOMAIN, TAG, 'createFolderEntry failed: %{public}s', msg);
+      return '新建文件夹失败: ' + msg;
     }
   }
 
@@ -2193,6 +2586,26 @@ export class WorkFileService {
   // 路径是否为目录(公开给 WorkToolRunner)
   static isDirPath(abs: string): boolean {
     return fileIo.statSync(abs).isDirectory();
+  }
+
+  // 读取文件开头最多 maxLen 字节(资料管理页文本预览用, 超大文件只取前缀)
+  static readBytesPrefixPublic(abs: string, maxLen: number): ArrayBuffer {
+    let stat: fileIo.Stat = fileIo.statSync(abs);
+    let readLen: number = stat.size;
+    if (maxLen > 0 && maxLen < readLen) {
+      readLen = maxLen;
+    }
+    let buffer: ArrayBuffer = new ArrayBuffer(readLen);
+    if (readLen <= 0) {
+      return buffer;
+    }
+    let file: fileIo.File = fileIo.openSync(abs, fileIo.OpenMode.READ_ONLY);
+    try {
+      fileIo.readSync(file.fd, buffer, { offset: 0, length: readLen });
+    } finally {
+      fileIo.closeSync(file);
+    }
+    return buffer;
   }
 
   // 读取文件字节(公开给 WorkToolRunner); 超过 maxLen 抛错

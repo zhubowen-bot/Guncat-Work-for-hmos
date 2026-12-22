@@ -16,6 +16,7 @@ export struct DswSidebar {
   private onSelectConversation: (id: string) => void = (_id: string): void => {};
   private onDeleteConversation: (id: string) => void = (_id: string): void => {};
   private onNewConversation: () => void = (): void => {};
+  private onOpenWorkspaceManager: () => void = (): void => {};
   private onSettings: () => void = (): void => {};
   private onUsage: () => void = (): void => {};
   private onPlayGuide: () => void = (): void => {};
@@ -63,6 +64,7 @@ export struct DswSidebar {
         Column({ space: 12 }) {
           this.buildRailButton($r('sys.symbol.chevron_right'), (): void => this.onToggleCollapse())
           this.buildRailButton($r('sys.symbol.plus'), (): void => this.onNewConversation())
+          this.buildRailButton($r('sys.symbol.folder'), (): void => this.onOpenWorkspaceManager())
           this.buildRailButton($r('sys.symbol.doc_text'), (): void => this.onOpenDetails())
           Blank()
           this.buildRailAvatar((): void => this.onPlayGuide())
@@ -97,6 +99,28 @@ export struct DswSidebar {
         .backgroundColor($r('app.color.raised_surface'))
         .onClick(() => {
           this.onNewConversation();
+        })
+
+        // 资料管理: 浏览 / 清理所有历史对话工作区里的文件
+        Row({ space: 8 }) {
+          SymbolGlyph($r('sys.symbol.folder'))
+            .fontSize(15)
+            .fontColor([$r('app.color.text_secondary')])
+          Text('资料管理')
+            .fontSize(13)
+            .fontColor($r('app.color.text_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .height(34)
+        .padding({ left: 10, right: 8 })
+        .borderRadius(8)
+        .margin({ bottom: 8 })
+        .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          this.onOpenWorkspaceManager();
         })
 
         // 引擎(智能体)区

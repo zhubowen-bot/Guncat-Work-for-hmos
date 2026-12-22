@@ -22,6 +22,7 @@
 - **开关差异**：进入工作模式强制开启深度思考（工具行不显示该开关）；联网搜索保留（服务端搜索工具与客户端函数工具并存下发）；上传/拍照直接进入工作区而非聊天附件。
 - **文件入口**（与交互模式同一条口径，门禁是 `agentLoopMode`）：上传 / 拍照 → 只落工作区；系统分享 → 附件区暂存一份（留给切回聊天模式后发送）+ 工作区一份，发送时只按工作区送达，不再当聊天附件重复送一遍。详见[交互模式架构 · 文件入口](interactive-mode.md#11-文件入口工作区是唯一去处与工作模式同一条口径)。
 - **持久化**：会话 JSON 新增 `mode` 与 `Message.toolCalls`（`ToolCallRecord[]`，含调用参数/结果/耗时，重启后据此还原时间线与 LLM 历史）。会话存档（`filesDir/guncat_conversations.json`）与工作区文件本体都存沙箱 `filesDir`，不进 Preferences；存档每 800ms 合并写，采用「主文件 + `.bak` + `.tmp`」三段式，切后台 / 停止生成 / 退出前强制刷盘。
+- **资料管理入口**：窄屏抽屉在「新建对话」与「表格提取」之间、宽屏侧栏在「新建会话」下方（折叠后为文件夹图标）提供「资料管理」，按历史对话列出已有工作区并进入目录浏览；支持页内文本（前 128 KB）/ 常用图片预览、系统预览与打开方式兜底、重命名、删除（二次确认）、单文件 / 文件夹 / 整工作区 ZIP 导出、分享、上传和新建文件夹。所有写操作直接作用于对应的 `filesDir/workspaces/<convId>/` 目录；改名/删除会清理旧路径的 `FileObservation` 登记并作废 `listWorkspaceTree` 的 800ms 文件树快照，`ChatPage.onPageShow()` 与页面内的改动都会触发 `ChatViewModel.refreshWorkspace(true)`，因此历史对话与资料管理页始终看到同一份文件与索引。
 
 ## 2. Agent Loop（`ChatViewModel.executeWorkLoop`）
 
