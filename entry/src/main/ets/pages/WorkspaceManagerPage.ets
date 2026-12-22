@@ -610,6 +610,9 @@ struct WorkspaceManagerPage {
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.modal_backdrop'))
+        .onClick((): void => {
+          this.closeNameDialog();
+        })
       Column({ space: 12 }) {
         Text(this.dialogTitle)
           .fontSize(17)
@@ -676,7 +679,6 @@ struct WorkspaceManagerPage {
     .width('100%')
     .height('100%')
     .alignContent(Alignment.Center)
-    .hitTestBehavior(HitTestMode.Block)
   }
 
   // ===== 页内预览浮层 =====
