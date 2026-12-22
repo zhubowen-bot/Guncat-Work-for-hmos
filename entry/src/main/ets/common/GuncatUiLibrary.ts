@@ -175,6 +175,10 @@ export class GuncatUiLibrary {
     out.push(new UiComp('TextCallout', g1,
       '轻量提示条。variant 取 neutral|info|warning|success|danger。',
       [sOpt('variant'), sOpt('title'), sOpt('description')]));
+    out.push(new UiComp('Summary', g1,
+      '一句话总结(固定展示在回答最底部的结论条)。**每份回答必须且只能写一条**, '
+        + '作为 root Card 的**最后一个元素**; 用一句话说清最重要的结论或建议, 不要重复正文原句。',
+      [s('text', true)]));
     out.push(new UiComp('Image', g1, '单张图片。src 必须是真实可访问的 https 地址或工作区相对路径。',
       [s('alt', true), sOpt('src')]));
     out.push(new UiComp('ImageBlock', g1, '大图块, 带加载态。',
@@ -228,7 +232,8 @@ export class GuncatUiLibrary {
 
     // ===== 图表 =====
     out.push(new UiComp('BarChart', g4,
-      '柱状图。series 传 Series 数组; variant 取 grouped|stacked。',
+      '柱状图(少量类别的对比)。series 传 Series 数组; variant 取 grouped|stacked; '
+        + 'labels 用 1~4 字短名; 类别超过 6 个改用 HorizontalBarChart。',
       [strings('labels', true), els('series', true), sOpt('variant'), sOpt('xLabel'), sOpt('yLabel'), num('height', false)]));
     out.push(new UiComp('LineChart', g4,
       '折线图, 用于趋势。variant 取 linear|natural|step。',
@@ -263,13 +268,15 @@ export class GuncatUiLibrary {
     out.push(new UiComp('BoldText', g5, '加粗文本(通常用于关键数字)。参数同 Text。',
       [sOpt('variant'), s('value', true), sOpt('subtext'), sOpt('subtextVariant'), sOpt('size')]));
     out.push(new UiComp('IconText', g5,
-      '图标 + 标题 + 副标题。icon 传 Icon; layout 取 horizontal|vertical。',
+      '图标 + 标题 + 副标题。icon 传 Icon; layout 取 horizontal(默认)|vertical(图标在标题上方); '
+        + '放进 OverviewCardBlock 的两列网格时自动竖排, 不再和文字抢宽度。',
       [el('icon', true), s('title', true), sOpt('subtitle'), boolean('bold', false), sOpt('layout')]));
     out.push(new UiComp('ImageText', g5,
-      '缩略图 + 标题 + 副标题。layout 取 horizontal|vertical。',
+      '缩略图 + 标题 + 副标题。layout 取 horizontal(默认)|vertical。',
       [s('src', true), s('title', true), sOpt('subtitle'), boolean('bold', false), sOpt('layout')]));
     out.push(new UiComp('MetricIndicatorInline', g5,
-      '单个指标 + 涨跌。trend 形如 {"direction":"up","value":12.5}。',
+      '单个指标 + 涨跌。subtext 是单位/口径, 会紧跟数值排在**同一行**(放不下才换行); '
+        + 'trend 形如 {"direction":"up","value":12.5}。',
       [s('value', true), sOpt('subtext'), obj('trend', false)]));
     out.push(new UiComp('MetricIndicatorWithStrikethrough', g5,
       '带划掉旧值的指标(改前 → 改后)。',
@@ -277,27 +284,28 @@ export class GuncatUiLibrary {
 
     // ===== 卡片块 =====
     out.push(new UiComp('SnippetCardBlock', g6,
-      '紧凑信息卡网格(左图标/图 + 右数值)。items 传 SnippetCardItem; layout 取 grid。',
+      '紧凑信息卡(左图标/图 + 右数值)。items 传 SnippetCardItem; layout 取 list(默认)|grid。',
       [els('items', true), sOpt('layout'), num('gap', false)]));
     out.push(new UiComp('SnippetCardItem', g6, '信息卡项: lhs 图标或图, rhs 数值。',
       [el('lhs', true), el('rhs', false), sOpt('id')]));
     out.push(new UiComp('OverviewCardBlock', g6,
-      '概览卡网格(上部图标/文本 + 下部指标)。items 传 OverviewCardItem。',
+      '概览卡(上部图标/文本 + 下部指标)。items 传 OverviewCardItem; layout 取 grid(默认两列)|list(单列整行); '
+        + '标题/副标题较长(超过 6 个字)时用 list, 短标题用 grid; 奇数项最后一张自动占整行。',
       [els('items', true), sOpt('layout'), num('gap', false)]));
-    out.push(new UiComp('OverviewCardItem', g6, '概览卡项: top 图标/文本, bottom 指标。',
+    out.push(new UiComp('OverviewCardItem', g6, '概览卡项: top 图标/文本(两列网格里自动竖排), bottom 指标。',
       [el('top', true), el('bottom', false), sOpt('id')]));
     out.push(new UiComp('ContextCardBlock', g6,
-      '情境卡(标题 + 正文), 适合并列的几段摘要。items 传 ContextCardItem。',
+      '情境卡(标题 + 正文), 适合并列的几段摘要。items 传 ContextCardItem; layout 取 grid(默认两列)|list(单列)。',
       [els('items', true), sOpt('layout'), num('gap', false)]));
     out.push(new UiComp('ContextCardItem', g6, '情境卡项: title + body。',
       [s('title', true), sOpt('body'), sOpt('id'), sOpt('bgColor')]));
     out.push(new UiComp('CompositeCardBlock', g6,
-      '复合卡(头部 + 主体内容数组 + 底部价格/按钮)。items 传 CompositeCardItem。',
+      '复合卡(头部 + 主体内容数组 + 底部价格/按钮)。items 传 CompositeCardItem; layout 取 list(默认)|grid。',
       [els('items', true), sOpt('layout'), num('gap', false)]));
     out.push(new UiComp('CompositeCardItem', g6, '复合卡项: header 头部, body 内容数组, footer 底部。',
       [el('header', true), els('body', false), obj('footer', false), sOpt('id')]));
     out.push(new UiComp('VisualCardBlock', g6,
-      '视觉卡(大图 + 角标 + 文字)。items 传 VisualCardItem。',
+      '视觉卡(大图 + 角标 + 文字)。items 传 VisualCardItem; layout 取 list(默认)|grid。',
       [els('items', true), sOpt('layout'), num('gap', false)]));
     out.push(new UiComp('VisualCardItem', g6, '视觉卡项: body 文字, tag 角标, bgImageSrc 背景图。',
       [el('body', true), sOpt('id'), sOpt('bgImageSrc'), el('tag', false)]));

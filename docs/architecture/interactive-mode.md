@@ -225,11 +225,11 @@ tuneBtn = Buttons([Button("换口径重算", Action([@ToAssistant("按客户数�
 | 动作 | `Action([@ToAssistant("文本"), @Set($x, 值), @Reset($x), @OpenUrl("https://…")])` |
 | 注释 | `//` 或 `#` 行注释（会被剔除） |
 
-组件库共 **70 个组件**，分 9 组：根与内容 / 布局 / 表格与数据 / 图表 / 指标与文本 / 卡片块 / 列表 / 表单 / 按钮与图标。渲染器为每个组件都给出原生 ArkUI 实现：
+组件库共 **78 个组件**，分 9 组：根与内容 / 布局 / 表格与数据 / 图表 / 指标与文本 / 卡片块 / 列表 / 表单 / 按钮与图标。渲染器为每个组件都给出原生 ArkUI 实现：
 
 | 组 | 组件 |
 | --- | --- |
-| 根与内容 | `Card` `CardHeader` `TextContent` `MarkDownRenderer` `Callout` `TextCallout` `Image` `ImageBlock` `ImageGallery` `CodeBlock` `Separator` `InlineHeader` `TagBlock` `Tag` `EntityList` |
+| 根与内容 | `Card` `CardHeader` `TextContent` `MarkDownRenderer` `Callout` `TextCallout` `Summary` `Image` `ImageBlock` `ImageGallery` `CodeBlock` `Separator` `InlineHeader` `TagBlock` `Tag` `EntityList` |
 | 布局 | `SectionBlock` `SectionItem` `Tabs` `TabItem` `Accordion` `AccordionItem` `Carousel` `Steps` `StepsItem` |
 | 表格与数据 | `Table` `Col`（列式：每列自带一列数据） |
 | 图表 | `BarChart` `LineChart` `AreaChart` `HorizontalBarChart` `PieChart` `RadialChart` `SingleStackedBarChart` `Series` `RadarChart` |
@@ -269,7 +269,7 @@ assistant Message.content（整段界面程序，或 ```guncat-ui 围栏 + 前�
 - **从「一个 JSON 块」到「一段程序」**：旧实现用 ` ```guncat-ui ` + 严格 JSON 交付，一旦被输出上限截断就**整块作废**（只能靠额外的 JSON Output 请求重做）。改成按行语句后，截断只损失最后一条没写完的语句，**界面主体照常渲染**——"自动续写/重做"从主路径降级成兜底。
 - **宽度约定**：`GuncatUiView` 的根容器左右各留 `edge()=16vp` 内边距，使界面里的**文字**与同一条消息的正文（RichTextView 的 16vp）左右对齐 —— 否则界面文字行宽会比正文更宽，观感像"溢出到气泡边缘"。**表格刻意不做通栏**（表头底色与每列文字都从最左侧开始，比正文宽出去就会显得"整块偏左/歪了"）；只有图表 / 图片 / 图片墙 / 轮播这类"本身没有左对齐文字"的组件在**顶层**时用 `bleed(topLevel)` 抵消这层内边距拿到通栏宽度，`renderNode(el, topLevel)` 的 `topLevel` 只在 root 的 Card 直接子项里为 `true`（嵌套在卡片里的同款组件不会被推出去）。脚注区（截断提示 / 诊断 / 原始输出）也补上同样的内边距以保持左对齐。
 - **界面里的文字一律可长按自由复制**：卡片里的字是模型写出来的**内容**（标题 / 正文 / 表格单元 / 指标值 / 列表项 / 代码），用户常要把某一句摘出来用，所以 `GuncatUiView` 里每个**内容型** `Text` 都挂了 `.copyOption(CopyOptions.LocalDevice)` —— 官方语义是"长按文本会弹出文本选择菜单，可选中文本并进行复制、全选操作"（ArkUI 的 `Text` 默认是 `CopyOptions.None`，不挂就长按没反应，这也正是"卡片文字无法长按复制"的根因）。
-  **唯一的例外是交互控件标签**：按钮 / 选项卡 / 单选多选药丸 / 下拉项 / 标签选项 / 折叠触发器 / 追问胶囊 / 行内动作 / 序号圆点。它们的**整块区域就是点击热区**，挂上选择能力会跟自己的点击事件抢手势（社区与真机都出现过"点 Text 区域没反应，只有长按弹复制"），所以这些行以行尾 `// copy-off: 原因` 显式豁免。当前统计：**内容型 52 处可复制 / 控件标签 19 处豁免**。
+  **唯一的例外是交互控件标签**：按钮 / 选项卡 / 单选多选药丸 / 下拉项 / 标签选项 / 折叠触发器 / 追问胶囊 / 行内动作 / 序号圆点。它们的**整块区域就是点击热区**，挂上选择能力会跟自己的点击事件抢手势（社区与真机都出现过"点 Text 区域没反应，只有长按弹复制"），所以这些行以行尾 `// copy-off: 原因` 显式豁免。当前统计：**内容型 53 处可复制 / 控件标签 20 处豁免**。
   这条纪律由源码级护栏 `test/guncat-harness/check-ui-copy.mjs` 守住（已接入 CI）：新增组件时漏挂 `copyOption`、或给点击热区误挂、或豁免没写原因，都会立刻失败——编译与单测都拦不住这种"某块字长按没反应"的静默回归。图表（`GuncatUiCharts.ets`）里的文字是坐标轴刻度与图例微标签（9~11fp、被自绘布局紧约束），**有意不纳入**：长按选区在那里既无可读性也容易和图表手势打架。
 - **行内富文本（`**粗体**` / `` `行内代码` `` / `[文字](url)`）只由 `inlineRich()` 渲染，提示卡已接入**：行内标记拆成片段、用 `Flex({wrap:Wrap})` 承载，**不做完整 Markdown**（标题/列表/表格/代码块归 `MarkDownRenderer`）。它现在是 `TextContent.text` 与 **`Callout` / `TextCallout` 的标题与正文**共用的一条路径 —— 模型习惯在正文里写 `**强调**`，而纯 `Text` 会把星号原样显示（真机反馈：灰字正文里出现"你的描述\*\*在行为层面基本准确\*\*"），渲染端选择**容忍**这个习惯，而不是把标记当字面量展示。两个参数值得注意：`baseWeight`（普通片段的基准字重 —— 提示卡标题是 `Medium`、正文是 `Normal`，一个 `forceBold` 布尔表达不了）与 `lineH` 行高（传 0 = 跟随默认）。**`Flex` 承载的坑**：这里的"一行"是 Flex 的一行，行高取该行里最高的子项，所以 `lineHeight` 必须**逐个片段都设上**才生效。其余卡片（`CardHeader` 副标题 / `InlineHeader` 说明 / `ListItem` 副标题 / 表格单元 / 指标说明…）仍是纯文本渲染，同样会出现字面星号；要一次统一，得把实现从"`Flex` + 多个 `Text` 分段"改成"`Text` + `Span` 子组件"，那样 `maxLines` / 省略号 / `lineHeight` 全都能保留、长按选择还能跨片段。
 - **ArkUI 刷新机制（踩过的坑，改代码前必读）**：ArkUI 的 `ForEach` 在重渲染时先比对新旧键值，**键值不变的项直接复用已有子组件、连 item builder 都不会重新执行**；而"绑定值变了 → 重新物化出新树"这件事（物化树存在普通字段 `this.root` 里，不是可观察状态）只能靠键值变化传下去。真机表现：点 `Chips` / 单选 / 多选后选中态不变，切到别的会话再切回来（组件被销毁重建）才显示正确。
@@ -315,6 +315,12 @@ assistant Message.content（整段界面程序，或 ```guncat-ui 围栏 + 前�
 - **收尾自愈**：真机上"流式结束 → 组件按已结束语义重建"这一步可能不触发（`@Watch` / 父组件属性更新在真机时间线里不可靠）。因此两个视图各自带一个 `startUiSettleTimer()`：每 250ms 采样消息正文，连续两次一致即视为产出结束，就地按 `finalized` 重建片段，8 秒超时兜底，`aboutToDisappear` 清理。**组件自己负责收尾，不依赖任何外部通知。**
 - **维护须知**：组件内派生的渲染数据一律用数组/基本类型 `@State` 整体赋值；需要"强制重新渲染某个子组件"时用 key 变化，但 **key 必须绑定语义而不是刷新次数**。
 - **界面归属**：交互模式走 `ChatPage.buildWorkTimeline()` → `WorkTurnView`（共享时间线，含思考/工具行），聊天模式走 `ChatBubbleView`，两条路径都接了 `GuncatUiView`（聊天模式下界面可本地调参，但"回传模型"的动作会提示需切到交互模式）。
+
+- **回答底部固定「一句话总结」**：每份回答以 `Summary` 收尾（提示词要求 `root` `Card` 的最后一个元素是 `Summary("一句话结论")`），客户端在卡片流末尾渲染统一白底卡片（`sparkle` 图标 + 固定栏目标签「一句话总结」+ 正文，可长按复制）。流式完成或截断后若程序里没有 `Summary` 元素，`fallbackSummary()` 会从正文首段 / `Callout` 或 `CardHeader` 标题里取第一句兜底，保证每份回答下面都有一条总结。
+- **卡片白底描边阴影**：卡片块（`OverviewCardBlock` / `ContextCardBlock` / `SnippetCardBlock` / `CompositeCardBlock` / `VisualCardBlock`）与 `SectionBlock` / `Accordion` / `Carousel` / `Form` 统一为白底（`app.color.surface`）+ 1vp 描边（`app.color.border`）+ 轻阴影（radius 10、offsetY 3），不再用灰色 `surface_secondary` 铺底。
+- **卡片块两列 / 单列与窄格竖排**：`SnippetCardBlock` / `CompositeCardBlock` / `VisualCardBlock` / `ContextCardBlock` 的 `layout` 取 `grid`（默认两列）或 `list`（单列整行）；`OverviewCardBlock` 默认两列、`list` 单列整行，奇数项的最后一张自动占整行。两列窄格里的 `IconText` / `ImageText`（卡片顶部图标/文本）自动改为竖排（图标独占一行、文字占满整格）；`IconText` / `ImageText` 也可显式传 `layout="vertical"`。
+- **指标单位与数值同行**：`MetricIndicatorInline` 的 `subtext` 作为单位 / 口径紧跟数值同一文本流（`Text` + `Span`），宽度不够才整体换行，不再把单位单独掉到下一行。
+- **柱状图留缝**：`GuncatUiBarChart` 柱子宽度封顶 `MAX_BAR_W=32vp` 并居中，类别越多组间缝越窄但永不为 0（`groupGap()`：≤3 类 14、≤6 类 10、否则 6），多系列组内留 `barGap()`（4vp），柱底加 1vp 基线、类别标签单独一行与柱组等宽对齐；提示词建议 `BarChart` 只用于 ≤6 类、标签 1~4 字的对比，类别更多或名称更长改用 `HorizontalBarChart`。
 
 ## 5. 交互闭环（本地重算 + 回传模型）
 

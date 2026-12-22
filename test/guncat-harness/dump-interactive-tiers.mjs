@@ -23,6 +23,13 @@ const repoRoot = join(here, '..', '..');
 const rawfileDir = join(repoRoot, 'entry', 'src', 'main', 'resources', 'rawfile');
 const outDir = join(repoRoot, 'docs', 'prompts', 'interactive-tiers');
 
+const uiNames = GuncatUiLibrary.names();
+const uiVisibleCount = uiNames.filter((n) => {
+  const def = GuncatUiLibrary.def(n);
+  return def !== null && !def.promptHidden;
+}).length;
+const uiRegisteredCount = uiNames.length;
+
 // 与 WorkSkillService.interactiveIndex() 同源: visibleSkillList() 里被白名单命中的那几支
 const skillList = [
   { id: 'ppt', name: 'PPT 制作与编辑', description: '', files: [] },
@@ -160,7 +167,7 @@ readme.push('');
 readme.push('| 段 | 内容 | 轻简 | 其余八档 |');
 readme.push('| --- | --- | --- | --- |');
 readme.push('| ① 档位声明 | 身份 + 第一纪律 + 工具面政策 + 思考政策 + 丰富度口径（唯一的一级标题） | 原 `interactivePrime()`（逐字节复用） | `InteractiveTierPrompt.tierPrime()` 按档生成 |');
-readme.push('| ②~⑨ 界面语言契约 | guncat-ui 语法 / 组件清单（库内注册 77、清单可见 75；由 GuncatUiLibrary 生成）/ 丰富度 / 交互闭环 / 流式顺序 / 示例 / 反例 | 原文 | 原文（丰富度数量口径换为「越多越好」） |');
+readme.push('| ②~⑨ 界面语言契约 | guncat-ui 语法 / 组件清单（库内注册 ' + uiRegisteredCount + '、清单可见 ' + uiVisibleCount + '；由 GuncatUiLibrary 生成）/ 丰富度 / 交互闭环 / 流式顺序 / 示例 / 反例 | 原文 | 原文（丰富度数量口径换为「越多越好」） |');
 readme.push('| ⑩ 档位主体 | 原聊天引擎提示词的适配版（角色/思维链/工作流/反幻觉/模板/知识库） | 无 | `rawfile/interactive-tier-*.md` |');
 readme.push('| ⑪~⑭ 环境底座 | 工作区 / 本档工具面 / 真实数据纪律 / 技能索引 | 素材区口径 | 素材区 + 产出区口径 |');
 readme.push('| ⑮ 起手式 | 进入执行的最后一句引导 | 原句 | 档位版 |');

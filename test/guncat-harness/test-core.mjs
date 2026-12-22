@@ -2117,6 +2117,66 @@ console.log('[GuncatUiParts 切分]');
     GuncatUiParts.needsRepair('普通文字') === false);
 }
 
+console.log('[交互界面排版与一句话总结]');
+{
+  check('Summary 组件已登记且参数为 text', GuncatUiLibrary.isKnown('Summary') &&
+    GuncatUiLibrary.signature('Summary') === 'Summary(text: string)');
+  const libPrompt2 = GuncatUiLibrary.promptSection();
+  check('组件清单列出 Summary 且注明每份回答必须写一条',
+    libPrompt2.indexOf('Summary(') > 0 && libPrompt2.indexOf('每份回答必须且只能写一条') > 0);
+  check('轻简/档位职责段都要求以 Summary 收尾',
+    GuncatUiPrompt.INTERACTIVE_DUTY.indexOf('Summary("一句话结论")') > 0 &&
+    GuncatUiPrompt.INTERACTIVE_DUTY.indexOf('每份程序都必须以') > 0 &&
+    InteractiveTierPrompt.duty(InteractiveTiers.byId('expert')).indexOf('Summary("一句话结论")') > 0 &&
+    InteractiveTierPrompt.duty(InteractiveTiers.byId('expert')).indexOf('一句话总结') > 0);
+  check('补救提示词也要求 Summary 收尾',
+    GuncatUiPrompt.REPAIR_SYSTEM.indexOf('Summary("一句话结论")') > 0 &&
+    GuncatUiPrompt.REPAIR_INSTRUCTION.indexOf('Summary("一句话结论")') > 0);
+  check('示例都带 Summary 收尾',
+    GuncatUiPrompt.EXAMPLES.indexOf('summary = Summary(') > 0 &&
+    GuncatUiPrompt.RICHNESS.indexOf('summary = Summary(') > 0);
+
+  const sp = GuncatUiLang.parse('root = Card([h, s])\nh = CardHeader("标题")\ns = Summary("全年营收增长 18.6%。")');
+  const sKids = UiNode.elementList(GuncatUiLang.render(sp, {}), 'children');
+  check('Summary 解析为元素并保留文本', sKids.length === 2 && sKids[1].type === 'Summary' &&
+    UiNode.str(sKids[1], 'text', '') === '全年营收增长 18.6%。');
+
+  check('组件清单写明卡片块 layout 可选与窄格限制',
+    libPrompt2.indexOf('layout 取 grid(默认两列)|list(单列整行)') > 0 &&
+    libPrompt2.indexOf('layout 取 list(默认)|grid') > 0 &&
+    libPrompt2.indexOf('标题/副标题较长(超过 6 个字)时用 list') > 0);
+  check('组件清单写明 MetricIndicatorInline 的单位同行显示',
+    libPrompt2.indexOf('subtext 是单位/口径, 会紧跟数值排在**同一行**') > 0);
+  check('丰富度段给出竖屏排版规则',
+    GuncatUiPrompt.RICHNESS.indexOf('排版: 手机竖屏优先') > 0 &&
+    GuncatUiPrompt.RICHNESS.indexOf('6 个字以内') > 0 &&
+    GuncatUiPrompt.RICHNESS.indexOf('OverviewCardBlock([...], "list")') > 0 &&
+    GuncatUiPrompt.RICHNESS.indexOf('不超过 6 个') > 0);
+
+  const rootDir = new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+  const viewSrc = readFileSync(rootDir + '/entry/src/main/ets/views/GuncatUiView.ets', 'utf8');
+  check('概览卡改为白底 + 描边 + 阴影(不再用 surface_secondary 灰底)',
+    viewSrc.indexOf('overviewCard(item: UiElement, narrow: boolean)') > 0 &&
+    viewSrc.indexOf('cardTop(el: UiElement, narrow: boolean)') > 0 &&
+    viewSrc.indexOf('.border({ width: 1, color: $r(\'app.color.border\') })') > 0 &&
+    viewSrc.indexOf('.shadow({ radius: 10, color: \'#14000000\'') > 0);
+  check('指标单位与数值同一文本流(Span), 两列窄格图标竖排',
+    viewSrc.indexOf('metricUnitSuffix') > 0 &&
+    viewSrc.indexOf('Span(this.metricUnitSuffix(el))') > 0 &&
+    viewSrc.indexOf('textLayoutVertical') > 0);
+  check('回答底部渲染一句话总结(Summary 元素 + 缺省兜底)',
+    viewSrc.indexOf("el.type === 'Summary'") > 0 &&
+    viewSrc.indexOf('buildSummaryCard') > 0 &&
+    viewSrc.indexOf('fallbackSummary') > 0);
+
+  const chartSrc = readFileSync(rootDir + '/entry/src/main/ets/views/GuncatUiCharts.ets', 'utf8');
+  check('柱状图柱子封顶宽度并留组间/组内缝',
+    chartSrc.indexOf('MAX_BAR_W') > 0 &&
+    chartSrc.indexOf('groupGap()') > 0 &&
+    chartSrc.indexOf('barGap()') > 0 &&
+    chartSrc.indexOf('constraintSize({ maxWidth: GuncatUiBarChart.MAX_BAR_W })') > 0);
+}
+
 console.log('[状态序列化与回传]');
 {
   const st = new GuncatUiState();

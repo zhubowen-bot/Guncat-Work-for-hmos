@@ -509,6 +509,9 @@ export struct GuncatUiView {
         } else {
           Column({ space: 16 }) {
             this.buildRootTree(this.root, this.rev + this.sigTick)
+            if (this.complete || this.truncated) {
+              this.buildSummaryCard(this.fallbackSummary(this.root))
+            }
             this.buildSources(this.root)
           }
           .width('100%')
@@ -665,6 +668,160 @@ export struct GuncatUiView {
     return out;
   }
 
+  // ===== 一句话总结 =====
+  //
+  // 每份交互界面回答的最底部固定展示一条「一句话总结」:
+  //   1. 正常情况: 模型按提示词在 root Card 最后一个位置写 `Summary("...")`, 由 renderNode 就地渲染;
+  //   2. 兜底: 模型漏写 Summary 时(complete 之后), 从界面里已有的正文/提示条/标题取首句渲染,
+  //      不编造新内容, 只保证 "所有回答下面都有一条总结" 不落空。
+  @Builder
+  buildSummaryCard(text: string) {
+    if (text.trim() !== '') {
+      Row() {
+        Column() {
+          GuncatUiIcon({ name: 'sparkle', iconSize: 14, color: $r('app.color.brand') })
+        }
+        .width(22)
+        .height(22)
+        .constraintSize({ minWidth: 22, minHeight: 22 })
+        .flexShrink(0)
+        .justifyContent(FlexAlign.Center)
+
+        Column({ space: 2 }) {
+          Text('一句话总结') // copy-off: 固定栏目标签(不是模型内容)
+            .fontSize(10)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.brand'))
+          Text(text)
+            .fontSize(13)
+            .lineHeight(20)
+            .fontColor($r('app.color.text_primary'))
+            .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
+        }
+        .layoutWeight(1)
+        .margin({ left: 8 })
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+      .backgroundColor($r('app.color.surface'))
+      .borderRadius(12)
+      .border({ width: 1, color: $r('app.color.border') })
+      .shadow({ radius: 8, color: '#10000000', offsetX: 0, offsetY: 2 })
+      .alignItems(VerticalAlign.Top)
+    }
+  }
+
+  private hasSummaryElement(el: UiElement, depth: number): boolean {
+    if (depth > 12) {
+      return false;
+    }
+    if (el.type === 'Summary' && UiNode.str(el, 'text', '').trim() !== '') {
+      return true;
+    }
+    let keys: string[] = Object.keys(el.props);
+    for (let i: number = 0; i < keys.length; i++) {
+      let v: Object = el.props[keys[i]];
+      if (v instanceof UiElement) {
+        if (this.hasSummaryElement(v as UiElement, depth + 1)) {
+          return true;
+        }
+      } else if (v instanceof Array) {
+        let arr: Object[] = v as Object[];
+        for (let j: number = 0; j < arr.length; j++) {
+          if (arr[j] instanceof UiElement &&
+            this.hasSummaryElement(arr[j] as UiElement, depth + 1)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  private fallbackSummary(root: UiElement): string {
+    if (this.hasSummaryElement(root, 0)) {
+      return '';
+    }
+    let prose: string[] = [];
+    this.collectSummaryText(root, prose, 0, true);
+    if (prose.length > 0) {
+      return this.firstSentence(prose[0]);
+    }
+    let titles: string[] = [];
+    this.collectSummaryText(root, titles, 0, false);
+    return titles.length > 0 ? this.firstSentence(titles[0]) : '';
+  }
+
+  // 按界面顺序收集可当总结的原文: prose=true 取 TextContent / Callout, false 取 CardHeader 标题。
+  private collectSummaryText(el: UiElement, out: string[], depth: number, prose: boolean): void {
+    if (depth > 12 || out.length > 0) {
+      return;
+    }
+    if (prose) {
+      if (el.type === 'TextContent') {
+        let text: string = UiNode.str(el, 'text', '').trim();
+        if (text !== '') {
+          out.push(text);
+          return;
+        }
+      } else if (el.type === 'Callout' || el.type === 'TextCallout') {
+        let desc: string = UiNode.str(el, 'description', '').trim();
+        if (desc === '') {
+          desc = UiNode.str(el, 'title', '').trim();
+        }
+        if (desc !== '') {
+          out.push(desc);
+          return;
+        }
+      }
+    } else if (el.type === 'CardHeader') {
+      let title: string = UiNode.str(el, 'title', '').trim();
+      if (title !== '') {
+        out.push(title);
+        return;
+      }
+    }
+    let keys: string[] = Object.keys(el.props);
+    for (let i: number = 0; i < keys.length; i++) {
+      let v: Object = el.props[keys[i]];
+      if (v instanceof UiElement) {
+        this.collectSummaryText(v as UiElement, out, depth + 1, prose);
+      } else if (v instanceof Array) {
+        let arr: Object[] = v as Object[];
+        for (let j: number = 0; j < arr.length; j++) {
+          if (arr[j] instanceof UiElement) {
+            this.collectSummaryText(arr[j] as UiElement, out, depth + 1, prose);
+          }
+        }
+      }
+    }
+  }
+
+  // 取首句并压成单行: 去掉行内 Markdown 记号(粗体/行内代码), 句末标点处截断, 超长补省略号
+  private firstSentence(raw: string): string {
+    let s: string = raw.replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' ').trim();
+    if (s === '') {
+      return '';
+    }
+    let end: number = -1;
+    for (let i: number = 0; i < s.length; i++) {
+      let ch: string = s.charAt(i);
+      if (ch === '。' || ch === '！' || ch === '？' || ch === '；' || ch === ';') {
+        end = i;
+        break;
+      }
+    }
+    if (end >= 0) {
+      s = s.substring(0, end + 1);
+    }
+    if (s.length > 56) {
+      s = s.substring(0, 55) + '…';
+    }
+    return s;
+  }
+
   // 渲染元素的子元素。
   //
   // ⚠️ ForEach 的键里放的是**渲染指纹**(`GuncatUiLang.elementSignature`)。这是 ArkUI 的硬约束:
@@ -776,9 +933,11 @@ export struct GuncatUiView {
     } else if (el.type === 'Text' || el.type === 'BoldText') {
       this.buildText(el)
     } else if (el.type === 'IconText') {
-      this.buildIconText(el)
+      this.buildIconText(el, false)
     } else if (el.type === 'ImageText') {
-      this.buildImageText(el)
+      this.buildImageText(el, false)
+    } else if (el.type === 'Summary') {
+      this.buildSummaryCard(UiNode.str(this.live(el), 'text', ''))
     } else if (el.type === 'MetricIndicatorInline' ||
       el.type === 'MetricIndicatorWithStrikethrough') {
       this.buildMetric(el)
@@ -1598,8 +1757,10 @@ export struct GuncatUiView {
         }
         .width('100%')
         .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('app.color.surface_secondary'))
-        .borderRadius(12)
+        .backgroundColor($r('app.color.surface'))
+        .borderRadius(14)
+        .border({ width: 1, color: $r('app.color.border') })
+        .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
         .alignItems(HorizontalAlign.Start)
       }, (sec: UiElement, i: number) => sec.key)
     }
@@ -1702,8 +1863,10 @@ export struct GuncatUiView {
         }
         .width('100%')
         .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-        .backgroundColor($r('app.color.surface_secondary'))
-        .borderRadius(12)
+        .backgroundColor($r('app.color.surface'))
+        .borderRadius(14)
+        .border({ width: 1, color: $r('app.color.border') })
+        .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
         .alignItems(HorizontalAlign.Start)
       }, (item: UiElement, i: number) => item.key)
     }
@@ -1721,8 +1884,10 @@ export struct GuncatUiView {
           }
           .width(264)
           .padding(12)
-          .backgroundColor($r('app.color.surface_secondary'))
+          .backgroundColor($r('app.color.surface'))
           .borderRadius(14)
+          .border({ width: 1, color: $r('app.color.border') })
+          .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
           .alignItems(HorizontalAlign.Start)
         }, (child: UiElement, i: number) => 'cr' + i.toString() + '_' + child.key)
       }
@@ -1814,132 +1979,204 @@ export struct GuncatUiView {
     return 16;
   }
 
+  // IconText / ImageText 的竖排开关: 显式 layout="vertical", 或由 cardTop 在两列窄格里强制竖排。
+  private textLayoutVertical(el: UiElement, forceVertical: boolean): boolean {
+    if (forceVertical) {
+      return true;
+    }
+    return UiNode.str(this.live(el), 'layout', 'horizontal') === 'vertical';
+  }
+
   @Builder
-  buildIconText(el: UiElement) {
+  buildIconText(el: UiElement, forceVertical: boolean) {
     // 布局说明: 不再用 Row({space}) 让"间距"隐式产生, 而是给文本列显式 margin-left。
     // 真机事故: Row 里"固定尺寸图标 + layoutWeight 文本"时, 图标的布局宽度偶尔被测成 0,
     // 文本于是左移到图标下面(截图表现为"图标压在标题第一个字上")。显式 margin + 图标自身
     // 的 flexShrink(0)/minWidth 双重约束后, 无论测量怎么抖动两者都不会重叠。
-    Row() {
-      GuncatUiIconBadge({
-        name: UiNode.element(this.live(el), 'icon') === null ? 'dot'
-          : UiNode.str(UiNode.element(this.live(el), 'icon') as UiElement, 'name', 'dot'),
-        badgeSize: 20,
-        color: $r('app.color.brand')
-      })
-      Column({ space: 2 }) {
-        Text(UiNode.str(this.live(el), 'title', ''))
-          .fontSize(13)
-          .fontWeight(UiNode.bool(this.live(el), 'bold', false) ? FontWeight.Bold : FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .width('100%')
-          .copyOption(CopyOptions.LocalDevice)
-        if (UiNode.has(this.live(el), 'subtitle')) {
-          Text(UiNode.str(this.live(el), 'subtitle', ''))
-            .fontSize(11)
-            .fontColor($r('app.color.text_secondary'))
+    if (this.textLayoutVertical(el, forceVertical)) {
+      // 竖排: 图标独占一行, 标题与副标题拿到整格宽度(两列卡片里不会被图标挤成三行)
+      Column({ space: 6 }) {
+        GuncatUiIconBadge({
+          name: UiNode.element(this.live(el), 'icon') === null ? 'dot'
+            : UiNode.str(UiNode.element(this.live(el), 'icon') as UiElement, 'name', 'dot'),
+          badgeSize: 20,
+          color: $r('app.color.brand')
+        })
+        Column({ space: 2 }) {
+          Text(UiNode.str(this.live(el), 'title', ''))
+            .fontSize(13)
+            .fontWeight(UiNode.bool(this.live(el), 'bold', false) ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
             .width('100%')
             .copyOption(CopyOptions.LocalDevice)
-        }
-      }
-      .layoutWeight(1)
-      .margin({ left: 10 })
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Center)
-  }
-
-  @Builder
-  buildImageText(el: UiElement) {
-    // 与 IconText 同理: 固定尺寸缩略图 + 显式 margin, 避免"缩略图被压到 0 宽后与标题重叠"
-    Row() {
-      if (this.isRemoteImage(UiNode.str(this.live(el), 'src', ''))) {
-        Image(UiNode.str(this.live(el), 'src', ''))
-          .width(40)
-          .height(40)
-          .borderRadius(10)
-          .objectFit(ImageFit.Cover)
-          .interpolation(ImageInterpolation.High)
-          .constraintSize({ minWidth: 40, minHeight: 40 })
-          .flexShrink(0)
-      } else {
-        Stack() {
-          GuncatUiIcon({ name: 'image', iconSize: 15, color: '#8F8F8F' })
-        }
-        .width(40)
-        .height(40)
-        .constraintSize({ minWidth: 40, minHeight: 40 })
-        .flexShrink(0)
-        .borderRadius(10)
-        .backgroundColor($r('app.color.surface_secondary'))
-      }
-      Column({ space: 2 }) {
-        Text(UiNode.str(this.live(el), 'title', ''))
-          .fontSize(13)
-          .fontWeight(UiNode.bool(this.live(el), 'bold', false) ? FontWeight.Bold : FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .width('100%')
-          .copyOption(CopyOptions.LocalDevice)
-        if (UiNode.has(this.live(el), 'subtitle')) {
-          Text(UiNode.str(this.live(el), 'subtitle', ''))
-            .fontSize(11)
-            .fontColor($r('app.color.text_secondary'))
-            .width('100%')
-            .copyOption(CopyOptions.LocalDevice)
-        }
-      }
-      .layoutWeight(1)
-      .margin({ left: 10 })
-      .alignItems(HorizontalAlign.Start)
-    }
-    .width('100%')
-    .alignItems(VerticalAlign.Center)
-  }
-
-  @Builder
-  buildMetric(el: UiElement) {
-    Column({ space: 3 }) {
-      Row({ space: 8 }) {
-        Text(UiNode.str(this.live(el), 'value', ''))
-          .fontSize(17)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-          .copyOption(CopyOptions.LocalDevice)
-        if (UiNode.has(this.live(el), 'previousValue')) {
-          Text(UiNode.str(this.live(el), 'previousValue', ''))
-            .fontSize(12)
-            .fontColor($r('app.color.text_tertiary'))
-            .decoration({ type: TextDecorationType.LineThrough, color: $r('app.color.text_tertiary') })
-            .copyOption(CopyOptions.LocalDevice)
-        }
-        if (this.trendText(el) !== '') {
-          Row({ space: 2 }) {
-            SymbolGlyph(this.trendUp(el) ? $r('sys.symbol.arrow_up') : $r('sys.symbol.arrow_down'))
-              .fontSize(9)
-              .fontColor([this.trendUp(el) ? '#12805A' : '#B4372F'])
-            Text(this.trendText(el))
+          if (UiNode.has(this.live(el), 'subtitle')) {
+            Text(UiNode.str(this.live(el), 'subtitle', ''))
               .fontSize(11)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.trendUp(el) ? '#12805A' : '#B4372F')
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
               .copyOption(CopyOptions.LocalDevice)
           }
-          .alignItems(VerticalAlign.Center)
         }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    } else {
+      Row() {
+        GuncatUiIconBadge({
+          name: UiNode.element(this.live(el), 'icon') === null ? 'dot'
+            : UiNode.str(UiNode.element(this.live(el), 'icon') as UiElement, 'name', 'dot'),
+          badgeSize: 20,
+          color: $r('app.color.brand')
+        })
+        Column({ space: 2 }) {
+          Text(UiNode.str(this.live(el), 'title', ''))
+            .fontSize(13)
+            .fontWeight(UiNode.bool(this.live(el), 'bold', false) ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+            .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
+          if (UiNode.has(this.live(el), 'subtitle')) {
+            Text(UiNode.str(this.live(el), 'subtitle', ''))
+              .fontSize(11)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .copyOption(CopyOptions.LocalDevice)
+          }
+        }
+        .layoutWeight(1)
+        .margin({ left: 10 })
+        .alignItems(HorizontalAlign.Start)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
+    }
+  }
 
-      if (UiNode.has(this.live(el), 'subtext')) {
-        Text(UiNode.str(this.live(el), 'subtext', ''))
-          .fontSize(11)
+  @Builder
+  buildImageText(el: UiElement, forceVertical: boolean) {
+    // 与 IconText 同理: 固定尺寸缩略图 + 显式 margin, 避免"缩略图被压到 0 宽后与标题重叠"
+    if (this.textLayoutVertical(el, forceVertical)) {
+      Column({ space: 6 }) {
+        this.imageTextThumb(el)
+        Column({ space: 2 }) {
+          Text(UiNode.str(this.live(el), 'title', ''))
+            .fontSize(13)
+            .fontWeight(UiNode.bool(this.live(el), 'bold', false) ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+            .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
+          if (UiNode.has(this.live(el), 'subtitle')) {
+            Text(UiNode.str(this.live(el), 'subtitle', ''))
+              .fontSize(11)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .copyOption(CopyOptions.LocalDevice)
+          }
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Start)
+    } else {
+      Row() {
+        this.imageTextThumb(el)
+        Column({ space: 2 }) {
+          Text(UiNode.str(this.live(el), 'title', ''))
+            .fontSize(13)
+            .fontWeight(UiNode.bool(this.live(el), 'bold', false) ? FontWeight.Bold : FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+            .width('100%')
+            .copyOption(CopyOptions.LocalDevice)
+          if (UiNode.has(this.live(el), 'subtitle')) {
+            Text(UiNode.str(this.live(el), 'subtitle', ''))
+              .fontSize(11)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .copyOption(CopyOptions.LocalDevice)
+          }
+        }
+        .layoutWeight(1)
+        .margin({ left: 10 })
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+  }
+
+  @Builder
+  imageTextThumb(el: UiElement) {
+    if (this.isRemoteImage(UiNode.str(this.live(el), 'src', ''))) {
+      Image(UiNode.str(this.live(el), 'src', ''))
+        .width(40)
+        .height(40)
+        .borderRadius(10)
+        .objectFit(ImageFit.Cover)
+        .interpolation(ImageInterpolation.High)
+        .constraintSize({ minWidth: 40, minHeight: 40 })
+        .flexShrink(0)
+    } else {
+      Stack() {
+        GuncatUiIcon({ name: 'image', iconSize: 15, color: '#8F8F8F' })
+      }
+      .width(40)
+      .height(40)
+      .constraintSize({ minWidth: 40, minHeight: 40 })
+      .flexShrink(0)
+      .borderRadius(10)
+      .backgroundColor($r('app.color.surface_secondary'))
+    }
+  }
+
+  // 指标: 数值与单位(subtext)在**同一个文本流**里, 放得下就同行显示, 放不下由文本自己换行 ——
+  // 旧实现把 subtext 固定放在下一行, 于是"9289"右边还有大片空白、"万吨"却掉在底下。
+  @Builder
+  buildMetric(el: UiElement) {
+    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.End }) {
+      Text() {
+        Span(UiNode.str(this.live(el), 'value', ''))
+          .fontSize(18)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+        Span(this.metricUnitSuffix(el))
+          .fontSize(12)
           .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-          .copyOption(CopyOptions.LocalDevice)
+        Span(this.metricPreviousSuffix(el))
+          .fontSize(12)
+          .fontColor($r('app.color.text_tertiary'))
+          .decoration({ type: TextDecorationType.LineThrough, color: $r('app.color.text_tertiary') })
+      }
+      .copyOption(CopyOptions.LocalDevice)
+
+      if (this.trendText(el) !== '') {
+        Row({ space: 2 }) {
+          SymbolGlyph(this.trendUp(el) ? $r('sys.symbol.arrow_up') : $r('sys.symbol.arrow_down'))
+            .fontSize(9)
+            .fontColor([this.trendUp(el) ? '#12805A' : '#B4372F'])
+          Text(this.trendText(el))
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.trendUp(el) ? '#12805A' : '#B4372F')
+            .copyOption(CopyOptions.LocalDevice)
+        }
+        .alignItems(VerticalAlign.Center)
+        .margin({ left: 6 })
       }
     }
     .width('100%')
-    .alignItems(HorizontalAlign.Start)
+  }
+
+  private metricUnitSuffix(el: UiElement): string {
+    let subtext: string = UiNode.str(this.live(el), 'subtext', '');
+    return subtext === '' ? '' : ' ' + subtext;
+  }
+
+  private metricPreviousSuffix(el: UiElement): string {
+    let prev: string = UiNode.str(this.live(el), 'previousValue', '');
+    return prev === '' ? '' : '  ' + prev;
   }
 
   private trendText(el: UiElement): string {
@@ -1967,13 +2204,20 @@ export struct GuncatUiView {
   buildContextCards(el: UiElement) {
     if (el.type === 'ContextCardItem') {
       this.contextCard(el)
+    } else if (this.cardLayout(el, 'grid') === 'list') {
+      Column({ space: 8 }) {
+        ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
+          this.contextCard(item)
+        }, (item: UiElement, i: number) => 'cc' + i.toString())
+      }
+      .width('100%')
     } else {
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
         ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
           Column() {
             this.contextCard(item)
           }
-          .width(UiNode.elementList(this.live(el), 'items').length <= 1 ? '100%' : '48%')
+          .width(this.cellWidth(el, i))
           .margin({ bottom: 8 })
         }, (item: UiElement, i: number) => 'cc' + i.toString())
       }
@@ -2001,22 +2245,54 @@ export struct GuncatUiView {
     }
     .width('100%')
     .padding(12)
-    .backgroundColor($r('app.color.surface_secondary'))
-    .borderRadius(12)
+    .backgroundColor($r('app.color.surface'))
+    .borderRadius(14)
+    .border({ width: 1, color: $r('app.color.border') })
+    .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
     .alignItems(HorizontalAlign.Start)
+  }
+
+  // 卡片块布局: grid(两列) | list(单列整行); 具体卡片块的默认值由调用方给。
+  private cardLayout(el: UiElement, fallback: string): string {
+    return UiNode.str(this.live(el), 'layout', fallback) === 'list' ? 'list' : 'grid';
+  }
+
+  // 两列网格里第 i 格的宽度: 只有一项、或奇数项的最后一项时占整行 ——
+  // 避免右下角留一块空白, 也让内容最长(通常标题最长)的那张卡拿到整行宽度。
+  private cellWidth(el: UiElement, index: number): string {
+    let count: number = UiNode.elementList(this.live(el), 'items').length;
+    if (count <= 1) {
+      return '100%';
+    }
+    if (index === count - 1 && count % 2 === 1) {
+      return '100%';
+    }
+    return '48%';
+  }
+
+  // 第 i 项是否落在两列网格的窄格里
+  private narrowCell(el: UiElement, index: number): boolean {
+    return this.cellWidth(el, index) !== '100%';
   }
 
   @Builder
   buildOverviewCards(el: UiElement) {
     if (el.type === 'OverviewCardItem') {
-      this.overviewCard(el)
+      this.overviewCard(el, false)
+    } else if (this.cardLayout(el, 'grid') === 'list') {
+      Column({ space: 8 }) {
+        ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
+          this.overviewCard(item, false)
+        }, (item: UiElement, i: number) => 'oc' + i.toString())
+      }
+      .width('100%')
     } else {
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
         ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
           Column() {
-            this.overviewCard(item)
+            this.overviewCard(item, this.narrowCell(el, i))
           }
-          .width(UiNode.elementList(this.live(el), 'items').length <= 1 ? '100%' : '48%')
+          .width(this.cellWidth(el, i))
           .margin({ bottom: 8 })
         }, (item: UiElement, i: number) => 'oc' + i.toString())
       }
@@ -2025,10 +2301,10 @@ export struct GuncatUiView {
   }
 
   @Builder
-  overviewCard(item: UiElement) {
+  overviewCard(item: UiElement, narrow: boolean) {
     Column({ space: 8 }) {
       if (UiNode.element(this.live(item), 'top') !== null) {
-        this.renderNode(UiNode.element(this.live(item), 'top') as UiElement, false)
+        this.cardTop(UiNode.element(this.live(item), 'top') as UiElement, narrow)
       }
       if (UiNode.element(this.live(item), 'bottom') !== null) {
         this.renderNode(UiNode.element(this.live(item), 'bottom') as UiElement, false)
@@ -2036,19 +2312,45 @@ export struct GuncatUiView {
     }
     .width('100%')
     .padding(12)
-    .backgroundColor($r('app.color.surface_secondary'))
-    .borderRadius(12)
+    .backgroundColor($r('app.color.surface'))
+    .borderRadius(14)
+    .border({ width: 1, color: $r('app.color.border') })
+    .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
     .alignItems(HorizontalAlign.Start)
+  }
+
+  // 卡片顶部: 两列窄格里的 IconText / ImageText 强制竖排(图标在上, 文字拿整格宽度),
+  // 避免"图标占掉 30vp + 标题 7 个字被折成两行"; 其余元素原样渲染。
+  @Builder
+  cardTop(el: UiElement, narrow: boolean) {
+    if (el.type === 'IconText') {
+      this.buildIconText(el, narrow)
+    } else if (el.type === 'ImageText') {
+      this.buildImageText(el, narrow)
+    } else {
+      this.renderNode(el, false)
+    }
   }
 
   @Builder
   buildSnippetCards(el: UiElement) {
     if (el.type === 'SnippetCardItem') {
       this.snippetCard(el)
-    } else {
+    } else if (this.cardLayout(el, 'list') === 'list') {
       Column({ space: 8 }) {
         ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
           this.snippetCard(item)
+        }, (item: UiElement, i: number) => 'sc' + i.toString())
+      }
+      .width('100%')
+    } else {
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
+        ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
+          Column() {
+            this.snippetCard(item)
+          }
+          .width(this.cellWidth(el, i))
+          .margin({ bottom: 8 })
         }, (item: UiElement, i: number) => 'sc' + i.toString())
       }
       .width('100%')
@@ -2070,8 +2372,10 @@ export struct GuncatUiView {
     }
     .width('100%')
     .padding(12)
-    .backgroundColor($r('app.color.surface_secondary'))
-    .borderRadius(12)
+    .backgroundColor($r('app.color.surface'))
+    .borderRadius(14)
+    .border({ width: 1, color: $r('app.color.border') })
+    .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
     .alignItems(VerticalAlign.Center)
   }
 
@@ -2079,10 +2383,21 @@ export struct GuncatUiView {
   buildCompositeCards(el: UiElement) {
     if (el.type === 'CompositeCardItem') {
       this.compositeCard(el)
-    } else {
+    } else if (this.cardLayout(el, 'list') === 'list') {
       Column({ space: 10 }) {
         ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
           this.compositeCard(item)
+        }, (item: UiElement, i: number) => 'mc' + i.toString())
+      }
+      .width('100%')
+    } else {
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
+        ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
+          Column() {
+            this.compositeCard(item)
+          }
+          .width(this.cellWidth(el, i))
+          .margin({ bottom: 8 })
         }, (item: UiElement, i: number) => 'mc' + i.toString())
       }
       .width('100%')
@@ -2120,7 +2435,8 @@ export struct GuncatUiView {
     .padding(12)
     .backgroundColor($r('app.color.surface'))
     .borderRadius(14)
-    .border({ width: 1, color: $r('app.color.divider') })
+    .border({ width: 1, color: $r('app.color.border') })
+    .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
     .alignItems(HorizontalAlign.Start)
   }
 
@@ -2128,10 +2444,21 @@ export struct GuncatUiView {
   buildVisualCards(el: UiElement) {
     if (el.type === 'VisualCardItem') {
       this.visualCard(el)
-    } else {
+    } else if (this.cardLayout(el, 'list') === 'list') {
       Column({ space: 10 }) {
         ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
           this.visualCard(item)
+        }, (item: UiElement, i: number) => 'vc' + i.toString())
+      }
+      .width('100%')
+    } else {
+      Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
+        ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
+          Column() {
+            this.visualCard(item)
+          }
+          .width(this.cellWidth(el, i))
+          .margin({ bottom: 8 })
         }, (item: UiElement, i: number) => 'vc' + i.toString())
       }
       .width('100%')
@@ -2316,8 +2643,10 @@ export struct GuncatUiView {
     }
     .width('100%')
     .padding(14)
-    .backgroundColor($r('app.color.surface_secondary'))
+    .backgroundColor($r('app.color.surface'))
     .borderRadius(14)
+    .border({ width: 1, color: $r('app.color.border') })
+    .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
     .alignItems(HorizontalAlign.Start)
   }
 

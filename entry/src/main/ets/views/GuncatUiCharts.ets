@@ -119,8 +119,13 @@ export struct GuncatUiLegend {
 }
 
 // ===== 柱状图(纵向, 支持分组/堆叠) =====
+//
+// 排版约束(真机反馈: 单系列柱状图每根柱子都铺满整组、组间又没留缝, 结果四根柱子黏成
+// 一大片阶梯色块): 柱子宽度单独封顶(MAX_BAR_W)并居中, 组间留 groupGap()、组内多系列留
+// barGap(), 类别标签单独一行与柱组等宽对齐 —— 无论几个类别、几条 Series 都不会贴在一起。
 @Component
 export struct GuncatUiBarChart {
+  static readonly MAX_BAR_W: number = 32;
   @Prop labels: string[] = [];
   @Prop seriesNames: string[] = [];
   @Prop seriesValues: number[][] = [];
@@ -129,26 +134,21 @@ export struct GuncatUiBarChart {
   @Prop yLabel: string = '';
 
   build() {
-    Column({ space: 8 }) {
+    Column({ space: 6 }) {
       if (this.yLabel !== '') {
         Text(this.yLabel)
           .fontSize(10)
           .fontColor($r('app.color.text_tertiary'))
           .width('100%')
       }
-      Row() {
+      Row({ space: this.groupGap() }) {
         ForEach(this.labels, (label: string, gi: number) => {
-          Column({ space: 5 }) {
+          Column() {
             if (this.stacked) {
               this.stackedGroup(gi)
             } else {
               this.groupedGroup(gi)
             }
-            Text(label)
-              .fontSize(10)
-              .fontColor($r('app.color.text_tertiary'))
-              .width('100%')
-              .textAlign(TextAlign.Center)
           }
           .layoutWeight(1)
           .alignItems(HorizontalAlign.Center)
@@ -156,6 +156,24 @@ export struct GuncatUiBarChart {
       }
       .width('100%')
       .alignItems(VerticalAlign.Bottom)
+
+      // 基线: 给柱底一条 1vp 的浅线, 柱子不再"悬空"或和相邻类别混成一片
+      Row()
+        .width('100%')
+        .height(1)
+        .backgroundColor(UiPalette.GRID)
+
+      Row({ space: this.groupGap() }) {
+        ForEach(this.labels, (label: string, gi: number) => {
+          Text(label)
+            .fontSize(10)
+            .fontColor($r('app.color.text_tertiary'))
+            .layoutWeight(1)
+            .textAlign(TextAlign.Center)
+        }, (label: string, gi: number) => 'bl' + gi.toString() + label)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Top)
 
       if (this.seriesNames.length > 1) {
         GuncatUiLegend({ names: this.seriesNames })
@@ -165,21 +183,38 @@ export struct GuncatUiBarChart {
     .alignItems(HorizontalAlign.Start)
   }
 
+  // 组间缝: 类别越少留越宽, 类别多时收窄但永远不为 0
+  private groupGap(): number {
+    if (this.labels.length <= 3) {
+      return 14;
+    }
+    if (this.labels.length <= 6) {
+      return 10;
+    }
+    return 6;
+  }
+
+  // 组内多系列之间的缝
+  private barGap(): number {
+    return this.seriesValues.length > 1 ? 4 : 0;
+  }
+
   @Builder
   groupedGroup(gi: number) {
-    Row({ space: 2 }) {
+    Row({ space: this.barGap() }) {
       ForEach(this.seriesValues, (values: number[], si: number) => {
         Column() {
-          Blank()
           Column()
             .width('100%')
+            .constraintSize({ maxWidth: GuncatUiBarChart.MAX_BAR_W })
             .height(this.barHeight(gi, si))
-            .borderRadius({ topLeft: 3, topRight: 3 })
+            .borderRadius({ topLeft: 4, topRight: 4 })
             .backgroundColor(UiPalette.series(si))
         }
         .layoutWeight(1)
         .height('100%')
         .justifyContent(FlexAlign.End)
+        .alignItems(HorizontalAlign.Center)
       }, (values: number[], si: number) => 'bs' + gi.toString() + '_' + si.toString())
     }
     .width('100%')
@@ -190,19 +225,25 @@ export struct GuncatUiBarChart {
   @Builder
   stackedGroup(gi: number) {
     Column() {
-      Blank()
-      ForEach(this.seriesValues, (values: number[], si: number) => {
-        Column()
-          .width('100%')
-          .height(this.stackHeight(gi, si))
-          .backgroundColor(UiPalette.series(si))
-      }, (values: number[], si: number) => 'st' + gi.toString() + '_' + si.toString())
+      Column() {
+        Blank()
+        ForEach(this.seriesValues, (values: number[], si: number) => {
+          Column()
+            .width('100%')
+            .height(this.stackHeight(gi, si))
+            .backgroundColor(UiPalette.series(si))
+        }, (values: number[], si: number) => 'st' + gi.toString() + '_' + si.toString())
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: GuncatUiBarChart.MAX_BAR_W })
+      .height('100%')
+      .justifyContent(FlexAlign.End)
+      .borderRadius({ topLeft: 4, topRight: 4 })
+      .clip(true)
     }
     .width('100%')
     .height(this.bodyHeight)
-    .justifyContent(FlexAlign.End)
-    .borderRadius({ topLeft: 3, topRight: 3 })
-    .clip(true)
+    .alignItems(HorizontalAlign.Center)
   }
 
   private maxTotal(): number {
