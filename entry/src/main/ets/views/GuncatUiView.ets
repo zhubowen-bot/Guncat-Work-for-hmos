@@ -1784,26 +1784,38 @@ export struct GuncatUiView {
   @Builder
   buildTabs(el: UiElement) {
     Column({ space: 12 }) {
-      Scroll() {
-        Row({ space: 8 }) {
-          ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
-            Text(UiNode.str(this.live(item), 'trigger', '')) // copy-off: 选项卡标签(点击切换)
-              .fontSize(13)
-              .fontWeight(this.selectedIndexOf(el) === i ? FontWeight.Medium : FontWeight.Normal)
-              .fontColor(this.selectedIndexOf(el) === i ? Color.White : $r('app.color.text_secondary'))
-              .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-              .borderRadius(999)
-              .backgroundColor(this.selectedIndexOf(el) === i
-                ? $r('app.color.brand') : $r('app.color.surface_secondary'))
-              .onClick(() => {
-                this.selectTab(el, i);
-              })
-          }, (item: UiElement, i: number) => 'tab' + i.toString())
+      // 切换条套一层和其他卡片一致的白底描边阴影外框: 标签横向滚动时, 下边界靠外框给出来,
+      // 不会看起来像内容凭空截断; 滚动区域限制在外框内边距里, 溢出的标签在外框边缘裁掉。
+      Column() {
+        Scroll() {
+          Row({ space: 8 }) {
+            ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
+              Text(UiNode.str(this.live(item), 'trigger', '')) // copy-off: 选项卡标签(点击切换)
+                .fontSize(13)
+                .fontWeight(this.selectedIndexOf(el) === i ? FontWeight.Medium : FontWeight.Normal)
+                .fontColor(this.selectedIndexOf(el) === i ? Color.White : $r('app.color.text_secondary'))
+                .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+                .borderRadius(999)
+                .backgroundColor(this.selectedIndexOf(el) === i
+                  ? $r('app.color.brand') : $r('app.color.surface_secondary'))
+                .onClick(() => {
+                  this.selectTab(el, i);
+                })
+            }, (item: UiElement, i: number) => 'tab' + i.toString())
+          }
         }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
+        .clip(true)
       }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
       .width('100%')
+      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .backgroundColor($r('app.color.surface'))
+      .borderRadius(14)
+      .border({ width: 1, color: $r('app.color.border') })
+      .shadow({ radius: 10, color: '#14000000', offsetX: 0, offsetY: 3 })
+      .alignItems(HorizontalAlign.Start)
 
       Column({ space: 12 }) {
         ForEach(UiNode.elementList(this.live(el), 'items'), (item: UiElement, i: number) => {
