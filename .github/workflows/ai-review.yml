@@ -8,13 +8,30 @@ name: AI Review
 # - 只通过 GitHub API 读取 PR 元数据与 diff，DeepSeek API Key 只来自仓库
 #   Secret（DEEPSEEK_API_KEY），只发往固定的 https://api.deepseek.com；
 # - 只处理作者为 OWNER / MEMBER / COLLABORATOR 且 head 仓库为本仓库的 PR；
-#   外部 fork PR 直接跳过，不调用模型、不发评论、不合并；
-# - 审核只读代码、只发评论与总结，不修改任何文件；只有 AI 审核通过且 CI
+#   外部 fork PR 直接跳过，不调用模型、不发评论、不合并；Guncat AI Review 自己
+#   创建的维护类修复 PR（带专用标记、作者 github-actions[bot]）同样受信任；
+# - 审核只通过 GitHub API 读取代码，不检出、不执行 PR 代码；只有 AI 审核通过且 CI
 #   conclusion 为 success 时，脚本才调用 GitHub 合并接口（不使用原生 auto-merge，
 #   也不需要人工批准）；
-# - 检测到 CodeRabbit / Copilot 仍在审核且未提示额度不足时，会等待其完成并把评论
-#   并入二次复核；它们提示额度不足时忽略。非阻塞建议会另开 issue 跟踪，PR 合并后
-#   自动关闭被本次 PR 解决的 issue（因此需要 checks: read 与 issues: write 权限）；
+# - 检测到 CodeRabbit / Copilot 仍在审核时，本轮照常完成审核但不合并；它们的新评论
+#   或评审（issue_comment / pull_request_review / pull_request_review_comment）会触发
+#   新一轮 AI 审核重新评估并结合其意见，确认审核通过、问题已解决且没有正在运行的
+#   bot 后才合并；它们提示额度不足时忽略。合并不在单次运行内同步等待 bot；
+# - DeepSeek 偶发空内容、超时或 JSON 解析失败会重试（必要时关闭思考模式），不会
+#   直接当成审核不通过卡住；非阻塞建议会另开 issue 跟踪，PR 合并后自动关闭被本次
+#   PR 解决的 issue（因此需要 checks: read 与 issues: write 权限）；
+# - AI 总结评论里带一个可勾选的「手动重新审核」复选框；有仓库写权限的用户勾选后
+#   会以 issue_comment edited 事件触发新一轮审核（编辑 bot 评论时用 sender 判断操作者，
+#   并校验其对仓库的写权限）；
+# - 不涉及应用底层代码的维护类问题（仅 docs/**、test/** 与根目录产品文档）可由 AI
+#   自动修复：优先直接在当前 PR 分支提交修复并触发新一轮 CI 审核；较大的独立问题会
+#   新建 issue 与修复 PR。工作流 / actions / tooling / tools / scripts 等可执行或
+#   接触 Secrets 的路径、AGENTS.md / CONTRIBUTING.md、应用底层代码、随包资源与构建配置
+#   绝不自动修改；
+# - 由于 GITHUB_TOKEN 推送的提交不会触发 pull_request 工作流、其 workflow_dispatch
+#   运行的完成也不会级联到 workflow_run，脚本修复后会显式 dispatch ci.yml 与本工作流
+#   （带 pr_number / head_sha 输入）；本工作流在该入口自行等待对应提交的 CI 结果后再
+#   审核与合并，因此申请 actions: write 权限；
 # - 命中路径不依赖 PR 分支里的工作流：本 PR 对脚本/工作流的修改在合入默认分支后
 #   才对后续审核生效。
 
@@ -22,20 +39,74 @@ on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "要审核的 PR 编号（由自动修复流程填写）"
+        required: true
+        type: string
+      head_sha:
+        description: "要审核的 PR 提交 SHA（可选，留空时取当前 head）"
+        required: false
+        type: string
+  issue_comment:
+    types: [created, edited]
+  pull_request_review:
+    types: [submitted]
+  pull_request_review_comment:
+    types: [created]
 
 permissions: {}
 
-concurrency:
-  group: ai-review-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: true
-
 jobs:
+  # 先做来源预检：无关 / 未通过过滤的事件不会进入 review job 的并发组，
+  # 因此不会顶掉排队中的有效审核（尤其是自动修复后显式 dispatch 的复审）。
+  triage:
+    name: 触发来源预检
+    if: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') || github.event_name == 'workflow_dispatch' || (github.event_name == 'issue_comment' && github.event.issue.pull_request != null) || github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      proceed: ${{ steps.preflight.outputs.proceed }}
+    permissions:
+      contents: read
+    steps:
+      - name: 检出默认分支的受信任审核脚本
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 判断本次事件是否需要进入审核
+        id: preflight
+        env:
+          RUN_EVENT: ${{ github.event_name == 'workflow_dispatch' && 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.event) || github.event_name }}
+          RUN_ACTION: ${{ github.event.action || '' }}
+          TRIGGER_AUTHOR: ${{ github.event.review.user.login || github.event.comment.user.login || '' }}
+          TRIGGER_ACTOR: ${{ github.event.sender.login || '' }}
+          TRIGGER_BODY: ${{ github.event.comment.body || github.event.review.body || '' }}
+          TRIGGER_ASSOCIATION: ${{ github.event.comment.author_association || github.event.review.author_association || '' }}
+        run: python3 tooling/ai-review.py --preflight
+
   review:
     name: AI 审核与自动合并
-    if: ${{ github.event.workflow_run.event == 'pull_request' }}
+    needs: triage
+    if: ${{ needs.triage.outputs.proceed == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 最坏情况约 80 分钟：等待 CI 20 分钟 + 结论解析重试最多两轮模型调用（每轮 4×5 分钟）
+    # + 自动修复模型调用，预留缓冲避免进程被提前终止来不及发布总结评论。
+    timeout-minutes: 120
+    # 只有通过来源预检的有效事件才进入并发组；运行中的审核不取消，排队中的旧运行由
+    # 更新的事件替换，任何有效事件都会重新读取当前 head 与最新 bot 意见后重新评估。
+    concurrency:
+      group: ai-review-${{ github.event.workflow_run.pull_requests[0].number || inputs.pr_number || github.event.issue.number || github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: false
     permissions:
+      actions: write
       checks: read
       contents: write
       issues: write
@@ -57,10 +128,15 @@ jobs:
           GH_REPO: ${{ github.repository }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
-          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          RUN_EVENT: ${{ github.event.workflow_run.event }}
-          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_ACTION: ${{ github.event.action || '' }}
+          RUN_URL: ${{ github.event.workflow_run.html_url || format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion || '' }}
+          RUN_EVENT: ${{ github.event_name == 'workflow_dispatch' && 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.event) || github.event_name }}
+          PR_NUMBER: ${{ (github.event_name == 'workflow_dispatch' && inputs.pr_number) || (github.event_name == 'workflow_run' && github.event.workflow_run.pull_requests[0].number) || (github.event_name == 'issue_comment' && github.event.issue.number) || ((github.event_name == 'pull_request_review' || github.event_name == 'pull_request_review_comment') && github.event.pull_request.number) || '' }}
+          HEAD_SHA: ${{ (github.event_name == 'workflow_dispatch' && inputs.head_sha) || (github.event_name == 'workflow_run' && github.event.workflow_run.head_sha) || '' }}
+          HEAD_REPO: ${{ (github.event_name == 'workflow_dispatch' && github.repository) || (github.event_name == 'workflow_run' && github.event.workflow_run.head_repository.full_name) || github.repository }}
+          TRIGGER_AUTHOR: ${{ github.event.review.user.login || github.event.comment.user.login || '' }}
+          TRIGGER_ACTOR: ${{ github.event.sender.login || '' }}
+          TRIGGER_BODY: ${{ github.event.comment.body || github.event.review.body || '' }}
+          TRIGGER_ASSOCIATION: ${{ github.event.comment.author_association || github.event.review.author_association || '' }}
         run: python3 tooling/ai-review.py
