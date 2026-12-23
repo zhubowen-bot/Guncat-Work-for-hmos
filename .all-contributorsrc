@@ -55,6 +55,16 @@
         "doc",
         "ideas"
       ]
+    },
+    {
+      "login": "github-actions",
+      "name": "GitHub Actions",
+      "avatar_url": "https://avatars.githubusercontent.com/u/41898282?v=4",
+      "profile": "https://github.com/features/actions",
+      "contributions": [
+        "infra",
+        "tool"
+      ]
     }
   ],
   "contributorsPerLine": 7,

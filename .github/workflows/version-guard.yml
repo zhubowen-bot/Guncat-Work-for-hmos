@@ -1,0 +1,122 @@
+name: Version Guard
+
+# 版本号一致性守护 bot（github-actions）。
+#
+# 以 AppScope/app.json5 的 versionName 为基准，核对 AGENTS.md §3 的全部版本同步点；
+# push tag v* 时额外校验 tag 与 versionName 一致。
+# 同仓库 PR 上会以 github-actions[bot] 身份维护一条结果评论（编辑同一条，不刷屏）。
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: 版本号一致性守护
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 检查版本号同步点
+        id: check
+        shell: bash
+        run: |
+          set +e
+          python3 tooling/version-check.py --strict > version-check.txt 2>&1
+          code=$?
+          cat version-check.txt
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          {
+            echo "### 版本号一致性守护"
+            echo ""
+            echo '```'
+            cat version-check.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $code
+
+      - name: 在 PR 上维护守护评论
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          EXIT_CODE: ${{ steps.check.outputs.exit_code }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import pathlib
+          import urllib.request
+
+          marker = "<!-- guncat-version-guard -->"
+          repo = os.environ["REPO"]
+          pr = os.environ["PR_NUMBER"]
+          code = os.environ.get("EXIT_CODE", "1")
+          token = os.environ["GH_TOKEN"]
+          output = pathlib.Path("version-check.txt").read_text(encoding="utf-8", errors="replace").strip()
+
+          if code == "0":
+              title = "版本号一致性守护：全部同步点一致"
+          else:
+              title = "版本号一致性守护：发现版本号不一致，请按 AGENTS.md §3 同步"
+          body = (
+              marker + "\n"
+              "### " + title + "\n\n"
+              "<details><summary>检查结果</summary>\n\n"
+              "```text\n" + output + "\n```\n\n"
+              "</details>\n\n"
+              "<sub>由 Version Guard 工作流自动生成/更新（github-actions[bot]）</sub>"
+          )
+
+          api = "https://api.github.com/repos/%s/issues/%s/comments" % (repo, pr)
+          headers = {
+              "Authorization": "Bearer " + token,
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "guncat-version-guard",
+              "Content-Type": "application/json",
+          }
+
+          def request(url, method="GET", payload=None):
+              data = json.dumps(payload).encode("utf-8") if payload is not None else None
+              req = urllib.request.Request(url, data=data, headers=headers, method=method)
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  return json.loads(resp.read().decode("utf-8") or "null")
+
+          try:
+              existing = None
+              for page in range(1, 6):
+                  comments = request(api + "?per_page=100&page=%d" % page)
+                  if not comments:
+                      break
+                  for item in comments:
+                      login = (item.get("user") or {}).get("login", "")
+                      if login == "github-actions[bot]" and marker in (item.get("body") or ""):
+                          existing = item["id"]
+                          break
+                  if existing:
+                      break
+              if existing:
+                  request(api + "/%d" % existing, method="PATCH", payload={"body": body})
+                  print("updated sticky comment #%d" % existing)
+              else:
+                  created = request(api, method="POST", payload={"body": body})
+                  print("created sticky comment #%s" % created.get("id"))
+          except Exception as exc:  # 评论失败不影响检查结果本身
+              print("comment step skipped: %s" % exc)
+          PY

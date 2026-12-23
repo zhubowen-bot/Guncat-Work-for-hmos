@@ -1,6 +1,6 @@
 # Guncat Work（鸿蒙版）
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-5-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-6-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 > 中文 | [English](README_EN.md)
@@ -305,6 +305,7 @@ Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/e
       <td align="center" valign="top" width="14.28%"><a href="https://allcontributors.org"><img src="https://avatars.githubusercontent.com/u/46410174?v=4&size=100" width="100px" height="100px" alt="All Contributors"/><br /><sub><b>All Contributors</b></sub></a><br /><a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/pulls?q=is%3Apr+reviewed-by%3Aall-contributors" title="Reviewed Pull Requests">👀</a> <a href="#tool-all-contributors" title="Tools">🔧</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://pre-commit.ci"><img src="https://avatars.githubusercontent.com/u/64617429?v=4&size=100" width="100px" height="100px" alt="pre-commit.ci"/><br /><sub><b>pre-commit.ci</b></sub></a><br /><a href="#infra-pre-commit-ci" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://gitgost.livrasand.com/"><img src="https://avatars.githubusercontent.com/u/317136056?v=4&size=100" width="100px" height="100px" alt="Anonymous user"/><br /><sub><b>Anonymous user</b></sub></a><br /><a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/commits?author=gitgost-sa2" title="Documentation">📖</a> <a href="#ideas-gitgost-sa2" title="Ideas, Planning, & Feedback">🤔</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/features/actions"><img src="https://avatars.githubusercontent.com/u/41898282?v=4&size=100" width="100px" height="100px" alt="GitHub Actions"/><br /><sub><b>GitHub Actions</b></sub></a><br /><a href="#infra-github-actions" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a> <a href="#tool-github-actions" title="Tools">🔧</a></td>
     </tr>
   </tbody>
 </table>
@@ -319,3 +320,7 @@ This project follows the [all-contributors](https://github.com/all-contributors/
 ### Infra: pre-commit-ci
 
 pre-commit.ci runs the [configured hooks](.pre-commit-config.yaml) on pull requests.
+
+### Infra: github-actions
+
+GitHub Actions 运行版本号一致性守护（[`tooling/version-check.py`](tooling/version-check.py)）：以 `AppScope/app.json5` 的 `versionName` 为基准核对 `Constants.APP_VERSION`、README 中英文徽章与当前版本行、玩转应用 `hero-sub`、`docs/guides/device-verification.md` 与 `CHANGELOG.md` 等同步点，并在 `v*` tag 触发时校验 tag 与版本号一致。同仓库 PR 上由 [Version Guard](.github/workflows/version-guard.yml) 工作流以 `github-actions[bot]` 身份维护一条结果评论。
