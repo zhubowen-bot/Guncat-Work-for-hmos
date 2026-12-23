@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PptxBuilder, PptxImagePart } from './gen/PptxBuilder.ts';
 import { DeckParser, DeckOutline, DeckOps } from './gen/DeckModel.ts';
+import { AigcMark } from './gen/AigcMark.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const b64File = join(here, 'png.b64');
@@ -90,6 +91,17 @@ const darkDeck = {
 };
 
 try {
+  // AI 生成标识默认关闭: 先构建关闭态产物, 再打开开关构建带标识的主产物。
+  if (AigcMark.isEnabled()) {
+    console.error('FAIL: AigcMark 默认应为关闭');
+    process.exitCode = 1;
+  }
+  const offDeck = DeckParser.parse(JSON.stringify({ title: '关闭标识', slides: [{ layout: 'content', title: '普通页面', bullets: ['不含任何标识'] }] }));
+  const offBytes = await PptxBuilder.buildPptxBytes(offDeck, resolver);
+  writeFileSync(join(here, 'gen', 'out_noaigc.pptx'), offBytes);
+  console.log('out_noaigc.pptx (aigc off)', offBytes.length, '字节');
+  AigcMark.setEnabled(true);
+
   console.log('== 1) 全版式 deck ==');
   const deck = DeckParser.parse(JSON.stringify(fullDeck));
   const bytes = await PptxBuilder.buildPptxBytes(deck, resolver);

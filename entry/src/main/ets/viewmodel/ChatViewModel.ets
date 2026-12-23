@@ -34,6 +34,7 @@ import { LOCAL_SEARCH_TOOL_NAME, LOCAL_SEARCH_LEGACY_TOOL_NAME, isLocalSearchToo
 import { AgentLoopService, LoopError, LoopMessage, LoopTurnCallbacks, LoopTurnResult,
   ToolImageAttachment } from '../service/AgentLoopService';
 import { WorkFileService, WorkspaceFileInfo, ToolExecResult } from '../service/WorkFileService';
+import { PythonService } from '../service/PythonService';
 import { WorkToolRunner } from '../service/WorkToolRunner';
 import { WorkLoopDriverBridge } from '../service/WorkLoopDriverBridge';
 import { WebFetchService } from '../service/WebFetchService';
@@ -119,6 +120,8 @@ export class ChatViewModel {
   interactiveTier: string = InteractiveTiers.DEFAULT_ID;
   webSearchEnabled: boolean = true;
   autoReadEnabled: boolean = false;
+  // AI 生成标识总开关: 默认关闭(升级后也关闭); 与 Python 侧配置、界面角标同步。
+  aigcMarkEnabled: boolean = false;
   pendingFiles: FileItem[] = [];
   drawerOpen: boolean = false;
   apiConfig: ApiConfig = ApiConfig.default();
@@ -346,6 +349,13 @@ export class ChatViewModel {
     this.webSearchEnabled = await StorageManager.loadBoolean(this.context, Constants.LS_KEY_WEB_SEARCH_ENABLED, true);
     this.autoReadEnabled = await StorageManager.loadBoolean(
       this.context, Constants.LS_KEY_AUTO_READ_ENABLED, false);
+    // AI 生成标识开关: 新键默认 false, 升级后全部关闭, 只有用户手动打开才写入标识。
+    this.aigcMarkEnabled = await StorageManager.loadBoolean(
+      this.context, Constants.LS_KEY_AIGC_MARK_ENABLED, false);
+    AigcMark.setEnabled(this.aigcMarkEnabled);
+    PythonService.writeAigcMarkConfig(this.context, this.aigcMarkEnabled);
+    AppStorage.setOrCreate<boolean>('aigcMarkEnabled', this.aigcMarkEnabled);
+    AppStorage.set<boolean>('aigcMarkEnabled', this.aigcMarkEnabled);
     // 本地内置联网搜索配置加载并注入运行时快照
     let searchCfgJson: string = await StorageManager.loadString(
       this.context, Constants.LS_KEY_LOCAL_SEARCH_CONFIG, '');
@@ -1574,8 +1584,9 @@ export class ChatViewModel {
 
   // 分享前生成带显式标识的临时副本(md/txt/svg); 其他格式原样返回。
   // 只写 cacheDir, 不触碰工作区原文件; 失败时回退原文件, 保证分享可用。
+  // 「AI生成标识」关闭时直接分享原文件, 不生成带标识副本。
   private buildAigcShareCopy(rel: string, abs: string): string {
-    if (this.context === null) {
+    if (this.context === null || !AigcMark.isEnabled()) {
       return abs;
     }
     let lower: string = rel.toLowerCase();
@@ -1620,6 +1631,19 @@ export class ChatViewModel {
       return out;
     } catch (e) {
       return abs;
+    }
+  }
+
+  // 设置页「AI生成标识」开关: 立即更新运行期标志/界面角标/Python 配置, 再落盘。
+  async setAigcMarkEnabled(enabled: boolean): Promise<void> {
+    this.aigcMarkEnabled = enabled;
+    AigcMark.setEnabled(enabled);
+    AppStorage.setOrCreate<boolean>('aigcMarkEnabled', enabled);
+    AppStorage.set<boolean>('aigcMarkEnabled', enabled);
+    this.notifyUIChange();
+    if (this.context !== null) {
+      PythonService.writeAigcMarkConfig(this.context, enabled);
+      await StorageManager.saveBoolean(this.context, Constants.LS_KEY_AIGC_MARK_ENABLED, enabled);
     }
   }
 
@@ -4676,7 +4700,7 @@ if (this.abortSignal.aborted) {
     for (let i: number = 0; i < conv.messages.length; i++) {
       if (conv.messages[i].id === msgId) {
         let plain: string = stripMarkdown(conv.messages[i].content);
-        // 复制属于"生成合成内容复制", 文本末尾必须带显式标识。
+        // 仅在用户打开「AI生成标识」时, 复制文本末尾才带显式标识。
         await this.copyText(AigcMark.stampPlainText(plain));
         return;
       }

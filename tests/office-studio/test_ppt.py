@@ -30,6 +30,9 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE
 from PIL import Image, ImageDraw
 
+# 既有用例覆盖「AI生成标识」打开时的行为; 默认关闭/开关优先级由 test_aigc_switch.py 单独覆盖。
+os.environ.setdefault("GUNCAT_AIGC_MARK", "1")
+
 from guncat_office import Deck, Theme, get_theme, icons
 from guncat_office import ppt as pptmod
 from guncat_office.ppt import inspect_pptx

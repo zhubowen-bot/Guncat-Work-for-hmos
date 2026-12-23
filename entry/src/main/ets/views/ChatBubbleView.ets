@@ -248,6 +248,8 @@ export class WorkStepFormat {
 @Component
 export struct ChatBubbleView {
   @ObjectLink message: Message;
+  // 设置页「AI生成标识」开关(默认关闭): 关闭时不显示任何 AI 角标
+  @StorageProp('aigcMarkEnabled') aigcMarkEnabled: boolean = false;
   private onCopyPlain: (id: string) => void = (_id: string): void => {};
   private onCopyMarkdown: (id: string) => void = (_id: string): void => {};
   private onRegenerate: (id: string) => void = (_id: string): void => {};
@@ -721,8 +723,8 @@ export struct ChatBubbleView {
           // 消息内容: 普通文本片段走 Markdown, guncat-ui 块走原生交互渲染
           this.buildAIContent()
 
-          // AI 生成显式标识: 放在正文末尾, 与内容同屏可见。
-          if (!this.isStreaming && this.message.content !== '') {
+          // AI 生成显式标识: 仅开关打开时放在正文末尾, 与内容同屏可见。
+          if (this.aigcMarkEnabled && !this.isStreaming && this.message.content !== '') {
             Row() {
               Blank()
               AigcBadge()

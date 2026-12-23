@@ -30,6 +30,9 @@ export class Constants {
   static readonly LS_KEY_INTERACTIVE_TIER: string = 'guncat_interactive_tier';
   static readonly LS_KEY_WEB_SEARCH_ENABLED: string = 'guncat_web_search_enabled';
   static readonly LS_KEY_AUTO_READ_ENABLED: string = 'guncat_auto_read_enabled';
+  // AI 生成标识总开关: 默认关闭(升级后也关闭); 打开后才在界面、复制文本和导出产物中
+  // 写入显式/隐式 AI 标识。Python 侧通过 runtimeDir/aigc_mark.conf 读取同一开关。
+  static readonly LS_KEY_AIGC_MARK_ENABLED: string = 'guncat_aigc_mark_enabled';
   // 个性化指令(JSON 数组: 每条含 id/名称/正文/生效范围/更新时间)。
   // 它们是用户长期偏好, 定时拼在系统提示词末尾, 不进会话存档。
   static readonly LS_KEY_PERSONAL_INSTRUCTIONS: string = 'guncat_personal_instructions';
@@ -300,7 +303,7 @@ export class Constants {
   // run_python 工具(原生 CPython 3.12): 与 shell 共用工作区, 但跑在应用进程内的真解释器上
   static readonly WORK_PY_TOOL_NAME: string = 'run_python';
   // 运行库内容版本: 换 libpython / 标准库后要改这里, 触发重新释放
-  static readonly WORK_PY_RUNTIME_REV: string = '2026-12-23-office-studio';
+  static readonly WORK_PY_RUNTIME_REV: string = '2026-12-24-aigc-switch';
   static readonly WORK_PY_MAX_CODE_BYTES: number = 128 * 1024;
   static readonly WORK_PY_DEFAULT_TIMEOUT_MS: number = 30000;
   static readonly WORK_PY_MAX_TIMEOUT_MS: number = 180000;

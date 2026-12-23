@@ -13,6 +13,8 @@ class ArtifactDiffRow {
 @Component
 export struct WorkArtifactsCard {
   @Prop files: WorkArtifactFile[] = [];
+  // 设置页「AI生成标识」开关(默认关闭): 关闭时产物卡片标题旁不显示 AI 角标
+  @StorageProp('aigcMarkEnabled') aigcMarkEnabled: boolean = false;
   @Prop totalAdds: number = 0;
   @Prop totalDels: number = 0;
   private onPreview: (path: string) => void = (_path: string): void => {};
@@ -34,7 +36,9 @@ export struct WorkArtifactsCard {
               .fontSize(13)
               .fontWeight(FontWeight.Bold)
               .fontColor($r('app.color.text_primary'))
-            AigcBadge()
+            if (this.aigcMarkEnabled) {
+              AigcBadge()
+            }
           }
           Text(this.files.length.toString() + ' 个文件 · +' + this.totalAdds.toString() +
             ' -' + this.totalDels.toString())

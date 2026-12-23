@@ -9,7 +9,7 @@ from guncat_office import Doc, get_theme, Theme
 doc = Doc(title="文档标题", subtitle="副标题", theme="editorial-ivory" | Theme,
           author="作者/机构", meta=["部门", "2026 · 03"], page="A4" | "Letter",
           margins=(2.2, 2.0, 2.0, 2.0),  # 上、右、下、左 cm（以实际签名为准）
-          header_text="页眉短标题", footer_text="页脚文字", aigc=True)
+          header_text="页眉短标题", footer_text="页脚文字")
 ```
 
 主题预设同 PPT（editorial-ivory、midnight-cinema、swiss-paper、botanical-archive、signal-blue、terracotta-studio、black-gold、rose-editorial、academic-paper、neon-studio、oceanic-depths、kraft-journal、nordic-fog）。用 get_theme("...").with_(palette={"accent": "#..."}) 微调；theme.c("accent") 取色。默认主题字体：衬线标题 + 无衬线正文 + 拉丁字体；可在主题/文档参数里覆写。
@@ -115,7 +115,7 @@ res = doc.build("doc/report.docx", preview_dir="doc/preview", qa=True, contact_s
 # 回读结论看 res["ok"] / res["qa"] / res["fields"] / res["aigc"]；inspect_docx(path) 用于独立结构回读
 # （不带构建上下文时，期望对照项会提示未提供预期；正式交付以 res 的 QA 为准）
 ```
-- 设置 aigc=True（默认）：页脚/正文末尾写“AI生成”，docProps/custom.xml 写 AIGC 属性；不要删除。封面是否显示页脚遵循引擎默认。
+- AI 生成标识由应用设置「AI生成标识」统一控制（默认关闭）：不要手动传 aigc=True/False，也不要自行添加或删除标识。开关打开时页脚/正文末尾写“AI生成”，docProps/custom.xml 写 AIGC 属性（不要删除）；关闭时产物不带任何显式或隐式标识。封面是否显示页脚遵循引擎默认。
 - QA 报告：标题层级、空文本、占位词、表格/图片缺失、图表数据、域/页眉页脚、AIGC、近似预览页数等；阻断必须清零。
 - 预览 PNG 是近似分页渲染（Pillow），用于版式自检；真实 Word/WPS 的字体度量、分页与目录域更新可能不同。交付时说明；不要声称已在 Word 打开验证，除非真实做过。
 - 修改文档：改构建脚本重跑；旧 read_docx/edit_docx 不支持 guncat_office 产物的版式无损编辑（只认旧内嵌 Doc JSON）；外来 docx 编辑另走读取内容→重建或说明限制。

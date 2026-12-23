@@ -44,6 +44,8 @@ export default class EntryAbility extends UIAbility {
     AppStorage.setOrCreate<string>('sharedFileUris', '');
     // 前后台状态: 页面用它暂停 1s/100ms 轮询, VM 用它判断后台启动的任务要不要保活
     AppStorage.setOrCreate<boolean>('appForeground', true);
+    // AI 生成标识开关: 默认关闭; ChatViewModel 从 Preferences 恢复后同步更新此值
+    AppStorage.setOrCreate<boolean>('aigcMarkEnabled', false);
     // 用量账本只记住 filesDir, 不在这里读盘; 第一次记账/打开用量页时才懒加载。
     UsageMeter.init(this.context);
     this.publishSharedFiles(want);

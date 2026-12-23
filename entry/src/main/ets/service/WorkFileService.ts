@@ -743,14 +743,15 @@ export class WorkFileService {
     const maxTotalBytes: number = 128 * 1024 * 1024;
     let totalBytes: number = 0;
     let entries: ZipEntry[] = [];
-    let produceId: string = AigcMark.newProduceId();
-    let noticeName: string = '_' + AigcMark.ZIP_NOTICE_FILE;
+    let aigcOn: boolean = AigcMark.isEnabled();
+    let produceId: string = aigcOn ? AigcMark.newProduceId() : '';
+    let noticeName: string = aigcOn ? '_' + AigcMark.ZIP_NOTICE_FILE : '';
     for (let i: number = 0; i < items.length; i++) {
       let item: WorkspaceFileInfo = items[i];
       if (item.isDir) {
         continue;
       }
-      if (item.path === noticeName) {
+      if (aigcOn && item.path === noticeName) {
         noticeName = '_' + noticeName;
       }
       if (item.size > maxSingleBytes) {
@@ -768,8 +769,10 @@ export class WorkFileService {
         continue;
       }
       let data: Uint8Array = WorkFileService.readBytes(abs);
-      // 导出副本里的文本类文件补显式标识; 工作区原文件保持不变。
-      data = WorkFileService.stampExportTextData(item.path, data, produceId);
+      // 开关打开时导出副本里的文本类文件补显式标识; 工作区原文件保持不变。
+      if (aigcOn) {
+        data = WorkFileService.stampExportTextData(item.path, data, produceId);
+      }
       let entry: ZipEntry = new ZipEntry();
       entry.name = item.path;
       entry.data = data;
@@ -779,16 +782,21 @@ export class WorkFileService {
     if (!hasFile) {
       throw new Error(emptyMessage);
     }
-    let notice: ZipEntry = new ZipEntry();
-    notice.name = noticeName;
-    let encoder: util.TextEncoder = new util.TextEncoder();
-    notice.data = encoder.encode(AigcMark.zipNotice(produceId, entries.length));
-    entries.push(notice);
+    if (aigcOn) {
+      let notice: ZipEntry = new ZipEntry();
+      notice.name = noticeName;
+      let encoder: util.TextEncoder = new util.TextEncoder();
+      notice.data = encoder.encode(AigcMark.zipNotice(produceId, entries.length));
+      entries.push(notice);
+    }
     return ZipWriter.create(entries);
   }
 
   // 导出副本的显式标识: 仅处理 md/txt/html/svg, 解码失败保持原字节
   private static stampExportTextData(rel: string, data: Uint8Array, produceId: string): Uint8Array {
+    if (!AigcMark.isEnabled()) {
+      return data;
+    }
     let lower: string = rel.toLowerCase();
     if (!lower.endsWith('.md') && !lower.endsWith('.txt') && !lower.endsWith('.svg') &&
       !lower.endsWith('.html') && !lower.endsWith('.htm')) {
@@ -889,8 +897,8 @@ export class WorkFileService {
     try {
       let stat: fileIo.Stat = fileIo.statSync(abs);
       let lower: string = rel.toLowerCase();
-      let stampable: boolean = lower.endsWith('.md') || lower.endsWith('.txt') ||
-        lower.endsWith('.svg') || lower.endsWith('.html') || lower.endsWith('.htm');
+      let stampable: boolean = AigcMark.isEnabled() && (lower.endsWith('.md') || lower.endsWith('.txt') ||
+        lower.endsWith('.svg') || lower.endsWith('.html') || lower.endsWith('.htm'));
       if (stampable && stat.size <= 4 * 1024 * 1024) {
         let data: Uint8Array = WorkFileService.readBytes(abs);
         data = WorkFileService.stampExportTextData(rel, data, AigcMark.newProduceId());
@@ -911,6 +919,16 @@ export class WorkFileService {
   // 分享前为文本类文件生成带显式标识的临时副本(cacheDir, 不改工作区原文件), 其他格式原样返回。
   // 路径非法/文件不存在返回空串; 写临时副本失败时回退原文件, 保证分享仍可用。
   static makeAigcShareCopy(context: common.UIAbilityContext, convId: string, rel: string): string {
+    if (!AigcMark.isEnabled()) {
+      // 标识开关关闭: 直接分享工作区原文件, 不生成带标识的临时副本。
+      let rootOff: string = WorkFileService.workspaceRoot(context, convId);
+      let absOff: string | null = WorkFileService.resolveSafe(rootOff, rel);
+      if (absOff === null || absOff === rootOff || !fileIo.accessSync(absOff) ||
+        fileIo.statSync(absOff).isDirectory()) {
+        return '';
+      }
+      return absOff;
+    }
     let root: string = WorkFileService.workspaceRoot(context, convId);
     let abs: string | null = WorkFileService.resolveSafe(root, rel);
     if (abs === null || abs === root || !fileIo.accessSync(abs) || fileIo.statSync(abs).isDirectory()) {

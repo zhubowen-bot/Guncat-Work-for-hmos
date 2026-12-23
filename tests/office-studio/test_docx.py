@@ -32,6 +32,9 @@ from PIL import Image, ImageDraw, ImageFilter  # noqa: E402
 from docx import Document  # noqa: E402
 from docx.oxml.ns import qn  # noqa: E402
 
+# 既有用例覆盖「AI生成标识」打开时的行为; 默认关闭/开关优先级由 test_aigc_switch.py 单独覆盖。
+os.environ.setdefault("GUNCAT_AIGC_MARK", "1")
+
 from guncat_office import core  # noqa: E402
 from guncat_office import docx_preview as pv  # noqa: E402
 from guncat_office.docx import (AIGC_LABEL, A4_CM, LETTER_CM, Doc, TOC_HINT, inspect_docx)  # noqa: E402

@@ -7,7 +7,7 @@
 ```python
 from guncat_office import Workbook, get_theme, Theme
 theme = get_theme("editorial-ivory")   # 同 PPT 的 13 套主题
-wb = Workbook(title="2026 Q1 经营复盘", theme=theme, author="经营分析组", meta=None, aigc=True)
+wb = Workbook(title="2026 Q1 经营复盘", theme=theme, author="经营分析组", meta=None)
 ws = wb.sheet("经营总览", tab_color=theme.c("accent"), gridlines=False, zoom=100,
               right_to_left=False, hidden=False)
 ```
@@ -106,7 +106,7 @@ ws.print_setup(orientation="landscape"|"portrait", paper="A4", fit_width=1, fit_
                print_area="A1:H40", repeat_rows="1:5", header=None, footer=None,
                margins=None, center_horizontally=True, footer_note=True)
 ```
-- 打印只在需要打印/PDF/表单时设置；A4 纵向版心约 81 字符宽、横向约 119；宽表用横向/缩放到 1 页宽；字号≥10pt；页脚默认带 AI生成 小字（不要删）。设置打印区域与重复表头，避免一页只印两列。
+- 打印只在需要打印/PDF/表单时设置；A4 纵向版心约 81 字符宽、横向约 119；宽表用横向/缩放到 1 页宽；字号≥10pt；页脚是否带 AI生成 小字由应用设置「AI生成标识」决定（默认关闭；开启时不要删）。设置打印区域与重复表头，避免一页只印两列。
 - 冻结窗格锚点=实际表头下一行 + 左侧标识列右侧一格；不要冻结空白区。隐藏网格线靠 sheet(gridlines=False) 或 set；不要用白色单元格做假隐藏网格。
 - 图片（logo/图表图片）不遮挡关键数据；优先原生图表而非图片；图片位置/大小可控。
 
@@ -119,7 +119,7 @@ res = wb.build("wb/report.xlsx", preview_dir="wb/preview", qa=True, contact_shee
 from guncat_office.xlsx import inspect_xlsx
 info = inspect_xlsx("wb/report.xlsx")   # zip/openpyxl 回读：sheet/维度/公式+缓存/合并/图表/CF/验证/批注/打印/AIGC
 ```
-- aigc=True（默认）：打印页脚写“AI生成”，docProps/custom.xml 写 AIGC 属性；屏幕上表格数据保持原样。不要删除标识。
+- AI 生成标识由应用设置「AI生成标识」统一控制（默认关闭）：不要手动传 aigc=True/False，也不要自行添加或删除标识。开关打开时打印页脚写“AI生成”，docProps/custom.xml 写 AIGC 属性，屏幕上表格数据保持原样；关闭时产物不带任何显式或隐式标识。
 - QA 报告：sheet 数/空表/公式数/错误值/公式语法引用/缓存覆盖/未验证函数/循环引用/百分比尺度/列宽截断风险/合并重叠/图表数据/条件格式/验证/AIGC 等；阻断必须清零，警告修或说明。
 - 预览为同一数据的近似渲染（列宽/行高/合并/填充/字体/数字格式/图表模拟），用于版式检查；真实 Excel/WPS 的字体度量、行高/cache/重算可能不同。不要声称已在 Excel 打开；若实际打开过再写。
 - 修改：改 build 脚本重跑；旧 read_xlsx/edit_xlsx 不支持 guncat_office 产物（只认旧内嵌 Workbook JSON）；外部文件先读取内容/结构再重建，或说明最小补丁边界。

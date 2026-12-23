@@ -140,6 +140,7 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 - **技能**：`rawfile/skills/{ppt,docx,xlsx}/SKILL.md` + `reference/*.md`（按需加载）。`load_skill(name)` 只返回 SKILL.md；`load_skill(name, file)` 读指定 reference；旧版一次性全量 `loadBundle` 已移除。每份文件控制在 12000 字符内，确保在工具结果截断前完整送达。
 - **正式工具链**：`load_skill` → `write_file` 写构建脚本/素材 → `run_python` / `shell` 执行 → `view_image` 看联系表/逐页预览 → 改脚本重跑 → `select_artifacts` 登记最终 .pptx/.docx/.xlsx。产物原生可编辑，不内嵌 deck.json/doc.json/workbook.json。
 - **动效**：PPT 由 `ppt_motion` 写原生 OOXML transition/timing（Morph + fallback、入场/强调/退场、过冲曲线、自动换片）；`motion.py` 生成程序化动态 GIF/纹理。Word/Excel 不做动画。
+- **AI 生成标识**：由设置 →「系统」→「AI生成标识」统一控制，默认关闭；关闭时 Office Studio 与旧版 `write_*` 构建器、SVG/PNG、界面角标、复制与导出均不写入任何显式或隐式标识，打开后才按既有方式写入（详见 [Office Studio 架构](office-studio.md)）。
 - **旧版路径**：`write_pptx/read_ppt/edit_ppt`、`write_docx/read_docx/edit_docx`、`write_xlsx/read_xlsx/edit_xlsx` 与 `export/*` 导出器保留为快速草稿和旧 JSON 文件兼容；它们不认识 `guncat_office` 产物，技能与工具描述均明确“改构建脚本重跑”。下面 3.1–3.2 只描述旧版管线。
 
 ## 3.1 PPT 旧版生成链路（Deck JSON 中间层，保留兼容）

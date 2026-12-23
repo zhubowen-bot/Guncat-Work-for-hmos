@@ -9,7 +9,8 @@
   Heading 1-3 / Caption / Quote + Lead / Kicker / Callout / Table / TOC 1-3 / Reference 等自定义样式），
   标题带 outlineLvl 供 TOC 域抓取，所有字体显式写入 ascii / hAnsi / eastAsia / cs。
 * 版式：A4 / Letter 可配；封面独立分节（零页边距、无页眉页脚、满版 / 半版 / 嵌入图片或纯排版艺术）；
-  正文节含页眉、页脚（PAGE / NUMPAGES 域）、可见 AI生成 标识；末尾再附小字 AIGC 声明；core.stamp_ooxml 写隐式标识。
+  正文节含页眉、页脚（PAGE / NUMPAGES 域）；「AI生成标识」开关打开时才写可见 AI生成 标识、
+  末尾小字 AIGC 声明与 core.stamp_ooxml 隐式标识（默认关闭，关闭时产物不带任何标识）。
 * 目录：默认 Word TOC 域（updateFields=true + 预置缓存条目，打开后 Word 会刷新页码）；static=True 输出静态目录。
   域更新提示同时写入 TOC 页脚注、build() 返回的 hints 与 QA 报告。
 * 图表：Pillow 自绘高 DPI PNG（bar / hbar / line / area / donut / pie），不依赖 matplotlib / numpy。
@@ -177,14 +178,15 @@ class Doc:
     """Guncat Office Studio Word 文档构建器。"""
 
     def __init__(self, title="", subtitle="", theme="editorial-ivory", author="", meta=None, page="A4",
-                 margins=(2.2, 2.0, 2.0, 2.0), header_text=None, footer_text=None, aigc=True,
+                 margins=(2.2, 2.0, 2.0, 2.0), header_text=None, footer_text=None, aigc=None,
                  body_size=11.0, toc_hint=None):
         self.title = str(title or "")
         self.subtitle = str(subtitle or "")
         self.theme = core.get_theme(theme) if not isinstance(theme, core.Theme) else theme
         self.author = str(author or "")
         self.meta = meta
-        self.aigc = bool(aigc)
+        # None = 跟随应用设置「AI生成标识」(默认关闭); 总开关关闭时即使显式传 True 也不写标识。
+        self.aigc = core.resolve_aigc(aigc)
         self.header_text = header_text
         self.footer_text = footer_text
         self.body_size = float(body_size)
@@ -695,8 +697,13 @@ class _DocxWriter:
         cp.subject = self.doc_obj.subtitle or ""
         cp.author = self.doc_obj.author or "Guncat Office Studio"
         cp.last_modified_by = "Guncat Office Studio"
-        cp.keywords = "Guncat Office Studio; %s; %s" % (self.theme.name, AIGC_LABEL)
-        cp.comments = "本文件由 Guncat Office Studio 生成，含人工智能生成内容（AI生成），采用前请核实关键信息与数据。"
+        if self.doc_obj.aigc:
+            cp.keywords = "Guncat Office Studio; %s; %s" % (self.theme.name, AIGC_LABEL)
+            cp.comments = "本文件由 Guncat Office Studio 生成，含人工智能生成内容（AI生成），采用前请核实关键信息与数据。"
+        else:
+            # 关闭标识时文档属性里也不留任何 AI 生成相关字样/隐式线索
+            cp.keywords = "Guncat Office Studio; %s" % self.theme.name
+            cp.comments = ""
         cp.category = "Report"
         cp.revision = 1
         now = _dt.datetime.now().replace(microsecond=0)
@@ -882,6 +889,9 @@ class _DocxWriter:
             ("Footer", "body", 8.0, False, muted, dict(before=0, after=0, ls=1.30)),
         ]
         for name, role, size, bold, color, kw in defs:
+            if name == "AIGC Notice" and not self.doc_obj.aigc:
+                # 关闭标识时连 "AIGC Notice" 样式名也不写入 styles.xml, 避免隐式线索
+                continue
             st = ensure(name)
             self._apply_style(st, role, size, bold, color, **kw)
         # TOC 样式的 styleId 固定为 Word 内置值，确保 TOC 域刷新后沿用
@@ -2265,7 +2275,7 @@ def inspect_docx(path, expected=None, cfg=None, build_warnings=None):
     toc_active = bool(expected.get("toc_active"))
     toc_cfg = expected.get("toc_cfg") or {}
     produce_id = expected.get("produce_id")
-    aigc_on = bool(expected.get("aigc", True))
+    aigc_on = bool(expected.get("aigc", core.aigc_mark_enabled()))
     checks = []
     errors = []
     warnings = list(build_warnings or [])
@@ -2784,7 +2794,8 @@ def _qa_report_lines(res, expected=None):
     if pk:
         lines.append("- 页面构成：" + "，".join("%s × %d" % ({"cover": "封面", "toc": "目录", "body": "正文"}.get(k, k), pk.count(k)) for k in ["cover", "toc", "body"] if pk.count(k)))
     lines.append("- 预览缩放：150 dpi；A4 = 1240×1754 px（Letter = 1275×1650 px）；每页 PNG 存于 previews 目录，contact sheet 为 contact-sheet.png。")
-    lines.append("- 预览包含：封面构图、页眉页脚（含页码与 AI生成）、正文折行与首行缩进、标题层级、表格跨页重复表头、callout、引语、统计卡、图片/图表与题注、AIGC 末尾声明。")
+    lines.append("- 预览包含：封面构图、页眉页脚（含页码%s）、正文折行与首行缩进、标题层级、表格跨页重复表头、callout、引语、统计卡、图片/图表与题注%s。" % (
+        "与 AI生成" if (expected or {}).get("aigc", True) else "", "、AIGC 末尾声明" if (expected or {}).get("aigc", True) else ""))
     lines.append("")
     lines += ["## 4. Word 结构与样式（回读）", ""]
     rb = read
@@ -2816,8 +2827,11 @@ def _qa_report_lines(res, expected=None):
         lines.append("- 隐式标识：docProps/custom.xml 的 AIGC 属性；Label=%s，ProduceID=%s，ContentProducer=%s。" % (a.get("Label"), a.get("ProduceID"), a.get("ContentProducer")))
     elif expected and expected.get("aigc") is False:
         lines.append("- 本次构建 aigc=False，未写入可见/隐式 AIGC 标识。")
-    lines.append("- 可见标识：页脚含 AI生成（%s）；正文末尾小字声明含 AI生成（%s）。" % ("是" if rb.get("footer_has_ai") else "否", "是" if rb.get("end_has_ai") else "否"))
-    lines.append("- 隐式标识通过 core.stamp_ooxml 写入 docProps/custom.xml，并登记关系与内容类型；该标记随文件保留。")
+    if rb.get("footer_has_ai") or rb.get("end_has_ai") or rb.get("aigc"):
+        lines.append("- 可见标识：页脚含 AI生成（%s）；正文末尾小字声明含 AI生成（%s）。" % ("是" if rb.get("footer_has_ai") else "否", "是" if rb.get("end_has_ai") else "否"))
+        lines.append("- 隐式标识通过 core.stamp_ooxml 写入 docProps/custom.xml，并登记关系与内容类型；该标记随文件保留。")
+    else:
+        lines.append("- 本次构建未写入任何 AI 生成标识（页脚、正文末尾、文档属性与隐式属性均无）。")
     lines.append("")
     lines += ["## 7. 检查项明细", "", "| 检查 | 结果 | 说明 |", "| --- | --- | --- |"]
     for c in res.get("checks", []):

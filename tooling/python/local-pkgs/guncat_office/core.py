@@ -15,6 +15,7 @@ import random
 import re
 import shutil
 import string
+import sys
 import time
 import zipfile
 from dataclasses import dataclass, field, asdict
@@ -855,6 +856,71 @@ CUSTOM_CT = "application/vnd.openxmlformats-officedocument.custom-properties+xml
 CUSTOM_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties"
 
 
+def _parse_aigc_flag(raw: Any) -> Optional[bool]:
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return raw
+    text = str(raw).strip().lower()
+    if text in ("1", "true", "on", "yes"):
+        return True
+    if text in ("0", "false", "off", "no"):
+        return False
+    return None
+
+
+def aigc_mark_enabled() -> bool:
+    """读取应用设置「AI生成标识」的当前值; 未配置时默认关闭(升级后全部关闭)。
+
+    解析顺序: 环境变量 GUNCAT_AIGC_MARK → GUNCAT_AIGC_MARK_CONFIG 指定文件 →
+    Python 运行库根目录(sys.prefix / PYTHONHOME)下由设置页写入的 aigc_mark.conf。
+    非法值/缺文件一律按关闭处理, 避免旧环境意外带出标识。
+    """
+    env_flag = _parse_aigc_flag(os.environ.get("GUNCAT_AIGC_MARK"))
+    if env_flag is not None:
+        return env_flag
+    candidates: list[Path] = []
+    cfg = os.environ.get("GUNCAT_AIGC_MARK_CONFIG", "").strip()
+    if cfg:
+        candidates.append(Path(cfg))
+    try:
+        candidates.append(Path(sys.prefix) / "aigc_mark.conf")
+    except Exception:
+        pass
+    home = os.environ.get("PYTHONHOME", "").strip()
+    if home:
+        candidates.append(Path(home) / "aigc_mark.conf")
+    # 兜底: PythonService 的 PYTHONPATH 指向 <runtimeDir>/lib/python3.12/site-packages.zip,
+    # 部分嵌入式启动方式下 sys.prefix 未必等于 runtimeDir, 这里从路径祖先反推同一位置。
+    for entry in (os.environ.get("PYTHONPATH", "") or "").split(os.pathsep):
+        entry = entry.strip()
+        if not entry:
+            continue
+        try:
+            parents = Path(entry).parents
+            if len(parents) >= 3:
+                candidates.append(parents[2] / "aigc_mark.conf")
+        except Exception:
+            continue
+    for path in candidates:
+        try:
+            if path.is_file():
+                flag = _parse_aigc_flag(path.read_text(encoding="utf-8", errors="ignore"))
+                if flag is not None:
+                    return flag
+        except Exception:
+            continue
+    return False
+
+
+def resolve_aigc(value: Optional[bool] = None) -> bool:
+    """总开关是最终裁决: 关闭时即使调用方传 aigc=True 也不写任何标识;
+    打开时默认写入, 只有显式传 aigc=False 才单独关闭某个产物。"""
+    if not aigc_mark_enabled():
+        return False
+    return True if value is None else bool(value)
+
+
 def new_produce_id() -> str:
     t = time.localtime()
     return "GW-" + time.strftime("%Y%m%d%H%M%S", t) + "-" + "".join(random.choice("0123456789abcdef") for _ in range(8))
@@ -879,6 +945,8 @@ def stamp_ooxml(path: str | os.PathLike, produce_id: Optional[str] = None) -> st
     保留所有原有 zip 成员与压缩方式之外的内容，只添加/更新 AIGC 属性、关系与内容类型。
     """
     from lxml import etree
+    if not aigc_mark_enabled():
+        return ""
     p = Path(path)
     pid = produce_id or new_produce_id()
     payload = aigc_json(pid)

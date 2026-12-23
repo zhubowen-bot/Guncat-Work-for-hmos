@@ -65,6 +65,24 @@ export class PythonService {
     return PythonService.runtimeDir(context);
   }
 
+  /** 「AI生成标识」开关的 Python 侧配置文件(位于运行库根目录, 随包 guncat_office 读取) */
+  static aigcMarkConfigPath(context: common.UIAbilityContext): string {
+    return PythonService.runtimeDir(context) + '/aigc_mark.conf';
+  }
+
+  /** 把总开关写入运行库根目录: '1' 打开 / '0' 关闭。写失败只记日志, 不影响界面设置保存。 */
+  static writeAigcMarkConfig(context: common.UIAbilityContext, enabled: boolean): void {
+    try {
+      let root: string = PythonService.runtimeDir(context);
+      if (!fileIo.accessSync(root)) {
+        fileIo.mkdirSync(root, true);
+      }
+      PythonService.writeText(PythonService.aigcMarkConfigPath(context), enabled ? '1' : '0');
+    } catch (e) {
+      hilog.warn(DOMAIN, TAG, 'write aigc mark config failed: %{public}s', JSON.stringify(e));
+    }
+  }
+
   /** 解释器的 PYTHONPATH（标准库 zip + 三方纯 Python 包 + extras） */
   static pythonPath(context: common.UIAbilityContext): string {
     // 只给标准库 zip; C 扩展模块在应用的 lib 目录里(native 侧用 dladdr 自动并进 PYTHONPATH),

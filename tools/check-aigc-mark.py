@@ -3,6 +3,9 @@
 
 用法:
     python tools/check-aigc-mark.py sample.docx sample.pptx sample.xlsx sample.svg sample.md
+    python tools/check-aigc-mark.py --expect-off sample_noaigc.docx sample_noaigc.pptx sample_noaigc.xlsx
+
+--expect-off 检查关闭「AI生成标识」后的产物: 不出现任何显式/隐式标识、元数据字段或说明文件。
 
 校验项:
 - docx/pptx/xlsx: docProps/custom.xml 中有 name="AIGC" 的自定义属性，
@@ -197,29 +200,102 @@ def check(path):
     return errors
 
 
+FORBIDDEN = ("AI生成", "AI 生成", "AIGC", "aigc-mark", "AI-generated", "AI generated", "人工智能")
+TEXT_SUFFIXES = (".xml", ".rels", ".json", ".txt", ".md", ".svg", ".html", ".htm", ".csv")
+
+
+def _scan_forbidden(text, where, errors):
+    for word in FORBIDDEN:
+        if word in text:
+            fail(errors, f"{where}: 关闭状态下仍出现标识字样 {word!r}")
+
+
+def check_absent(path):
+    """关闭「AI生成标识」时的产物校验: 不应存在任何显式/隐式标识。"""
+    errors = []
+    suffix = path.suffix.lower()
+    try:
+        if suffix in (".docx", ".pptx", ".xlsx"):
+            with zipfile.ZipFile(path) as zf:
+                names = zf.namelist()
+                # python-docx 模板自带空 footer1.xml/header1.xml, 因此只禁止 AIGC 自定义属性;
+                # footer/header/document 正文统一由下面的字样扫描判断是否被写入标识。
+                if "docProps/custom.xml" in names:
+                    fail(errors, "关闭状态下仍存在 docProps/custom.xml")
+                for name in names:
+                    if name.endswith("_AI生成内容标识.txt"):
+                        fail(errors, f"关闭状态下仍存在说明文件 {name}")
+                        continue
+                    if not name.lower().endswith(TEXT_SUFFIXES):
+                        continue
+                    text = zf.read(name).decode("utf-8", "replace")
+                    _scan_forbidden(text, name, errors)
+        elif suffix in (".svg", ".md", ".txt", ".html", ".htm"):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            _scan_forbidden(text, path.name, errors)
+        elif suffix == ".png":
+            data = path.read_bytes()
+            if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                fail(errors, "不是有效的 PNG 文件")
+            pos = 8
+            while pos + 12 <= len(data):
+                length = int.from_bytes(data[pos:pos + 4], "big")
+                kind = data[pos + 4:pos + 8]
+                body = data[pos + 8:pos + 8 + length]
+                if kind == b"tEXt" and b"\x00" in body:
+                    keyword, value = body.split(b"\x00", 1)
+                    if keyword.decode("latin-1") == "AIGC":
+                        fail(errors, "关闭状态下 PNG 仍含 AIGC tEXt 块")
+                if kind == b"IEND":
+                    break
+                pos += 12 + length
+            for word in ("AIGC", "aigc-mark", "AI生成"):
+                if word.encode("utf-8") in data:
+                    fail(errors, f"关闭状态下 PNG 仍含标识内容 {word!r}")
+        elif suffix == ".zip":
+            with zipfile.ZipFile(path) as zf:
+                for name in zf.namelist():
+                    if name.endswith("_AI生成内容标识.txt"):
+                        fail(errors, f"关闭状态下仍存在说明文件 {name}")
+                        continue
+                    if not name.lower().endswith(TEXT_SUFFIXES):
+                        continue
+                    _scan_forbidden(zf.read(name).decode("utf-8", "replace"), name, errors)
+        else:
+            fail(errors, f"不支持的文件类型: {suffix}")
+    except Exception as exc:  # noqa: BLE001
+        fail(errors, f"检查失败: {exc}")
+    return errors
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
         return 2
+    expect_off = "--expect-off" in argv[1:]
+    items = [a for a in argv[1:] if a != "--expect-off"]
+    if not items:
+        print(__doc__)
+        return 2
     failed = 0
-    for item in argv[1:]:
+    for item in items:
         path = Path(item)
         if not path.exists():
             print(f"[FAIL] {path} 不存在")
             failed += 1
             continue
-        errors = check(path)
+        errors = check_absent(path) if expect_off else check(path)
         if errors:
             failed += 1
             print(f"[FAIL] {path}")
             for err in errors:
                 print(f"       - {err}")
         else:
-            print(f"[OK]   {path}")
+            print(f"[OK]   {path}" + (" (已关闭, 无标识)" if expect_off else ""))
     if failed:
-        print(f"\n{failed} 个文件未通过 AIGC 标识检查")
+        print(f"\n{failed} 个文件未通过 AIGC 标识{'关闭状态' if expect_off else ''}检查")
         return 1
-    print("\n全部文件通过 AIGC 标识检查")
+    print("\n全部文件通过 AIGC 标识" + ("关闭状态" if expect_off else "") + "检查")
     return 0
 
 

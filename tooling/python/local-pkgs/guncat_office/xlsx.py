@@ -5,7 +5,7 @@
 
 核心 API（契约）::
 
-    wb = Workbook(title='...', theme='editorial-ivory', author='...', meta={...}, aigc=True)
+    wb = Workbook(title='...', theme='editorial-ivory', author='...', meta={...})
     ws = wb.sheet('看板', tab_color=None, gridlines=False, zoom=100, right_to_left=False, hidden=False)
     ws.title('经营看板', subtitle='...', tag='...', accent=None)
     ws.section(row, col, '经营亮点', width_cols=6)
@@ -31,7 +31,8 @@
 * 公式求值器支持常用函数（SUM/AVERAGE/IF/IFERROR/ROUND/SUMIF/COUNTIF/SUMPRODUCT/SUBTOTAL 等），
   但不是完整 Excel 引擎；未覆盖的函数会如实报告“未验证”。所有产物都由 Excel 打开时
   fullCalcOnLoad=1 触发重算，本地不依赖 Excel/LibreOffice/COM。
-* AIGC：默认写入打印页脚 &L AI生成 与 docProps/custom.xml 的 AIGC 隐式标识（core.stamp_ooxml）。
+* AIGC：由应用设置「AI生成标识」总开关控制（默认关闭）；打开时写入打印页脚 &L AI生成 与
+  docProps/custom.xml 的 AIGC 隐式标识（core.stamp_ooxml），关闭时产物不带任何标识。
 * QA：Workbook.check() 可在不落盘目标文件的情况下做一次临时序列化 + 回读检查；
   build() 会写 <name>_qa_report.md/.json。
 """
@@ -57,7 +58,7 @@ try:
     from .core import (
         get_theme, Theme, normalize_color, mix, lighten, darken, readable_on, contrast_ratio,
         luminance, ensure_dir, make_contact_sheet, stamp_ooxml, write_qa_report, AIGC_LABEL,
-        new_produce_id, line_width_pt, wrap_text, pil_font, has_cjk, hex_to_rgb, rgb_to_hex,
+        new_produce_id, resolve_aigc, line_width_pt, wrap_text, pil_font, has_cjk, hex_to_rgb, rgb_to_hex,
     )
     from . import xlsx_formula as fx
     from . import xlsx_preview as xp
@@ -65,7 +66,7 @@ except ImportError:  # pragma: no cover
     from guncat_office.core import (
         get_theme, Theme, normalize_color, mix, lighten, darken, readable_on, contrast_ratio,
         luminance, ensure_dir, make_contact_sheet, stamp_ooxml, write_qa_report, AIGC_LABEL,
-        new_produce_id, line_width_pt, wrap_text, pil_font, has_cjk, hex_to_rgb, rgb_to_hex,
+        new_produce_id, resolve_aigc, line_width_pt, wrap_text, pil_font, has_cjk, hex_to_rgb, rgb_to_hex,
     )
     from guncat_office import xlsx_formula as fx
     from guncat_office import xlsx_preview as xp
@@ -620,7 +621,7 @@ class Sheet:
                     print_area: Optional[str] = None, repeat_rows: Any = None, repeat_cols: Any = None,
                     scale: Optional[int] = None, black_and_white: Optional[bool] = None,
                     footer_note: bool = True, **kwargs) -> dict:
-        """打印设置。默认：A4、横向、适应 1 页宽、页脚左侧 'AI生成'（aigc=True 时）。"""
+        """打印设置。默认：A4、横向、适应 1 页宽；页脚左侧 'AI生成' 仅在「AI生成标识」开关打开时写入。"""
         cfg = self._print_cfg
         if orientation is not None:
             o = str(orientation).lower()
@@ -2415,14 +2416,15 @@ class Workbook:
     """Guncat Office Studio v4 的 Excel 工作簿。"""
 
     def __init__(self, title: str = "", theme: Any = "editorial-ivory", author: str = "", meta: Optional[dict] = None,
-                 aigc: bool = True, name: Optional[str] = None, default_col_width: float = 10.0,
+                 aigc: Optional[bool] = None, name: Optional[str] = None, default_col_width: float = 10.0,
                  default_row_height: float = 18.0, layout_cols: int = 10, company: Optional[str] = None,
                  subject: Optional[str] = None, keywords: Optional[str] = None, **kwargs):
         self.theme = get_theme(theme)
         self.title = str(title or "")
         self.author = str(author or "")
         self.meta = dict(meta or {})
-        self.aigc = bool(aigc)
+        # None = 跟随应用设置「AI生成标识」(默认关闭); 总开关关闭时即使显式传 True 也不写标识。
+        self.aigc = resolve_aigc(aigc)
         self.name = str(name) if name else None
         self.default_col_width = float(default_col_width)
         self.default_row_height = float(default_row_height)

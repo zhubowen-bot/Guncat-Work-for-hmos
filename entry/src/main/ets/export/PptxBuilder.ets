@@ -75,7 +75,9 @@ export class PptxBuilder {
     let imageCache: Map<string, PptxImagePart> = new Map();
     let contexts: SlideContext[] = [];
     let chartCount: number = 0;
-    let produceId: string = AigcMark.newProduceId();
+    // 本次构建是否写入 AI 生成标识(取构建开始时的开关快照); 默认关闭。
+    let aigcEnabled: boolean = AigcMark.isEnabled();
+    let produceId: string = aigcEnabled ? AigcMark.newProduceId() : '';
 
     // ===== 第一遍: 解析全部图片 + 预建每页上下文 =====
     for (let i: number = 0; i < deck.slides.length && i < DECK_MAX_SLIDES; i++) {
@@ -126,11 +128,13 @@ export class PptxBuilder {
     let entries: ZipEntry[] = [];
     let slideCount: number = deck.slides.length;
     entries.push(PptxBuilder.xmlEntry('[Content_Types].xml',
-      PptxBuilder.contentTypesXml(slideCount, contexts)));
-    entries.push(PptxBuilder.xmlEntry('_rels/.rels', PptxBuilder.rootRelsXml()));
+      PptxBuilder.contentTypesXml(slideCount, contexts, aigcEnabled)));
+    entries.push(PptxBuilder.xmlEntry('_rels/.rels', PptxBuilder.rootRelsXml(aigcEnabled)));
     entries.push(PptxBuilder.xmlEntry('docProps/core.xml', PptxBuilder.coreXml(deck.title)));
     entries.push(PptxBuilder.xmlEntry('docProps/app.xml', PptxBuilder.appXml(slideCount)));
-    entries.push(PptxBuilder.xmlEntry('docProps/custom.xml', AigcMark.customPropertiesXml(produceId)));
+    if (aigcEnabled) {
+      entries.push(PptxBuilder.xmlEntry('docProps/custom.xml', AigcMark.customPropertiesXml(produceId)));
+    }
     // 内嵌 Deck 源: read_ppt/edit_ppt 的无损往返依赖它
     let deckSource: ZipEntry = new ZipEntry();
     deckSource.name = 'docProps/deck.json';
@@ -161,7 +165,7 @@ export class PptxBuilder {
       }
       // 全局 section 自动编号
       entries.push(PptxBuilder.xmlEntry('ppt/slides/slide' + (i + 1).toString() + '.xml',
-        PptxBuilder.renderSlide(slide, ctx, colors, i + 1, slideCount, sectionNo)));
+        PptxBuilder.renderSlide(slide, ctx, colors, i + 1, slideCount, sectionNo, aigcEnabled)));
       entries.push(PptxBuilder.xmlEntry('ppt/slides/_rels/slide' + (i + 1).toString() + '.xml.rels',
         PptxBuilder.slideRelsXml(ctx)));
       for (let m: number = 0; m < ctx.mediaParts.length; m++) {
@@ -275,7 +279,7 @@ export class PptxBuilder {
   }
 
   private static renderSlide(slide: DeckSlide, ctx: SlideContext, colors: ThemeColors,
-    pageNo: number, total: number, sectionNo: number): string {
+    pageNo: number, total: number, sectionNo: number, aigcEnabled: boolean): string {
     let spTree: string = '';
     spTree += '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>';
     spTree += '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/>' +
@@ -341,12 +345,15 @@ export class PptxBuilder {
       spTree += PptxBuilder.rect(90, 0, 0, SLIDE_W, SLIDE_H,
         PptxBuilder.resolve(colors, slide.background.color, colors.bg));
     }
-    // 显式标识: 每页左下角 8pt "AI生成"; 半透明白底保证在深色/图片背景上也清晰。
-    // 放在 body 之后绘制, 避免 image-full 等版式的图片盖住标识。
-    let aigcMark: string = PptxBuilder.overlayRect(9999, MARGIN_X - 30000, SLIDE_H - 395000,
-      1200000, 240000, 'FFFFFF', 55) +
-      PptxBuilder.textBox(10000, MARGIN_X, SLIDE_H - 395000, 1100000, 240000,
-        PptxBuilder.para(AigcMark.LABEL, 800, '5B6577', false, 'left'), '');
+    // 显式标识: 仅开关打开时在每页左下角绘制 8pt "AI生成"; 半透明白底保证在深色/图片背景上也清晰。
+    // 放在 body 之后绘制, 避免 image-full 等版式的图片盖住标识。关闭时完全不加。
+    let aigcMark: string = '';
+    if (aigcEnabled) {
+      aigcMark = PptxBuilder.overlayRect(9999, MARGIN_X - 30000, SLIDE_H - 395000,
+        1200000, 240000, 'FFFFFF', 55) +
+        PptxBuilder.textBox(10000, MARGIN_X, SLIDE_H - 395000, 1100000, 240000,
+          PptxBuilder.para(AigcMark.LABEL, 800, '5B6577', false, 'left'), '');
+    }
     return XML_HEAD +
       '<p:sld ' + NS_A + ' ' + NS_R + ' ' + NS_P + '>' +
       '<p:cSld><p:spTree>' + spTree + body + aigcMark + '</p:spTree></p:cSld>' +
@@ -1030,7 +1037,7 @@ export class PptxBuilder {
 
   // ===== 部件 XML =====
 
-  private static contentTypesXml(slideCount: number, contexts: SlideContext[]): string {
+  private static contentTypesXml(slideCount: number, contexts: SlideContext[], aigcEnabled: boolean): string {
     let sb: string = '';
     sb += XML_HEAD;
     sb += '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">';
@@ -1064,18 +1071,20 @@ export class PptxBuilder {
     }
     sb += '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>';
     sb += '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>';
-    sb += AigcMark.customContentTypeOverride();
+    if (aigcEnabled) {
+      sb += AigcMark.customContentTypeOverride();
+    }
     sb += '</Types>';
     return sb;
   }
 
-  private static rootRelsXml(): string {
+  private static rootRelsXml(aigcEnabled: boolean): string {
     return XML_HEAD +
       '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>' +
       '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
       '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>' +
-      AigcMark.customRootRelationship('rId4') +
+      (aigcEnabled ? AigcMark.customRootRelationship('rId4') : '') +
       '</Relationships>';
   }
 

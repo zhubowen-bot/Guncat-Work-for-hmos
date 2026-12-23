@@ -722,8 +722,10 @@ export class WorkToolRunner {
     }
     // 规整: 缺失 width/height 时自动按 viewBox 补齐(实机栅格引擎必需), 再落盘
     let normalized: string = SvgUtil.normalize(svg, 512);
-    // AI 生成图片的显式 + 隐式标识: 右下角 "AI生成" + <metadata id="aigc-mark">
-    let marked: string = AigcMark.stampSvg(normalized, AigcMark.newProduceId());
+    // 仅当用户打开「AI生成标识」时, 才给图片加显式 + 隐式标识:
+    // 右下角 "AI生成" + <metadata id="aigc-mark">; 关闭时原样落盘。
+    let aigcOn: boolean = AigcMark.isEnabled();
+    let marked: string = aigcOn ? AigcMark.stampSvg(normalized, AigcMark.newProduceId()) : normalized;
     let encoder: util.TextEncoder = new util.TextEncoder();
     let saveResult: ToolExecResult = WorkFileService.writeBytesAt(context, convId, rel,
       encoder.encode(marked));
@@ -754,8 +756,11 @@ export class WorkToolRunner {
     try {
       let png: PptxImagePart = await WorkToolRunner.rasterizeSvgFile(abs, width, dims,
         context.cacheDir + '/work_svg');
-      // 预览 PNG 也属于 AI 生成图片: 写入 AIGC tEXt 块(不可见), 图片右下角已由 SVG 带出可见标识。
-      let previewData: Uint8Array = AigcMark.stampPng(png.data, AigcMark.newProduceId());
+      // 开关打开时预览 PNG 也写入 AIGC tEXt 块(不可见), 图片右下角可见标识由 SVG 栅格化带出;
+      // 关闭时直接写入栅格化后的原始 PNG, 不含 AIGC 元数据。
+      let previewData: Uint8Array = aigcOn
+        ? AigcMark.stampPng(png.data, AigcMark.newProduceId())
+        : png.data;
       let previewResult: ToolExecResult = WorkFileService.writeBytesAt(context, convId,
         previewRel, previewData);
       if (previewResult.ok) {

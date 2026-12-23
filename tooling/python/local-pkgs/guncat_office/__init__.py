@@ -9,7 +9,8 @@
 
 PPT：from guncat_office import Deck；Word：from guncat_office import Doc；
 Excel：from guncat_office import Workbook。各引擎的 build() 会同时输出
-预览 PNG、联系表与 QA 报告；默认写入 AIGC 隐式标识与可见 AI生成 标记。
+预览 PNG、联系表与 QA 报告。显式/隐式 AI 生成标识由应用设置「AI生成标识」统一控制,
+默认关闭; 打开后产物自动写入 AIGC 隐式标识与可见 AI生成 标记。
 
 更细的 API 与完整示例见各技能 reference/studio-api.md。
 """

@@ -12,6 +12,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { util } from '@kit.ArkTS';
 import { Constants } from '../common/Constants';
+import { AigcMark } from '../common/AigcMark';
 import { isSafeRelPath } from './IecParsing';
 import { IecRuntime, IecRunResult } from './IecRuntime';
 import { PythonService } from './PythonService';
@@ -114,6 +115,8 @@ export class IecShellService {
       'GIT_TEMPLATE_DIR': IecRuntime.sysroot() + '/etc/git-templates',
       // 非交互环境里没有终端可问账号密码；误连私有仓库时直接失败比挂到工具超时好。
       'GIT_TERMINAL_PROMPT': '0',
+      // AI 生成标识总开关: shell 里的 python3 与 guncat_office 读取同一取值; 默认关闭。
+      'GUNCAT_AIGC_MARK': AigcMark.isEnabled() ? '1' : '0',
       // git over ssh 同理：BatchMode 关掉密码/口令交互，host key 不弹确认，
       // 否则一次误连会一直挂到工具超时（真机实测 10s 仍未返回）。
       'GIT_SSH_COMMAND': 'ssh -o BatchMode=yes -o StrictHostKeyChecking=no'
