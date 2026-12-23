@@ -262,6 +262,9 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   占位评论、未知机器人、非受信任用户的评论不会触发复审。
 - **模型偶发异常会重试**：DeepSeek 返回空内容、缺少 `choices`、超时、限流或输出不是合法审核
   JSON 时会自动重试（必要时关闭思考模式），不会把偶发空内容直接当成审核不通过。
+- **手动重审**：每条 AI 审核总结评论顶部都有「手动重新审核」复选框，勾选即可触发新一轮审核；
+  也可以在 Actions 页面手动运行 `ai-review.yml` 并填写 PR 编号（`head_sha` 留空自动取当前
+  head），或重跑该 PR 的 CI 运行。
 - **建议转 issue**：非阻塞 `suggestion` 会由 AI 自动新建 GitHub issue 跟踪（相同指纹不重复）；
   审核时也会读取开放 issue，PR 合并后自动关闭被本次 PR 解决的 issue。自动修复成功的同 PR
   轮次不会重复建建议 issue，由新一轮审核重新给出结论。

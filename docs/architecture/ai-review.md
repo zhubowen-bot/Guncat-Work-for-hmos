@@ -82,6 +82,11 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
    机器人意见。检查不通过只发总结评论说明原因，不合并，工作流返回成功（等待后续事件）。
 7. 机器人可能反复运行：每次事件只评估当时已有的评论，不会在同一次运行里等待它「彻底结束」
    或反复轮询；同一 PR 的审核运行由 concurrency 串行化并取消过期运行，避免堆积。
+8. **手动重审按钮**：每条 AI 总结评论顶部都带一个任务列表复选框
+   `- [ ] 手动重新审核（勾选此框即可让 AI 重新审核当前提交）`。有仓库写权限的用户勾选后，
+   GitHub 会以 `issue_comment` 的 `edited` 事件触发新一轮审核：脚本识别勾选标记，用事件
+   `sender` 作为操作者并通过协作者权限接口确认其权限为 `admin` / `write` / `maintain`；
+   手动重审只重新审核当前提交，不把整条总结评论当作新意见交给模型。取消勾选不会触发。
 
 ## 维护类问题自动修复
 
@@ -209,17 +214,22 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 - 每次向 PR 分支推送会触发一次 CI；CI 完成后通过 `workflow_run` 自动触发一轮 AI 审核。
 - 机器人或受信任维护者在 PR 上发表评论 / 评审 / 行内评论时，由 `issue_comment`、
   `pull_request_review`、`pull_request_review_comment` 事件触发新一轮 AI 审核（CI 已完成
-  当前提交才执行）；评论触发不做任何同步等待。
+  当前提交才执行）；评论触发不做任何同步等待。`issue_comment` 同时监听 `edited`，但只有
+  受信任用户勾选 AI 总结评论里的「手动重新审核」复选框才会触发。
 - 自动修复推送的提交由 `workflow_dispatch` 显式触发 `ci.yml` 与 `ai-review.yml`（携带
   `pr_number` / `head_sha` 输入）；被 dispatch 的 AI 审核在默认分支上下文运行，轮询对应
-  提交的 CI 结论后再审核与合并，不依赖 `workflow_run` 级联。
+  提交的 CI 结论后再审核与合并，不依赖 `workflow_run` 级联。手动在 Actions 页面运行
+  `ai-review.yml` 时只需填写 PR 编号，`head_sha` 可留空（自动取 PR 当前 head）。
 - DeepSeek 调用遇到空内容、缺少 `choices`、响应非 JSON 对象、超时、限流或 5xx 时自动重试：
   单次请求超时 300 秒，最多尝试 4 次；首次返回空内容后改以关闭思考模式（`thinking:
   disabled`）重试，该参数被接口拒绝（HTTP 400 / 422）时回退为不带思考字段的普通请求。
   每次重试会记录 `finish_reason` 与 `usage` 供排查。模型输出无法解析为审核结论 JSON 时，
   会追加纠正提示再请求一次（共 2 次解析尝试）。重试全部失败才会按「AI 审核异常」评论并
   不合并，不会把偶发空内容当成审核不通过。
-- 想对同一提交重新审核，可在 Actions 页面重跑该 PR 的 CI 运行，或推送一个空提交。
+- 模型最大输出上限为 384K tokens，`MAX_TOKENS` 设为 65536（约 17%）：给低强度思考与
+  JSON 结论留足预算，也避免异常长输出；不会出现仅 8192 tokens 被思考过程一次耗尽的情况。
+- 想对同一提交重新审核，可勾选 AI 总结评论里的「手动重新审核」复选框、在 Actions 页面
+  手动运行 `ai-review.yml`（只填 PR 编号）、重跑该 PR 的 CI 运行，或推送一个空提交。
 - 同一 PR 的审核运行通过 concurrency 串行化，新推送会取消旧审核，避免过期结果写评论或合并。
 - 合并后不经过人工操作；如 AI 漏判导致问题，维护者按普通 PR 或直接 revert 处理。
 
@@ -234,11 +244,11 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 | 仓库 Secret `DEEPSEEK_API_KEY` | DeepSeek API Key；只在仓库 Settings → Secrets 中维护与轮换 |
 
 模型与参数固定写在 `tooling/ai-review.py` 顶部：`MODEL = "deepseek-flash"`、
-`REASONING_EFFORT = "low"`、`REQUEST_TIMEOUT_SECONDS = 300`、`DEEPSEEK_MAX_ATTEMPTS = 4`、
-`VERDICT_PARSE_ATTEMPTS = 2`、`MAX_AUTO_FIX_ROUNDS = 2`、`MAX_AUTO_FIX_FILES = 5`、
-`MAX_AUTO_FIX_FILE_CHARS = 100000`、`CI_WAIT_TIMEOUT_SECONDS = 1200`、
-`CI_POLL_INTERVAL_SECONDS = 15`。调整模型、提示词或合并策略需要走普通 PR 并合入 `main`
-后生效。
+`REASONING_EFFORT = "low"`、`MAX_TOKENS = 65536`、`REQUEST_TIMEOUT_SECONDS = 300`、
+`DEEPSEEK_MAX_ATTEMPTS = 4`、`VERDICT_PARSE_ATTEMPTS = 2`、`MAX_AUTO_FIX_ROUNDS = 2`、
+`MAX_AUTO_FIX_FILES = 5`、`MAX_AUTO_FIX_FILE_CHARS = 100000`、
+`CI_WAIT_TIMEOUT_SECONDS = 1200`、`CI_POLL_INTERVAL_SECONDS = 15`。调整模型、提示词或
+合并策略需要走普通 PR 并合入 `main` 后生效。
 
 ## 本地验证
 

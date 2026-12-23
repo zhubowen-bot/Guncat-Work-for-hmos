@@ -56,7 +56,8 @@ from typing import Any
 API_URL = "https://api.deepseek.com/chat/completions"
 MODEL = "deepseek-flash"
 REASONING_EFFORT = "low"
-MAX_TOKENS = 8192
+# 模型最大输出上限 384K；限制在 64K（约 17%），既给思考与 JSON 结论留足预算，也避免异常长输出。
+MAX_TOKENS = 65536
 REQUEST_TIMEOUT_SECONDS = 300
 DEEPSEEK_MAX_ATTEMPTS = 4
 VERDICT_PARSE_ATTEMPTS = 2
@@ -97,6 +98,11 @@ AUTO_FIX_COMMIT_MARKER = "Guncat-AI-Auto-Fix: true"
 AUTO_FIX_PR_MARKER_PREFIX = "<!-- guncat-ai-fix-pr:"
 AUTO_FIX_BRANCH_PREFIX = "ai-fix/"
 AUTO_FIX_BOT_LOGINS = frozenset({"github-actions[bot]"})
+AI_REVIEW_MARKER = "<!-- guncat-ai-review -->"
+MANUAL_RERUN_ITEM = "手动重新审核（勾选此框即可让 AI 重新审核当前提交）"
+MANUAL_RERUN_CHECKED_RE = re.compile(
+    r"(?m)^\s*-\s*\[[xX]\]\s*" + re.escape(MANUAL_RERUN_ITEM)
+)
 # 允许 AI 自动修改的维护类路径（与应用底层代码、随包资源完全隔离）。
 AUTO_EDIT_PREFIXES = (
     ".github/",
@@ -1429,6 +1435,26 @@ def text_has_review_in_progress(text: str) -> bool:
     return bool(REVIEW_IN_PROGRESS_RE.search(str(text or "")))
 
 
+def user_has_write_access(client: GitHubClient, login: str) -> bool:
+    """确认触发手动重审的用户对仓库有写权限（编辑 bot 评论时 author_association 不可靠）。"""
+    encoded = urllib.parse.quote(str(login), safe="")
+    try:
+        payload = client.request(
+            "GET", "/repos/%s/collaborators/%s/permission" % (client.repo, encoded)
+        )
+    except GitHubError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    permission = str(payload.get("permission") or "").strip().lower()
+    role_name = str(payload.get("role_name") or "").strip().lower()
+    return permission in {"admin", "write", "maintain"} or role_name in {
+        "admin",
+        "write",
+        "maintain",
+    }
+
+
 def fetch_bot_activity(
     client: GitHubClient, pr_number: int, head_ts: datetime | None
 ) -> list[dict[str, Any]]:
@@ -2513,7 +2539,7 @@ def build_summary_comment(
         title = "AI 审核未通过，本次不合并"
 
     short_sha = reviewed_sha[:7] if reviewed_sha else "?"
-    lines = ["<!-- guncat-ai-review -->", "### " + title, ""]
+    lines = [AI_REVIEW_MARKER, "### " + title, ""]
     subtitle = [
         "审核提交 <code>%s</code>" % short_sha,
         "模型 <code>%s</code>（%s）" % (MODEL, REASONING_EFFORT),
@@ -2522,6 +2548,8 @@ def build_summary_comment(
     if run_url:
         subtitle.append('<a href="%s">查看审核运行</a>' % run_url)
     lines.append("<sub>" + " · ".join(subtitle) + "</sub>")
+    lines.append("")
+    lines.append("- [ ] " + MANUAL_RERUN_ITEM)
     lines.append("")
     lines.append("**结论**：%s" % (final.get("summary") or "（无总结）"))
     lines.append("")
@@ -2839,11 +2867,48 @@ def run_review(env: dict[str, str]) -> int:
         if ci_url:
             run_url = ci_url
 
+    run_action = str(env.get("RUN_ACTION") or "").strip().lower()
     trigger_author = str(env.get("TRIGGER_AUTHOR") or "").strip()
     trigger_body = str(env.get("TRIGGER_BODY") or "").strip()
     trigger_association = str(env.get("TRIGGER_ASSOCIATION") or "").strip().upper()
     trigger_comment: dict[str, str] | None = None
-    if event in {"issue_comment", "pull_request_review", "pull_request_review_comment"}:
+    if event == "issue_comment" and run_action == "edited":
+        if not (
+            AI_REVIEW_MARKER in trigger_body
+            and MANUAL_RERUN_CHECKED_RE.search(trigger_body)
+        ):
+            print("跳过：评论编辑不是对 AI 审核总结的手动重审勾选")
+            return 0
+        normalized_author = trigger_author.lower()
+        if (
+            not trigger_author
+            or normalized_author in AUTO_FIX_BOT_LOGINS
+            or bot_key_for_login(trigger_author)
+        ):
+            message = "跳过：手动重审的触发者不是受信任用户（%s）" % (
+                trigger_author or "unknown"
+            )
+            print(message)
+            write_step_summary(message)
+            return 0
+        if not user_has_write_access(client, trigger_author):
+            message = (
+                "跳过：%s 没有仓库写权限，不能通过勾选触发手动重审" % trigger_author
+            )
+            print(message)
+            write_step_summary(message)
+            return 0
+        message = "检测到 %s 勾选手动重新审核，重新审核 PR #%s" % (
+            trigger_author,
+            pr_number,
+        )
+        print(message)
+        write_step_summary(message)
+    elif event in {
+        "issue_comment",
+        "pull_request_review",
+        "pull_request_review_comment",
+    }:
         normalized_author = trigger_author.lower()
         author_bot = bot_key_for_login(trigger_author)
         if normalized_author in AUTO_FIX_BOT_LOGINS:

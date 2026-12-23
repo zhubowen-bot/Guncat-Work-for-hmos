@@ -151,6 +151,7 @@ class FakeGitHub:
         self.existing_refs = {}
         self.main_sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.ci_runs = None
+        self.collaborator_permissions = {}
         self._pr_reads = 0
         self.merge_error = None
 
@@ -162,6 +163,18 @@ class FakeGitHub:
             return pr
         if method == "GET" and path == "/repos/%s" % REPO:
             return {"default_branch": "main"}
+        if (
+            method == "GET"
+            and "/collaborators/" in path
+            and path.endswith("/permission")
+        ):
+            login = urllib.parse.unquote(
+                path.split("/collaborators/", 1)[1].rsplit("/permission", 1)[0]
+            )
+            permission = self.collaborator_permissions.get(login, "write")
+            if permission == "none":
+                raise ai_review.GitHubError(404, "Not Found")
+            return {"permission": permission, "user": {"login": login}}
         if method == "GET" and path == "/repos/%s/commits/%s/pulls" % (REPO, SHA):
             return [{"number": 42, "head": {"sha": SHA}}]
         if method == "GET" and path.startswith("/repos/%s/git/commits/" % REPO):
@@ -1042,6 +1055,85 @@ class ReviewFlowTests(unittest.TestCase):
             "请确认 docs/readme.md 第 2 行描述是否准确。", messages[1]["content"]
         )
         self.assertEqual(len(fake.merge_requests), 1)
+
+    def test_manual_rerun_checkbox_triggers_review_and_keeps_button(self):
+        checked_body = (
+            "<!-- guncat-ai-review -->\n### AI 审核通过，已自动合并\n\n"
+            "- [x] 手动重新审核（勾选此框即可让 AI 重新审核当前提交）\n"
+        )
+        content = json.dumps(verdict_payload())
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (content, {}, "stop"),
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "edited",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": checked_body,
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        messages = deepseek.call_args.args[1]
+        self.assertNotIn("<trigger_comment>", messages[1]["content"])
+        self.assertEqual(len(fake.merge_requests), 1)
+        summary = fake.issue_comments[-1]
+        self.assertIn("- [ ] 手动重新审核", summary)
+        self.assertIn("<!-- guncat-ai-review -->", summary)
+
+    def test_manual_rerun_requires_checked_box_marker_and_write_permission(self):
+        checked_body = (
+            "<!-- guncat-ai-review -->\n### AI 审核通过\n\n"
+            "- [x] 手动重新审核（勾选此框即可让 AI 重新审核当前提交）\n"
+        )
+        unchecked_body = checked_body.replace("- [x]", "- [ ]")
+        cases = [
+            ({"TRIGGER_BODY": unchecked_body}, {}),
+            (
+                {"TRIGGER_BODY": checked_body},
+                {"collaborator_permissions": {"random-user": "none"}},
+            ),
+            (
+                {
+                    "TRIGGER_BODY": checked_body.replace(
+                        "<!-- guncat-ai-review -->", "普通评论"
+                    )
+                },
+                {},
+            ),
+            (
+                {
+                    "TRIGGER_BODY": checked_body,
+                    "TRIGGER_AUTHOR": "github-actions[bot]",
+                },
+                {},
+            ),
+        ]
+        for env_overrides, fake_attrs in cases:
+            with self.subTest(env=env_overrides, fake=fake_attrs):
+                fake = FakeGitHub(make_pr(), DOC_FILES)
+                for key, value in fake_attrs.items():
+                    setattr(fake, key, value)
+                env = {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "edited",
+                    "HEAD_SHA": "",
+                    "TRIGGER_AUTHOR": "random-user",
+                    "TRIGGER_BODY": checked_body,
+                    "TRIGGER_ASSOCIATION": "NONE",
+                }
+                env.update(env_overrides)
+                content = json.dumps(verdict_payload())
+                code, fake, deepseek = self.run_flow(
+                    make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake, env=env
+                )
+                self.assertEqual(code, 0)
+                deepseek.assert_not_called()
+                self.assertEqual(fake.merge_requests, [])
+                self.assertEqual(fake.issue_comments, [])
 
     def test_comment_event_skips_when_ci_not_completed(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
