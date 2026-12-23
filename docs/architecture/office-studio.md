@@ -114,7 +114,7 @@ openpyxl 3.1.5、XlsxWriter 3.3.0、Pillow 11、lxml 5.3、numpy 2.1.3、matplot
 
 吸收/改写自以下来源的方法论与规则（不直接复制受限制的专有代码）：
 
-- 参考归档（本机 `doubao-workbuddy-qwenwork-skills-12.23`）：qwenwork `pptx`/`docx`/`xlsx`、
+- 参考的外部技能集合（覆盖 doubao / workbuddy / qwenwork / xiaoyiwork / chatgpt 等平台的公开技能）：qwenwork `pptx`/`docx`/`xlsx`、
   workbuddy `official_experts/plugins/{pptx,docx,xlsx}`、humanize-ppt-team（frontend-slides /
   guizang-ppt-skill / html-ppt / remotion-video-toolkit）、doubao `ppt`/`sheet`/`word`、
   xiaoyiwork `xiaoyi-{ppt,docx,xlsx}-win`、ChatGPT primary-runtime presentations/documents/

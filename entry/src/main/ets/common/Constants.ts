@@ -187,8 +187,6 @@ export class Constants {
   static readonly WORK_XLSX_IMPORT_MAX_BYTES: number = 20 * 1024 * 1024;
   // 技能文档单文件送回模型的字符上限
   static readonly WORK_SKILL_MAX_CHARS: number = 20000;
-  // PPT V3 全量 bundle(load_skill("ppt") 一次返回 SKILL.md + 全部 reference)的字符上限
-  static readonly WORK_SKILL_BUNDLE_MAX_CHARS: number = 60000;
   // download_file 单文件下载字节上限
   static readonly WORK_DOWNLOAD_MAX_BYTES: number = 20 * 1024 * 1024;
   // write_svg 的 SVG 源码字符上限

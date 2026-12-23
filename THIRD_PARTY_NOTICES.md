@@ -343,7 +343,7 @@ SOFTWARE.
 
 ### 参考归档中的技能方法论
 
-本机 `doubao-workbuddy-qwenwork-skills-12.23` 归档（doubao / workbuddy / qwenwork / xiaoyiwork / chatgpt）中的 PPT / Word / Excel 技能仅作为设计、内容、QA 方法论的参考来源；技能文档与工具包均为适配本运行环境后的原创重写，不包含专有技能原文或受限制代码。
+外部公开技能集合（覆盖 doubao / workbuddy / qwenwork / xiaoyiwork / chatgpt 等平台）中的 PPT / Word / Excel 技能仅作为设计、内容、QA 方法论的参考来源；技能文档与工具包均为适配本运行环境后的原创重写，不包含专有技能原文或受限制代码。
 
 ## 3. 其它既有第三方组件
 
