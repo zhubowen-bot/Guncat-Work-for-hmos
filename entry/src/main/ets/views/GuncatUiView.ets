@@ -532,7 +532,7 @@ export struct GuncatUiView {
           .padding({ left: this.edge(), right: this.edge() })
           .margin({ top: 10 })
         }
-  
+
         if (this.program.errors.length > 0) {
           Row({ space: 6 }) {
             Text(this.showErrors ? '收起诊断' : ('诊断 · ' + this.program.errors.length.toString() + ' 条')) // copy-off: 折叠开关标签(整行是点击热区)
@@ -562,7 +562,7 @@ export struct GuncatUiView {
             .margin({ left: this.edge(), right: this.edge() })
           }
         }
-  
+
         if (this.programText.trim() !== '') {
           Row({ space: 6 }) {
             Text(this.showRaw ? '收起原始输出' : '查看原始输出') // copy-off: 折叠开关标签(整行是点击热区)
