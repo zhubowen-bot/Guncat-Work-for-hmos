@@ -65,6 +65,7 @@ ITEM_IDS=(
     ui-copy
     docs
     license
+    version
     sonames
     py-runner
     cmd-tools
@@ -85,6 +86,7 @@ ITEM_NAMES=(
     "界面文案可复制护栏（check-ui-copy.mjs）"
     "Markdown 相对链接（docs-check.py --strict）"
     "随包第三方许可（license-check.py --strict）"
+    "版本号一致性（version-check.py --strict）"
     "共享库 soname 依赖（check-sonames.py --strict）"
     "py_runner 宿主协议测试"
     "IEC 命令集宿主测试（nc / hexdump / diff）"
@@ -99,7 +101,7 @@ ITEM_NAMES=(
     "IEC CA bundle 可用性与接线（curl/python/git 真握手）"
     "IEC npm 解包宿主回归（2697 条目 / bsdtar 逐文件）"
 )
-ITEM_FAST_SKIP=(0 0 0 0 0 1 1 1 1 1 1 0 1 0 1 0 1 1)
+ITEM_FAST_SKIP=(0 0 0 0 0 0 1 1 1 1 1 1 0 1 0 1 0 1 1)
 
 print_list() {
     local i
@@ -208,6 +210,11 @@ check_docs() {
 check_license() {
     command -v python3 >/dev/null 2>&1 || { skip_msg "找不到 python3"; return 77; }
     python3 "$ROOT/tooling/license-check.py" --strict
+}
+
+check_version() {
+    command -v python3 >/dev/null 2>&1 || { skip_msg "找不到 python3"; return 77; }
+    python3 "$ROOT/tooling/version-check.py" --strict
 }
 
 # 探测可用的 llvm-readelf，结果写入 LLVM_DIR / LLVM_KIND（native|exe|shim）。

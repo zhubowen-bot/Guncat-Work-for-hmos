@@ -6,6 +6,7 @@ name: CI
 #   ✅ 用量纯逻辑回归（test/usage-harness：北京时间切日 / DeepSeek 峰谷 / usage 归一化）
 #   ✅ 交互界面文字可复制护栏（源码级扫描，见 check-ui-copy.mjs）
 #   ✅ 文档相对链接 + 随包第三方许可（docs-check / license-check）
+#   ✅ 版本号一致性（各同步点 / versionCode 公式 / release tag，见 tooling/version-check.py）
 #   ✅ docx / pptx / xlsx 三个 Office 生成器离线验证（Node 构建 + Python 结构校验）
 #   ✅ py_runner 宿主侧协议测试（x86_64 Linux，不需要设备）
 #   ✅ IEC 随包 .so 静态一致性（launcher 映射、blob、入口符号、NEEDED、源码新鲜度、HAP）
@@ -20,6 +21,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -50,6 +52,11 @@ jobs:
         run: |
           python3 tooling/docs-check.py --strict
           python3 tooling/license-check.py --strict
+
+      # 版本号要手工同步的地方很多（AGENTS.md §3），这里对着 AppScope/app.json5 一次核对；
+      # push tag（v*）时额外要求 tag 与 versionName 一致，防止包和标签对不上。
+      - name: 版本号一致性
+        run: python3 tooling/version-check.py --strict
 
       # 大体积随包库（libnode.so）以 .xz 入库（GitHub 100MB 单文件上限），
       # 这里先还原；xz 在 ubuntu-latest 自带。check-all.sh 本地也会自动做。

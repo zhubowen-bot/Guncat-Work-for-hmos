@@ -77,10 +77,12 @@ HAP 构建与相关检查，其余步骤照常执行。
 `docs/releases/` 与 `docs/ALIGNMENT_STATUS.md` 是三端发布材料，**不在单仓库版本同步范围内**。
 只有满足 §3.1 的条件时才处理。
 
-同步完用旧版本号全仓搜索一遍，确认没有遗漏：
+同步完用旧版本号全仓搜索一遍，确认没有遗漏；再跑版本号一致性检查，确认各同步点一致
+（CI 与 `tools/build-check.ps1` 也会跑）：
 
 ```bash
 rg -n "<旧版本号>|<旧 versionCode>" --glob '!entry/build/**' --glob '!third_party/**'
+python3 tooling/version-check.py --strict
 ```
 
 历史发布说明（`docs/releases/v6.x.md`、`v7.0.0.md` 等）和 `CHANGELOG.md` 里已经发布的旧版本

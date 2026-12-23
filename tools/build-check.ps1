@@ -129,6 +129,12 @@ if ($hasRootfs) {
     Write-Error "有随包组件缺少许可声明(exit $LASTEXITCODE) —— 补 THIRD_PARTY_NOTICES.md"
     exit 5
   }
+  Write-Host '== 版本号一致性检查 =='
+  & wsl -d Ubuntu -u root -- bash -c "cd '$wslPath' && python3 tooling/version-check.py --strict" 2>&1 | Select-Object -Last 6
+  if ($LASTEXITCODE -ne 0) {
+    Write-Error "版本号同步点不一致(exit $LASTEXITCODE) —— 按 AGENTS.md §3 同步后再打包"
+    exit 8
+  }
 
   if ($full) {
     Write-Host '== 原生 Python 技术栈自检(24 项, 约 10 分钟) =='
