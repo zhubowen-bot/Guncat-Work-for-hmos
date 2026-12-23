@@ -10,7 +10,7 @@
 匹配依据:
 - 关键词: 在开放 PR 的标题、正文、分支名、标签，以及开放 issue 的标题、正文、标签里匹配；
 - 文件: --path 指定的文件或目录（缺省取当前分支相对 origin/main 的改动文件）与开放 PR 的改动文件比对；
-- 默认排除当前分支自己对应的开放 PR（--include-self 可关闭）。
+- 默认排除同仓库同分支（当前分支）自己对应的开放 PR（--include-self 可关闭）；fork 的同名分支不会被误排除。
 
 退出码:
 - 0: 未发现可能重叠的开放项（或未传 --strict）；
@@ -182,7 +182,8 @@ def label_text(item: dict) -> str:
 
 
 def pull_files(repo: str, number: int, headers: dict[str, str]) -> list[str]:
-    files = get_paged(f"/repos/{repo}/pulls/{number}/files", headers, max_pages=3)
+    # GitHub PR files API 最多返回 3000 个文件（30 页 × 100），逐页取到不足 100 条为止
+    files = get_paged(f"/repos/{repo}/pulls/{number}/files", headers, max_pages=30)
     return [entry.get("filename", "") for entry in files if entry.get("filename")]
 
 
@@ -245,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
     for pr in open_prs:
         number = int(pr["number"])
         head_ref = (pr.get("head") or {}).get("ref", "")
+        head_repo = ((pr.get("head") or {}).get("repo") or {}).get("full_name", "")
         summary = {
             "number": number,
             "title": pr.get("title") or "",
@@ -255,7 +257,12 @@ def main(argv: list[str] | None = None) -> int:
             "url": pr.get("html_url") or "",
         }
         pr_summaries.append(summary)
-        if not args.include_self and branch and head_ref == branch:
+        if (
+            not args.include_self
+            and branch
+            and head_ref == branch
+            and head_repo.lower() == repo.lower()
+        ):
             excluded_self.append(number)
             continue
 
