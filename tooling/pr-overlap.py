@@ -8,14 +8,16 @@
     python3 tooling/pr-overlap.py --query "worktree" --strict --json
 
 匹配依据:
+- 目标仓库: --repo 指定；缺省优先 upstream 远端，其次 origin 远端（fork 克隆会自动查询上游目标仓库）；
 - 关键词: 在开放 PR 的标题、正文、分支名、标签，以及开放 issue 的标题、正文、标签里匹配；
-- 文件: --path 指定的文件或目录（缺省取当前分支相对 origin/main 的改动文件）与开放 PR 的改动文件比对；
-- 默认排除同仓库同分支（当前分支）自己对应的开放 PR（--include-self 可关闭）；fork 的同名分支不会被误排除。
+- 文件: --path 指定的文件或目录（. 表示仓库根目录；缺省取当前分支相对 upstream/main 或 origin/main 的改动文件）
+  与开放 PR 的改动文件（含重命名前路径）比对；
+- 默认排除自己：PR head 仓库属于本地远端仓库且分支与当前分支同名（--include-self 可关闭）；其他 fork 的同名分支不会被误排除。
 
 退出码:
 - 0: 未发现可能重叠的开放项（或未传 --strict）；
-- 2: --strict 且发现可能重叠的开放项；
-- 1: 参数、仓库识别或网络请求失败。
+- 2: --strict 且发现可能重叠的开放项，或分页达到上限导致结果不完整；
+- 1: 参数、仓库识别、Git 基线或网络请求失败。
 
 注意: 脚本只做机械匹配，语义相近的问题仍需通读 --all-open 的开放 PR 列表确认。
 """
@@ -46,7 +48,7 @@ def reconfigure_streams() -> None:
                 pass
 
 
-def run_git(*args: str) -> str:
+def run_git(*args: str) -> tuple[int, str, str]:
     try:
         proc = subprocess.run(
             ["git", *args],
@@ -57,19 +59,17 @@ def run_git(*args: str) -> str:
             errors="replace",
             timeout=15,
         )
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    if proc.returncode != 0:
-        return ""
-    return proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, "", str(exc)
+    return proc.returncode, proc.stdout, proc.stderr
 
 
-def detect_repo() -> str | None:
-    remotes = [run_git("remote", "get-url", "origin"), run_git("config", "--get", "remote.origin.url")]
-    for remote in remotes:
-        if not remote:
+def detect_remote_repo(name: str) -> str | None:
+    for git_args in (("remote", "get-url", name), ("config", "--get", f"remote.{name}.url")):
+        code, output, _ = run_git(*git_args)
+        if code != 0 or not output.strip():
             continue
-        match = GITHUB_URL_RE.search(remote)
+        match = GITHUB_URL_RE.search(output.strip())
         if match:
             return f"{match.group(1)}/{match.group(2)}"
     return None
@@ -118,9 +118,13 @@ def api_get(path: str, headers: dict[str, str]):
         raise RuntimeError(f"GitHub API 请求失败（HTTP {exc.code}）: {detail}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError(f"无法访问 GitHub API: {exc.reason}") from exc
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"GitHub API 响应读取或解析失败: {exc}") from exc
 
 
-def get_paged(path: str, headers: dict[str, str], max_pages: int = 10) -> list[dict]:
+def get_paged(
+    path: str, headers: dict[str, str], max_pages: int = 50
+) -> tuple[list[dict], bool]:
     items: list[dict] = []
     for page in range(1, max_pages + 1):
         sep = "&" if "?" in path else "?"
@@ -129,8 +133,8 @@ def get_paged(path: str, headers: dict[str, str], max_pages: int = 10) -> list[d
             raise RuntimeError("GitHub API 返回了非列表结果")
         items.extend(batch)
         if len(batch) < 100:
-            break
-    return items
+            return items, True
+    return items, False
 
 
 def split_terms(values: list[str]) -> list[str]:
@@ -147,18 +151,39 @@ def split_terms(values: list[str]) -> list[str]:
 
 def normalize_path(value: str) -> str:
     path = value.replace("\\", "/").strip()
-    while path.startswith("./"):
+    while path.startswith("./") and len(path) > 2:
         path = path[2:]
+    if path in (".", "./"):
+        return "."
     return path.rstrip("/")
 
 
+def base_ref() -> str:
+    for candidate in ("upstream/main", "origin/main"):
+        code, _, _ = run_git("rev-parse", "--verify", "--quiet", candidate)
+        if code == 0:
+            return candidate
+    return ""
+
+
 def changed_files() -> list[str]:
-    output = run_git("diff", "--name-only", "origin/main...HEAD")
-    return [normalize_path(line) for line in output.splitlines() if line.strip()]
+    ref = base_ref()
+    if not ref:
+        raise RuntimeError(
+            "无法确定比较基线：本地缺少 upstream/main 或 origin/main，请先 fetch，或用 --path 显式指定文件。"
+        )
+    code, output, error = run_git("diff", "--name-only", "-z", f"{ref}...HEAD")
+    if code != 0:
+        detail = error.strip() or "未知错误"
+        raise RuntimeError(
+            f"无法读取当前分支相对 {ref} 的改动文件（git diff 退出码 {code}）：{detail}；请用 --path 显式指定文件。"
+        )
+    return [normalize_path(part) for part in output.split("\0") if part.strip()]
 
 
 def current_branch() -> str:
-    branch = run_git("rev-parse", "--abbrev-ref", "HEAD")
+    code, output, _ = run_git("rev-parse", "--abbrev-ref", "HEAD")
+    branch = output.strip() if code == 0 else ""
     return "" if branch == "HEAD" else branch
 
 
@@ -170,6 +195,9 @@ def keyword_hits(terms: list[str], *texts: str | None) -> list[str]:
 def overlap_files(paths: list[str], pr_files: list[str]) -> list[str]:
     overlaps: set[str] = set()
     for target in paths:
+        if target == ".":
+            overlaps.update(pr_files)
+            continue
         prefix = target + "/"
         for changed in pr_files:
             if changed == target or changed.startswith(prefix):
@@ -181,10 +209,18 @@ def label_text(item: dict) -> str:
     return " ".join(label.get("name", "") for label in item.get("labels") or [])
 
 
-def pull_files(repo: str, number: int, headers: dict[str, str]) -> list[str]:
-    # GitHub PR files API 最多返回 3000 个文件（30 页 × 100），逐页取到不足 100 条为止
-    files = get_paged(f"/repos/{repo}/pulls/{number}/files", headers, max_pages=30)
-    return [entry.get("filename", "") for entry in files if entry.get("filename")]
+def pull_files(
+    repo: str, number: int, headers: dict[str, str]
+) -> tuple[list[str], bool]:
+    # GitHub PR files API 最多返回 3000 个文件（30 页 × 100）；最后一页仍满 100 条则标记不完整
+    files, complete = get_paged(f"/repos/{repo}/pulls/{number}/files", headers, max_pages=30)
+    names: list[str] = []
+    for entry in files:
+        for key in ("filename", "previous_filename"):
+            name = entry.get(key) or ""
+            if name:
+                names.append(name)
+    return list(dict.fromkeys(names)), complete
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -197,12 +233,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--path",
         action="append",
         default=[],
-        help="预计改动的文件或目录，可重复传入；缺省取当前分支相对 origin/main 的改动文件",
+        help="预计改动的文件或目录（. 表示仓库根目录），可重复传入；缺省取当前分支相对 upstream/main 或 origin/main 的改动文件",
     )
-    parser.add_argument("--repo", help="owner/name；缺省从 git remote origin 识别")
+    parser.add_argument("--repo", help="owner/name；缺省优先 git remote upstream，其次 origin")
     parser.add_argument("--all-open", action="store_true", help="列出全部开放 PR 与 issue")
     parser.add_argument("--include-self", action="store_true", help="不排除当前分支自己的 PR")
-    parser.add_argument("--strict", action="store_true", help="发现可能重叠项时以退出码 2 结束")
+    parser.add_argument("--strict", action="store_true", help="发现可能重叠项或结果不完整时以退出码 2 结束")
     parser.add_argument("--json", action="store_true", help="输出 JSON")
     return parser
 
@@ -210,16 +246,24 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     reconfigure_streams()
     args = build_parser().parse_args(argv)
-    repo = (args.repo or detect_repo() or "").strip().strip("/")
+    origin_repo = detect_remote_repo("origin")
+    upstream_repo = detect_remote_repo("upstream")
+    repo = (args.repo or upstream_repo or origin_repo or "").strip().strip("/")
     if "/" not in repo:
         print("无法识别 GitHub 仓库，请用 --repo owner/name 指定。", file=sys.stderr)
         return 1
+    own_repos = {item.lower() for item in (origin_repo, upstream_repo, repo) if item}
 
     terms = split_terms(list(args.keywords) + list(args.query))
-    paths = [normalize_path(item) for item in args.path if normalize_path(item)]
+    paths = [normalize_path(item) for item in args.path if item.strip()]
+    paths = [item for item in paths if item]
     derived_paths = False
     if not paths and not args.all_open:
-        paths = changed_files()
+        try:
+            paths = changed_files()
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
         derived_paths = bool(paths)
 
     token = get_token()
@@ -231,12 +275,17 @@ def main(argv: list[str] | None = None) -> int:
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
+    incomplete: list[str] = []
     try:
-        open_prs = get_paged(f"/repos/{repo}/pulls?state=open", headers)
-        open_issues_raw = get_paged(f"/repos/{repo}/issues?state=open", headers, max_pages=5)
+        open_prs, prs_complete = get_paged(f"/repos/{repo}/pulls?state=open", headers)
+        open_issues_raw, issues_complete = get_paged(f"/repos/{repo}/issues?state=open", headers)
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    if not prs_complete:
+        incomplete.append("开放 PR 超过 50 页（5000 条）上限，列表可能不完整")
+    if not issues_complete:
+        incomplete.append("开放 issue 超过 50 页（5000 条）上限，列表可能不完整")
     open_issues = [item for item in open_issues_raw if "pull_request" not in item]
 
     branch = current_branch()
@@ -261,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
             not args.include_self
             and branch
             and head_ref == branch
-            and head_repo.lower() == repo.lower()
+            and head_repo.lower() in own_repos
         ):
             excluded_self.append(number)
             continue
@@ -270,10 +319,13 @@ def main(argv: list[str] | None = None) -> int:
         overlaps: list[str] = []
         if paths:
             try:
-                overlaps = overlap_files(paths, pull_files(repo, number, headers))
+                files, files_complete = pull_files(repo, number, headers)
             except RuntimeError as exc:
                 print(str(exc), file=sys.stderr)
                 return 1
+            if not files_complete:
+                incomplete.append(f"PR #{number} 改动文件超过 30 页（3000 条）上限，文件比对可能不完整")
+            overlaps = overlap_files(paths, files)
         if hits or overlaps:
             pr_matches.append(
                 {
@@ -303,9 +355,15 @@ def main(argv: list[str] | None = None) -> int:
     issue_matches.sort(key=lambda item: (-item["score"], item["number"]))
 
     show_all = args.all_open or (not terms and not paths)
+    resolved_base = base_ref()
     result = {
         "repo": repo,
+        "origin_repo": origin_repo,
+        "upstream_repo": upstream_repo,
         "branch": branch,
+        "base_ref": resolved_base,
+        "complete": not incomplete,
+        "incomplete": incomplete,
         "excluded_self_prs": excluded_self,
         "keywords": terms,
         "paths": paths,
@@ -322,6 +380,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
         print(f"仓库: {repo}")
+        if resolved_base:
+            print(f"比较基线: {resolved_base}")
+        if incomplete:
+            print("注意: 查重结果可能不完整：")
+            for item in incomplete:
+                print(f"  - {item}")
         print(f"关键词: {'、'.join(terms) if terms else '（未提供）'}")
         if paths:
             label = "比对文件（当前分支改动）" if derived_paths else "比对文件"
@@ -374,12 +438,14 @@ def main(argv: list[str] | None = None) -> int:
                 f"\n结论: 发现 {len(pr_matches) + len(issue_matches)} 个可能重叠的开放项，"
                 "请先核对标题、正文与 diff，确认是否需要在已有 PR 上协作。"
             )
+        elif incomplete:
+            print("\n结论: 查重结果不完整，不能确认没有重叠；请先解决上面的不完整项或人工核对开放列表。")
         elif terms or paths:
             print("\n结论: 未发现机械匹配的开放项；语义相近的问题仍建议用 --all-open 通读一遍。")
         else:
             print("\n结论: 请通读上面的开放项列表，确认没有相同或相似的修复。")
 
-    if args.strict and (pr_matches or issue_matches):
+    if args.strict and (pr_matches or issue_matches or incomplete):
         return 2
     return 0
 
