@@ -4,7 +4,7 @@ name: Version Guard
 #
 # 以 AppScope/app.json5 的 versionName 为基准，核对 AGENTS.md §3 的全部版本同步点；
 # push tag v* 时额外校验 tag 与 versionName 一致。
-# 同仓库 PR 上会以 github-actions[bot] 身份维护一条结果评论（编辑同一条，不刷屏）。
+# 同仓库 PR 上每次推送都会以 github-actions[bot] 身份发一条新的结果评论。
 
 on:
   pull_request:
@@ -51,7 +51,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit $code
 
-      - name: 在 PR 上维护守护评论
+      - name: 在 PR 上发布守护评论
         if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -92,11 +92,10 @@ jobs:
               "<details><summary>检查结果</summary>\n\n"
               "```text\n" + output + "\n```\n\n"
               "</details>\n\n"
-              "<sub>由 Version Guard 工作流自动生成/更新（github-actions[bot]）</sub>"
+              "<sub>由 Version Guard 工作流自动生成（github-actions[bot]）</sub>"
           )
 
-          api = "https://api.github.com"
-          collection_url = "%s/repos/%s/issues/%s/comments" % (api, repo, pr)
+          collection_url = "https://api.github.com/repos/%s/issues/%s/comments" % (repo, pr)
           headers = {
               "Authorization": "Bearer " + token,
               "Accept": "application/vnd.github+json",
@@ -110,25 +109,7 @@ jobs:
               with urllib.request.urlopen(req, timeout=20) as resp:
                   return json.loads(resp.read().decode("utf-8") or "null")
 
-          existing = None
-          for page in range(1, 6):
-              comments = request(collection_url + "?per_page=100&page=%d" % page)
-              if not comments:
-                  break
-              for item in comments:
-                  login = (item.get("user") or {}).get("login", "")
-                  if login == "github-actions[bot]" and marker in (item.get("body") or ""):
-                      existing = item["id"]
-                      break
-              if existing:
-                  break
-
-          if existing:
-              # 更新评论走 /repos/{repo}/issues/comments/{comment_id}，不是在集合路径后拼 id
-              comment_url = "%s/repos/%s/issues/comments/%d" % (api, repo, existing)
-              request(comment_url, method="PATCH", payload={"body": body})
-              print("updated sticky comment #%d (commit %s)" % (existing, sha[:7]))
-          else:
-              created = request(collection_url, method="POST", payload={"body": body})
-              print("created sticky comment #%s (commit %s)" % (created.get("id"), sha[:7]))
+          # 每次 PR 推送都发一条新评论（同一个 commit 只发一次由触发事件保证）
+          created = request(collection_url, method="POST", payload={"body": body})
+          print("created comment #%s (commit %s)" % (created.get("id"), sha[:7]))
           PY

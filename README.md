@@ -323,7 +323,7 @@ pre-commit.ci runs the [configured hooks](.pre-commit-config.yaml) on pull reque
 
 ### Infra: github-actions
 
-GitHub Actions 运行版本号一致性守护（[`tooling/version-check.py`](tooling/version-check.py)）：以 `AppScope/app.json5` 的 `versionName` 为基准核对 `Constants.APP_VERSION`、README 中英文徽章与当前版本行、玩转应用 `hero-sub`、`docs/guides/device-verification.md` 与 `CHANGELOG.md` 等同步点，并在 `v*` tag 触发时校验 tag 与版本号一致。同仓库 PR 上由 [Version Guard](.github/workflows/version-guard.yml) 工作流以 `github-actions[bot]` 身份维护一条结果评论。
+GitHub Actions 运行版本号一致性守护（[`tooling/version-check.py`](tooling/version-check.py)）：以 `AppScope/app.json5` 的 `versionName` 为基准核对 `Constants.APP_VERSION`、README 中英文徽章与当前版本行、玩转应用 `hero-sub`、`docs/guides/device-verification.md` 与 `CHANGELOG.md` 等同步点，并在 `v*` tag 触发时校验 tag 与版本号一致。同仓库 PR 上由 [Version Guard](.github/workflows/version-guard.yml) 工作流以 `github-actions[bot]` 身份在每次推送后发一条结果评论。
 
 ### Tool: github-actions
 
