@@ -172,6 +172,19 @@ export class WorkFileService {
     return out;
   }
 
+  // 工作区根目录下是否有任意条目(文件管理主页面据此隐藏空工作区; 只看根目录一层, 不递归子目录)
+  static workspaceRootHasEntries(context: common.UIAbilityContext, convId: string): boolean {
+    try {
+      let root: string = WorkFileService.workspaceRoot(context, convId);
+      if (!fileIo.accessSync(root)) {
+        return false;
+      }
+      return fileIo.listFileSync(root).length > 0;
+    } catch (e) {
+      return false;
+    }
+  }
+
   // 工作区目录的修改时间(秒); 不存在返回 0
   static workspaceRootMtime(context: common.UIAbilityContext, convId: string): number {
     try {
