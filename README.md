@@ -313,4 +313,4 @@ GitHub Actions 在 [CI 工作流](.github/workflows/ci.yml) 里运行全部检�
 
 ### Tool: github-actions
 
-Bot 汇报由 [`tooling/ci-report.py`](tooling/ci-report.py) 生成并发布；本地可直接用 `python3 tooling/version-check.py --strict` 检查版本号，`--tag vX.Y.Z` 可提前验证发版标签。需要偏离 `major*100+minor*10+patch` 公式的 versionCode 在 [`tooling/version-code-overrides.json`](tooling/version-code-overrides.json) 显式登记。
+Bot 汇报由 CI 工作流 `report` job 的内联脚本生成并发布（该 job 不检出、不执行 PR 代码，避免把写权限令牌暴露给 PR 可控脚本）；本地可直接用 `python3 tooling/version-check.py --strict` 检查版本号，`--tag vX.Y.Z` 可提前验证发版标签。需要偏离 `major*100+minor*10+patch` 公式的 versionCode 在 [`tooling/version-code-overrides.json`](tooling/version-code-overrides.json) 显式登记。
