@@ -257,6 +257,9 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
 - **范围**：外部贡献者 / fork PR 不进入 AI 自动审核与合并，仍由维护者人工处理；只有默认分支
   上的 `ai-review.yml` 生效，对审核脚本或工作流的改动合入 `main` 后才对后续 PR 生效。
 
+安全边界、HAP 构建证明规则、触发重试与本地验证方式详见
+[AI 审核与自动合并](docs/architecture/ai-review.md)。
+
 ### 提交信息约定
 
 仓库使用 Conventional Commits，描述用中文：
