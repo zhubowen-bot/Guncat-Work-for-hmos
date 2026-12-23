@@ -41,6 +41,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           EVENT_NAME: ${{ github.event.workflow_run.event }}
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -234,6 +235,41 @@ jobs:
                   }
               )
               checks.extend(job_checks)
+
+          run_conclusion = (os.environ.get("RUN_CONCLUSION", "") or "").strip().lower()
+          if not job_entries:
+              run_state = run_conclusion or "unknown"
+              empty_check = {
+                  "name": "CI 工作流（无 job 记录）",
+                  "conclusion": run_state,
+                  "whole_job": True,
+              }
+              job_entries.append(
+                  {
+                      "name": "CI 工作流",
+                      "state": run_state,
+                      "has_steps": False,
+                      "checks": [empty_check],
+                  }
+              )
+              checks.append(empty_check)
+          elif is_failure(run_conclusion) and not any(
+              is_failure(item["conclusion"]) for item in checks
+          ):
+              run_check = {
+                  "name": "CI 工作流（整 run）",
+                  "conclusion": run_conclusion,
+                  "whole_job": True,
+              }
+              job_entries.append(
+                  {
+                      "name": "CI 工作流",
+                      "state": run_conclusion,
+                      "has_steps": False,
+                      "checks": [run_check],
+                  }
+              )
+              checks.append(run_check)
 
           total = len(checks)
           passed = sum(1 for item in checks if item["conclusion"] == "success")
