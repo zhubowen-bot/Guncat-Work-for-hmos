@@ -235,6 +235,28 @@ ArkTS 不是 TypeScript 的超集，它砍掉了大量动态特性。**最容易
 5. 发起 Pull Request，说明**改了什么、为什么、怎么验证的**；有 UI 改动请附前后截图。
 6. 维护者明确要求“审批 PR #n 并合并”时，AI 代理按 [`AGENTS.md`](AGENTS.md) §7「手动 PR 审批模式」执行：每轮由全新的子代理独立审核，修复后换新子代理复审，直到子代理批准后直接合并，不再等待或处理云端 Bot 意见。
 
+### 自动化 AI 审核与合并
+
+维护者（`OWNER` / `MEMBER` / `COLLABORATOR`）从本仓库分支发起的 PR，在 CI 完成后会自动进入
+AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-review.yml)，审核逻辑在
+[`tooling/ai-review.py`](tooling/ai-review.py)）：
+
+- **审核**：AI 只读 PR 元数据与 diff，不检出、不执行 PR 代码，也不修改任何文件。模型固定为
+  DeepSeek `deepseek-flash`（思考强度 `low`），API Key 存放在仓库 Secret `DEEPSEEK_API_KEY`。
+- **不通过**：有阻塞问题时，AI 在对应 diff 行留下**未解决的评审意见（unresolved review
+  comment）**，并发布一条总结评论，本次不合并。修改由你（或本地编码代理）在本地完成并重新
+  推送，AI 会重新审核；机器人不会自动改代码。
+- **通过并合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub 合并接口以
+  `merge` 方式合并 PR 并删除 head 分支，不使用 GitHub 原生 auto-merge，也不要求人工批准。
+  AI 是最终判定标准，CI Report、CodeRabbit 等其它 Bot 的意见只作参考与辅助。
+- **本地 HAP 构建**：云端 runner 没有 DevEco Studio / HarmonyOS SDK。只有改到应用底层代码
+  （ArkTS 实质逻辑、原生层、随包库、Python 运行库、构建配置等）时，AI 才要求本地 HAP 构建
+  证明：在 PR 描述或提交信息里注明已运行 `pwsh -File tools/build-check.ps1` 且
+  `BUILD SUCCESSFUL`（或在 PR 勾选模板里的「真实 ArkTS 编译」、加 `hap-built` 标签）。纯文档、
+  工作流、测试、脚本、图片 / 图标、颜色 / 样式 / 文案等非应用底层改动，AI 不会要求 HAP 构建。
+- **范围**：外部贡献者 / fork PR 不进入 AI 自动审核与合并，仍由维护者人工处理；只有默认分支
+  上的 `ai-review.yml` 生效，对审核脚本或工作流的改动合入 `main` 后才对后续 PR 生效。
+
 ### 提交信息约定
 
 仓库使用 Conventional Commits，描述用中文：

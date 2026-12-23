@@ -16,6 +16,11 @@
 - [ ] 真实 ArkTS 编译：`pwsh -File tools/build-check.ps1`（需本机 DevEco Studio）
 - [ ] 真机验证（说明机型与系统版本）
 
+> 本地 HAP 构建只在本 PR 改到应用底层代码（ArkTS 逻辑、原生层、随包库、Python 运行库、构建配置等）时需要；
+> 纯文档、工作流、测试、脚本、图片 / 图标、颜色 / 样式 / 文案等改动无需本地 HAP 构建，AI 审核不会因此阻塞。
+> 改到应用底层代码时请勾选上面「真实 ArkTS 编译」，或在描述 / 提交信息中注明已运行 `tools/build-check.ps1` 且
+> `BUILD SUCCESSFUL`（也可以给 PR 加 `hap-built` 标签），否则 AI 审核会要求补充构建证明后再合并。
+>
 > CI 只能覆盖前两层与 Office 验证；**真实 ArkTS 编译必须本地跑**。ArkUI 有一批只有编译器才知道的规则，
 > 详见 [CONTRIBUTING.md](https://github.com/zhubowen-bot/Guncat-Work-for-hmos/blob/main/CONTRIBUTING.md)。
 

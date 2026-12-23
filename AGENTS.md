@@ -277,6 +277,30 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 
     问法可以是逐个确认也可以一次列出多选，以用户明确选中的为准。用户确认后、调用合并接口前，**立即重新读取**该 PR 的 head SHA、draft / 可合并状态、未解决 review thread、当前评审状态与最新提交检查结果，确认仍满足上面全部条件；任一条件不满足（包括确认期间 head 变化、新增未解决线程或检查失败）就不合并并重新询问用户。调用 GitHub API `PUT /repos/{repo}/pulls/{n}/merge` 时，传入向用户展示并获确认的 head SHA 作为 `sha` 参数，`merge_method` 沿用仓库现有惯例 `merge`；若 GitHub 因 head 变化或条件不再满足而拒绝合并，则重新评估并再次询问用户。合并成功后，在汇报里写明合并提交号，并在主工作目录把本地 `main` 快进到最新目标远端 `main`。用户拒绝、未回答或任一条件不满足时不动该 PR（不合并也不关闭），留给后续会话按本规则重新判断；没有符合条件的 PR 时不要为了询问而打扰用户。如果当前环境不提供这类交互式询问工具，不要退化成在普通回复里问一句后自行合并：只在收尾汇报里列出候选 PR 并跳过合并，留给后续具备交互能力的会话确认。
 
+### 自动化 AI 审核与自动合并
+
+维护者（`OWNER` / `MEMBER` / `COLLABORATOR`）从本仓库分支发起的 PR，在 CI 完成后会自动进入
+AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-review.yml)，脚本为
+[`tooling/ai-review.py`](tooling/ai-review.py)）。这是维护者明确要求并信任的流程，规则如下：
+
+- **AI 是最终审核标准**：固定使用 DeepSeek `deepseek-flash`（思考强度 `low`），API Key 存放在
+  仓库 Secret `DEEPSEEK_API_KEY`，禁止把 Key 写进仓库、日志或提示词。其它 Bot（CI Report、
+  CodeRabbit 等）的意见只作参考与辅助。
+- **只读审核，不自动改代码**：AI 只通过 GitHub API 读取 PR 元数据与 diff，不检出、不执行 PR
+  代码，也不修改任何文件。发现阻塞问题时在对应 diff 行留下未解决的评审意见并发布总结评论，
+  不合并；需要修改时由本地代理在本地改完、完成本地构建后再推送，等待新一轮 AI 审核。
+- **通过即直接合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub
+  合并接口以 `merge` 方式合并 PR 并删除 head 分支；不使用 GitHub 原生 auto-merge，不等待人工
+  批准，也不要求未解决线程清零。AI 判定通过后被自动合并属于预期行为，不需要再发起“手动审批”。
+- **HAP 构建证明按改动性质判断**：只有改到应用底层代码（ArkTS 实质逻辑、原生层、随包库、
+  Python 运行库、构建配置等）时，AI 才要求本地 `tools/build-check.ps1` 已通过的证据（写在
+  PR 描述 / 提交信息，勾选 PR 模板里的「真实 ArkTS 编译」，或加 `hap-built` 标签）；纯文档、
+  工作流、测试、脚本、图片 / 图标、颜色 / 样式 / 文案等改动不要求 HAP 构建，AI 不得以此阻塞。
+- **适用范围**：只处理受信任作者的同仓库 PR；外部贡献者 / fork PR 仍由维护者人工处理。工作流
+  只在默认分支生效，修改审核脚本或工作流需要先以普通 PR 合入 `main`，之后才对后续 PR 生效。
+- **安全边界**：工作流以 `workflow_run` 在默认分支上下文执行，不检出 PR 代码；PR 内容一律按
+  不可信数据送入模型；AI 异常、超时、JSON 非法或审核期间 head 变化都不会合并。
+
 ### 规则
 
 - 每个产生文件改动的任务都要提交；不要把多个无关任务攒在一个提交里。
