@@ -21,13 +21,13 @@
 [![CI](https://github.com/zhubowen-bot/Guncat-Work-for-hmos/actions/workflows/ci.yml/badge.svg)](https://github.com/zhubowen-bot/Guncat-Work-for-hmos/actions/workflows/ci.yml)
 
 <p align="center">
-  <a href="docs/images/interactive-home.jpg"><img src="docs/images/interactive-home.jpg" width="23%" alt="交互模式首页" /></a>
-  <a href="docs/images/interactive-ui.jpg"><img src="docs/images/interactive-ui.jpg" width="23%" alt="交互模式直出的可操作界面" /></a>
+  <a href="docs/images/interactive-home.png"><img src="docs/images/interactive-home.png" width="23%" alt="交互模式首页" /></a>
+  <a href="docs/images/interactive-ui.png"><img src="docs/images/interactive-ui.png" width="23%" alt="交互模式直出的可操作界面" /></a>
   <a href="docs/images/work-delivery.jpg"><img src="docs/images/work-delivery.jpg" width="23%" alt="工作模式长程任务交付" /></a>
-  <a href="docs/images/run-js.jpg"><img src="docs/images/run-js.jpg" width="23%" alt="run_js 设备内 JS 执行沙箱" /></a>
+  <a href="docs/images/run-js.png"><img src="docs/images/run-js.png" width="23%" alt="run_js 设备内 Shell 执行沙箱" /></a>
 </p>
 
-<p align="center"><sub>交互模式首页 · 交互模式直出的可操作界面 · 工作模式长程任务交付 · <code>run_js</code> 设备内 JS 沙箱　（点击任意一张放大）</sub></p>
+<p align="center"><sub>交互模式首页 · 交互模式直出的可操作界面 · 工作模式长程任务交付 · 设备内 Shell 沙箱</sub></p>
 
 ## 手机上真的能跑什么
 
@@ -39,9 +39,9 @@
 
 ## 两个当红形态，都在端侧真机跑通
 
-| 形态          | 对标                                           | 在 Guncat Work 里的样子                                                                 |
-| ----------- | -------------------------------------------- | ---------------------------------------------------------------------------------- |
-| ✦ **交互模式**  | GPT 的 **Intelligent UI**                     | 一句话进来，一张**能拖、能点、能改参数并即时重算**的原生界面出去：图表 / 表格 / 指标卡 / 选项卡 / 表单控件全部原生渲染，默认零工具调用、一轮直出   |
+| 形态          | 对标                                           | 在 Guncat Work 里的样子                                                                            |
+| ----------- | -------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| ✦ **交互模式**  | GPT 的 **Intelligent UI**                     | 一句话进来，一张**能拖、能点、能改参数并即时重算**的原生界面出去：图表 / 表格 / 指标卡 / 选项卡 / 表单控件全部原生渲染，默认零工具调用、一轮直出              |
 | 🛠 **工作模式** | **DeepSeek Harness**（dsh，Codex 式 Agent Loop） | 多轮工具循环 + 每会话独立沙箱工作区 + 48 个内置工具，长程任务自主执行，端侧直出 PPT / Word / Excel / SVG，产物卡片由模型选定最终交付物并附行级 diff |
 
 两个形态**共用同一套 Agent Loop 与沙箱工作区**，差别在行为纪律与**下发的工具面**——工作模式是「48 个内置工具全量 + 多轮工具循环 + 长程交付」，交互模式默认只下发 **27 个**（读素材 / 算真实数字 / 核实外部事实 / 出文件），长程工具（`goal_*` / `schedule_*` / `subagent` …）根本不出现在它的请求里，所以是「快车道、一轮直出界面」；它的**能力调度**另有九档提示词可选（轻简 / 效率 / 专家 / 经典 / 论文转换 / 法律检索 / 深度研究 / 信息筛滤 / LLM评估，见下）。应用启动默认落在交互模式，空态大标题处的「交互模式 / 工作模式」胶囊可一键换挡。
@@ -124,28 +124,28 @@ hvigorw --mode module -p product=default -p module=entry@default -p buildMode=de
 执行核本身是 `libiec_server.so`（exec/tty 服务、loader、shim）；命令 → `.so` → 入口与
 `IecRuntime.ets` 的 `add(...)` 一一对应：
 
-| 命令 | 随包 `.so` | 入口 |
-| --- | --- | --- |
-| `sh` / `mksh` | `libmksh.so` | `main` |
-| `toybox` 及 70+ applet（`ls/cat/grep/sed/awk/find/xargs/…`） | `libtoybox.so` | `bsh_toybox_main` |
-| `tar` / `bsdtar` | `libbsdtar.so` | `iec_bsdtar_main` |
-| `unzip` | `libbsdunzip.so` | `iec_bsdunzip_main` |
-| `cpio` / `bsdcpio` | `libbsdcpio.so` | `iec_bsdcpio_main` |
-| `zip` | `libzipcmd.so` | `iec_zip_main` |
-| `git` / `git-upload-pack` / `git-receive-pack` / `git-upload-archive` | `libgit.so` | `iec_git_main` |
-| `git-remote-http` / `git-remote-https` | `libgit-remote-http.so` | `iec_git_remote_http_main` |
-| `ssh` / `scp` / `ssh-keygen` / `dbclient` / `dropbearkey` / `dropbearconvert` / `dropbear` | `libdropbear.so` | `iec_dropbear_main` |
-| `sftp` | `libsftpcmd.so` | `iec_sftp_main` |
-| `jq` | `libjqcmd.so` | `iec_jq_main` |
-| `curl` | `libcurlcmd.so` | `iec_curl_main` |
-| `bc` | `libbccmd.so` | `iec_bc_main` |
-| `nc` | `libnc.so` | `iec_nc_main` |
-| `hexdump` / `hd` | `libhexdump.so` | `iec_hexdump_main` |
-| `diff`（后端是随包 git） | `libdiff.so` | `iec_diff_main` |
-| `node` / `nodejs` | `libnode.so` | `iec_node_main` |
-| `npm` | `libnode.so` | `iec_npm_main` |
-| `npx` | `libnode.so` | `iec_npx_main` |
-| `python3` / `python` | `libpycmd.so` + `libpython3.12.so` | `iec_python_main` |
+| 命令                                                                                         | 随包 `.so`                           | 入口                         |
+| ------------------------------------------------------------------------------------------ | ---------------------------------- | -------------------------- |
+| `sh` / `mksh`                                                                              | `libmksh.so`                       | `main`                     |
+| `toybox` 及 70+ applet（`ls/cat/grep/sed/awk/find/xargs/…`）                                  | `libtoybox.so`                     | `bsh_toybox_main`          |
+| `tar` / `bsdtar`                                                                           | `libbsdtar.so`                     | `iec_bsdtar_main`          |
+| `unzip`                                                                                    | `libbsdunzip.so`                   | `iec_bsdunzip_main`        |
+| `cpio` / `bsdcpio`                                                                         | `libbsdcpio.so`                    | `iec_bsdcpio_main`         |
+| `zip`                                                                                      | `libzipcmd.so`                     | `iec_zip_main`             |
+| `git` / `git-upload-pack` / `git-receive-pack` / `git-upload-archive`                      | `libgit.so`                        | `iec_git_main`             |
+| `git-remote-http` / `git-remote-https`                                                     | `libgit-remote-http.so`            | `iec_git_remote_http_main` |
+| `ssh` / `scp` / `ssh-keygen` / `dbclient` / `dropbearkey` / `dropbearconvert` / `dropbear` | `libdropbear.so`                   | `iec_dropbear_main`        |
+| `sftp`                                                                                     | `libsftpcmd.so`                    | `iec_sftp_main`            |
+| `jq`                                                                                       | `libjqcmd.so`                      | `iec_jq_main`              |
+| `curl`                                                                                     | `libcurlcmd.so`                    | `iec_curl_main`            |
+| `bc`                                                                                       | `libbccmd.so`                      | `iec_bc_main`              |
+| `nc`                                                                                       | `libnc.so`                         | `iec_nc_main`              |
+| `hexdump` / `hd`                                                                           | `libhexdump.so`                    | `iec_hexdump_main`         |
+| `diff`（后端是随包 git）                                                                          | `libdiff.so`                       | `iec_diff_main`            |
+| `node` / `nodejs`                                                                          | `libnode.so`                       | `iec_node_main`            |
+| `npm`                                                                                      | `libnode.so`                       | `iec_npm_main`             |
+| `npx`                                                                                      | `libnode.so`                       | `iec_npx_main`             |
+| `python3` / `python`                                                                       | `libpycmd.so` + `libpython3.12.so` | `iec_python_main`          |
 
 `libnode.so` 是 node 22.19；npm 的纯 JS 树在 `rawfile/tools/npm.tar.gz`，首次启动解到资源根。
 `python3` / `python` 与 `run_python` 共用同一个 `libpython3.12.so`，但由独立的 python runner
@@ -218,19 +218,19 @@ HAP 约 420 MiB（未签名；签名包约 429 MiB。精确字节数随构建与
 | -------------------------------------------------------------------- | ------------------------------------------------------------- |
 | [主要功能](docs/features.md)                                             | 全部客户端功能与工程约定                                                  |
 | [工作模式架构与维护指南](docs/architecture/work-mode.md)                        | Agent Loop、48 个工具、PPT / Word 生成链路、技能系统、`run_js` 沙箱、ArkTS 落地约束 |
-| [Shell 工具：IEC 原生执行核](docs/architecture/iec-runtime.md)              | 命令 so 的 fork 执行、exec 会话 API、工作区一致性、并发与生命周期、构建链      |
-| [原生 Python 与跨域桥（历史）](docs/architecture/native-python.md)       | CPython 交叉编译、`run_python` 执行模型、`npy` 桥协议与性能数据（虚拟机方案已删除） |
+| [Shell 工具：IEC 原生执行核](docs/architecture/iec-runtime.md)               | 命令 so 的 fork 执行、exec 会话 API、工作区一致性、并发与生命周期、构建链                |
+| [原生 Python 与跨域桥（历史）](docs/architecture/native-python.md)             | CPython 交叉编译、`run_python` 执行模型、`npy` 桥协议与性能数据（虚拟机方案已删除）       |
 | [交互模式架构（Intelligent UI）](docs/architecture/interactive-mode.md)      | 提示词分叉、`guncat-ui lang` 契约、流式成形、交互闭环、扩展入口                      |
-| [交互模式能力调度提示词适配说明](docs/prompts/interactive-tier-adaptation.md) | 九档分层设计、共用/适配/轻简专属边界、逐档适配点、维护约定与未验证项 |
+| [交互模式能力调度提示词适配说明](docs/prompts/interactive-tier-adaptation.md)       | 九档分层设计、共用/适配/轻简专属边界、逐档适配点、维护约定与未验证项                           |
 | [项目结构](docs/architecture/project-structure.md)                       | 目录布局、数据流、核心组件                                                 |
 | [使用指南](docs/guides/usage.md)                                         | 分场景操作步骤                                                       |
 | [常见问题](docs/guides/faq.md)                                           | 排障与已知行为                                                       |
 | [内置智能体](docs/reference/builtin-agents.md)                            | 智能体清单与差异                                                      |
 | [持久化与主题系统](docs/reference/persistence-and-theme.md)                  | 本地存储与主题实现                                                     |
 | [工作区与会话数据的生命周期](docs/architecture/workspace-lifecycle.md)            | 磁盘布局、删除会话时的连带清理、启动清扫与四类残留对策                                   |
-| [真机验收清单（shell / IEC）](docs/guides/device-verification.md)               | 安装、自检、逐项命令、补测项与故障对照                                           |
-| [后台保活策略](docs/architecture/background-keepalive.md)                       | 短时 / 长时任务分层、落盘时机、系统约束与排障                                     |
-| [发版前检查清单](docs/architecture/release-checklist.md)                         | 快速门槛、Python 运行库 24 项、体积与版本号同步                                  |
+| [真机验收清单（shell / IEC）](docs/guides/device-verification.md)            | 安装、自检、逐项命令、补测项与故障对照                                           |
+| [后台保活策略](docs/architecture/background-keepalive.md)                  | 短时 / 长时任务分层、落盘时机、系统约束与排障                                      |
+| [发版前检查清单](docs/architecture/release-checklist.md)                    | 快速门槛、Python 运行库 24 项、体积与版本号同步                                 |
 | [三端实现对照与对齐现状](docs/ALIGNMENT_STATUS.md)                              | 电脑版 / 安卓版 / 鸿蒙版逐项对照：外壳、命令执行、JS/Python、PDF、工作区、语音、后台，以及刻意的差异   |
 | [后台任务方案](docs/BACKGROUND_JOBS_PLAN.md)                               | `run_in_background` / `job_*` 在手机端的可行性评估（暂缓）                  |
 | [更新记录](CHANGELOG.md)                                                 | 4.2.0 → 7.3.0 全部版本变更                                          |
@@ -279,3 +279,9 @@ HAP 约 420 MiB（未签名；签名包约 429 MiB。精确字节数随构建与
 
 **第三方组件声明**：`shell` 工具内含 IEC 执行核（MIT，[BetterSH](https://github.com/panedioic/iec) 的 `iec`）、mksh（MirOS）、toybox（0BSD）、libarchive（BSD-2-Clause）、git（GPL-2.0）、dropbear（MIT）、Node.js（MIT）等，均以独立 `.so` 分发；
 逐项清单、源码获取方式与完整许可原文见 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** 与 [`LICENSES/`](LICENSES/)（同一份声明也打进 HAP 的 `rawfile/licenses/`）。
+
+
+
+
+
+
