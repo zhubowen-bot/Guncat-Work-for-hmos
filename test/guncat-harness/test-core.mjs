@@ -2016,7 +2016,7 @@ console.log('[内置函数与表达式]');
 
 console.log('[流式与容错]');
 {
-  const partial = 'root = Card([header, chart])\nheader = CardHeader("标题"\nchart = BarChart(['; 
+  const partial = 'root = Card([header, chart])\nheader = CardHeader("标题"\nchart = BarChart([';
   const p = GuncatUiLang.parse(partial);
   check('未闭合也能解析出 root', p.root !== null);
   check('incomplete 标记', p.incomplete === true);

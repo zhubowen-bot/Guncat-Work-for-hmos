@@ -21,4 +21,3 @@ void __deregister_frame_info(const void *begin)
 {
     (void)begin;
 }
-

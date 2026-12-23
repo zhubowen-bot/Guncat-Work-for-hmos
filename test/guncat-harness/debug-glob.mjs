@@ -9,4 +9,3 @@ for (const r of regs) {
 console.log('matchAny output/docx/r.docx:', P.matchAny('output/docx/r.docx', regs));
 const re = P.compile('output/{docx,xlsx}/*.docx', null);
 console.log('single compile:', re.source, re.test('output/docx/r.docx'));
-

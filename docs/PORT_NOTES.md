@@ -95,4 +95,3 @@ node check-setup.mjs && npx -y -p typescript@5.5.4 tsc -p check/tsconfig.json
 - **插件/技能体系**：`ToolRegistry` 统一工具+技能元数据；`PluginManifestLoader` 解析 manifest；`PluginHotLoader` 从 rawfile 热加载/reloadAll；`PluginToolExecutor` 声明式工具实现注册；`SkillDirectoryFormatter` 提供技能目录渐进披露 A/B。
 - **可观测**：`LoopMetrics` 增加重试/压缩/max_tokens 计数；`SessionLogAggregator` 支持协议维度、工具延迟 p50/p90/p99、跨会话聚合；日志新增 `tool_latency` 事件。
 - **测试规模**：`test/guncat-harness/test-core.mjs` 从 58 项增长到 **256 项全绿**；每轮均通过类型检查与 DevEco `assembleHap`。
-

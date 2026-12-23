@@ -38,4 +38,3 @@
 | LLM评估 | 评估专家-LLM | `Guncat Eval-LLM_prompt.md` | 同上 |
 
 迁移规则、逐档适配点与九档组合后的完整提示词见[提示词适配说明](../prompts/interactive-tier-adaptation.md)。
-

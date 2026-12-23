@@ -162,43 +162,43 @@ ChatService (SSE)
 ## 核心组件
 
 1. **ChatViewModel**
-   
+
    - 管理对话列表、智能体选择、API 配置和输入状态。
    - 处理消息发送、流式响应、附件解析与重新生成。
    - 负责持久化存储和状态恢复。
    - 工作模式：`executeWorkLoop` 驱动 Agent 循环（每轮一条消息、工具执行、图片注入、上下文自动压缩；循环主体默认由 `WorkLoopDriver` 驱动，见「2.1」）。
 
 2. **ChatService**
-   
+
    - 实现 SSE 流式通信和请求中断。
    - 支持 Chat Completions、Responses 与 Anthropic Messages 三种协议。
    - 解析增量回答并处理网络及服务端错误。
 
 3. **AgentLoopService / WorkToolRunner / WorkFileService（工作模式三件套）**
-   
+
    - `AgentLoopService`：单轮 LLM 请求——三协议请求体构建（含工具定义、图片消息）、流式工具调用累积、工作模式系统提示词。
    - `WorkToolRunner`：工具统一分发入口，实现需要 `.ets` 模块的能力（write_docx/xlsx/pptx、parse_document）。
    - `WorkFileService`：沙箱工作区全部文件操作、文件类工具实现、工具 Schema（`toolDefs()`）、工作区打包导出。
 
 4. **MultimodalService**
-   
+
    - 处理图片、文本、PDF 和 Office 文档。
    - 支持预解析、重试与并发控制。
    - 支持 Responses API 图片和文件直传。
 
 5. **OfficeReader / PdfTextExtractor / Flate（本地解析引擎）**
-   
+
    - `OfficeReader`：解包 OOXML 并按标签边界抽取 `w:t`/`a:t`/`sharedStrings` 文本。
    - `PdfTextExtractor`：字节层对象表 + ObjStm 展开 + 页面树资源继承 + ToUnicode CMap + 内容流文本。
    - `Flate`：纯 TS 的 DEFLATE/zlib 解压（SDK zlib 只有文件级 API，无法按缓冲区解压）。
 
 6. **StorageManager**
-   
+
    - 封装本地持久化：对话历史存沙箱文件（`filesDir/guncat_conversations.json`，800ms 合并写，主文件 + `.bak` + `.tmp` 三段式恢复），配置/开关/朗读偏好存 Preferences，用量账本存 `filesDir/guncat_usage.json`。
    - 管理对话、配置、开关和朗读偏好。
 
 7. **TextReaderService / BackgroundReaderService**
-   
+
    - 查询和管理 CoreSpeechKit 音色。
    - 管理朗读、暂停、进度跳转与语速。
    - 通过 AVSession 和长时任务维持后台音频会话。
