@@ -297,7 +297,7 @@ CPython 内静态链接/随包分发的第三方代码（均由 CPython 自身�
 | bzip2 | 1.0.8 | BSD 风格（Julian Seward） | `_bz2` |
 | xz / liblzma | 5.4.6 | **Public Domain**（liblzma 部分 0BSD） | `_lzma` |
 
-OpenSSL 以 Apache-2.0 分发，与本项目 Apache-2.0 兼容；许可原文见
+OpenSSL 以 Apache-2.0 分发；许可原文见
 [`LICENSES/Apache-2.0-OpenSSL.txt`](LICENSES/Apache-2.0-OpenSSL.txt)（构建后可从 OpenSSL 源码的 `LICENSE.txt` 取得）。
 
 ---
@@ -310,7 +310,7 @@ OpenSSL 以 Apache-2.0 分发，与本项目 Apache-2.0 兼容；许可原文见
 | `@cangjie-tpc/formula_hybrid` / `prism_hybrid` | 见 `oh_modules` 内 LICENSE | LaTeX / 代码高亮 |
 | HarmonyOS SDK / JSVM-API | 华为 HarmonyOS SDK 许可 | `run_js` 依赖 `libjsvm.so` |
 
-> 本项目自身代码为 Apache-2.0，见 [`LICENSE`](LICENSE)。
+> 本项目自身代码为 Apache-2.0-NC，见 [`LICENSE`](LICENSE)。
 
 ---
 

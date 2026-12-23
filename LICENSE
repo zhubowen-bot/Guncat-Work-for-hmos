@@ -24,7 +24,7 @@ Party.
    1. Definitions.
 
       "License" shall mean the terms and conditions for use, reproduction,
-      and distribution as defined by Sections 1 through 9 of this document.
+      and distribution as defined by Sections 1 through 10 of this document.
 
       "Licensor" shall mean the copyright owner or entity authorized by
       the copyright owner that is granting the License.
@@ -231,16 +231,22 @@ Party.
     or compute-multiplier research, safety or alignment evaluation,
     commercial products, or internal research.
 
-(c) No Pass-Through; Independent Users. No licensee may sublicense,
-    transfer, sell, or knowingly provide the Work (or any derivative
-    work, dataset, or weights derived from it) to an Excluded Party.
+(c) No Pass-Through; No Excluded-Party Processing. No licensee may
+    sublicense, transfer, sell, or knowingly provide the Work (or any
+    derivative work, dataset, or weights derived from it) to an
+    Excluded Party. This prohibition includes submitting, uploading,
+    inputting, or otherwise making the Work (in whole or in part)
+    available to any Excluded Party for analysis, review,
+    summarization, modification, training, evaluation, distillation, or
+    any other processing, for any purpose, including a licensee's own
+    personal or internal purposes. In particular, no licensee may use
+    Claude or any other Anthropic product or service to analyze or
+    otherwise process the Work, including the licensee's own copy.
     Merely hosting or publishing the Work on a public repository or
-    website does not breach this section. Nothing in this section
-    restricts independent third-party licensees from using the Work
-    with their own chosen tools or services for their own non-Anthropic
-    purposes; however, such use grants no license or right of any kind
-    to Anthropic, PBC or its Affiliates to retain, train on, evaluate
-    on, distill from, or otherwise use the Work.
+    website does not breach this section. No use by any licensee grants
+    Anthropic, PBC or its Affiliates any license or right of any kind to
+    retain, train on, evaluate on, distill from, or otherwise use the
+    Work.
 
 (d) Termination and Severability. Any violation of this section
     automatically terminates the breaching party's rights under this
@@ -267,11 +273,11 @@ Party.
 
    Copyright (c) 2026 Zhu Bowen
 
-   Licensed under the Apache License, Version 2.0-NC (the "License");
-   you may not use this file except in compliance with the License.
-   You may obtain a copy of the License at
+   Licensed under the Apache + NO CLAUDE License (Apache-2.0-NC-1.0)
+   (the "License"); you may not use this file except in compliance with
+   the License. You may obtain a copy of the License at
 
-       http://www.apache.org/licenses/LICENSE-2.0
+       https://github.com/zhubowen-bot/Guncat-Work-for-hmos/blob/main/LICENSE
 
    Unless required by applicable law or agreed to in writing, software
    distributed under the License is distributed on an "AS IS" BASIS,

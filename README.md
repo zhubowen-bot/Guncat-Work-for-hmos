@@ -276,6 +276,7 @@ HAP 约 420 MiB（未签名；签名包约 429 MiB。精确字节数随构建与
 本次版本不包含曾经评估或试验过、但最终撤回的本地 TTS 模型方案；README 仅描述当前代码中实际保留的功能。
 
 本项目基于 [Apache-2.0-NC（Apache License 2.0 + NO CLAUDE 排除条款）](LICENSE) 发布。
+许可证自提交 [`6e3b5c2`](https://github.com/zhubowen-bot/Guncat-Work-for-hmos/commit/6e3b5c28fec52a48da0926475865660111e620a3)（2026-12-21）起由 Apache License 2.0 切换为 Apache-2.0-NC；`v7.3.0` 及更早版本仍按 Apache License 2.0 授权。
 
 **第三方组件声明**：`shell` 工具内含 IEC 执行核（MIT，[BetterSH](https://github.com/panedioic/iec) 的 `iec`）、mksh（MirOS）、toybox（0BSD）、libarchive（BSD-2-Clause）、git（GPL-2.0）、dropbear（MIT）、Node.js（MIT）等，均以独立 `.so` 分发；
 逐项清单、源码获取方式与完整许可原文见 **[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)** 与 [`LICENSES/`](LICENSES/)（同一份声明也打进 HAP 的 `rawfile/licenses/`）。
