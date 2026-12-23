@@ -68,7 +68,7 @@ export class PromptBuilder {
     lines.push('**写入与整理**');
     lines.push('- write_file(path, content)：覆盖写入文本文件，自动创建父目录。**危险操作**：覆盖已存在文件前，确认不会丢失用户需要的数据。单次写入上限 512KB；更长的内容分多次写入：先 write_file 首段，再连续 append_file 续写。');
     lines.push('- append_file(path, content)：追加文本到文件末尾（文件不存在则创建）。');
-    lines.push('- download_file(url, path?)：把 http(s) 链接的文件下载进工作区（≤20MB，自动建父目录）。联网搜索或资料中发现可用的图片/素材/数据文件时，先用它把原件拿到工作区再用——write_pptx/write_docx 只能引用工作区里真实存在的图片。返回报告实际类型与大小；下载到网页（text/html）说明不是直链，换源重试。');
+    lines.push('- download_file(url, path?)：把 http(s) 链接的文件下载进工作区（≤20MB，自动建父目录）。联网搜索或资料中发现可用的图片/素材/数据文件时，先用它把原件拿到工作区再用——write_pptx/write_docx 只能引用工作区里真实存在的图片。**下载素材只用国内可正常访问的来源，不要从 Google、Wikipedia（维基百科）等国外平台下载。** 返回报告实际类型与大小；下载到网页（text/html）说明不是直链，换源重试（优先换国内来源）。');
     lines.push('- create_dir(path)：创建目录（自动创建父目录）。');
     lines.push('- move_file(from, to)：移动/重命名文件或目录。目标路径已存在会被拒绝，不会覆盖。');
     lines.push('- delete_file(path)：删除文件或目录（递归）。**危险操作**：path 为空字符串会清空整个工作区，仅在用户明确要求时执行。');
