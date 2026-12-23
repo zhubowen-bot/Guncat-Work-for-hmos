@@ -34,7 +34,7 @@ openpyxl 3.1.5、XlsxWriter 3.3.0、Pillow 11、lxml 5.3、numpy 2.1.3、matplot
         │
         ▼
  guncat_office（随包进 rawfile/python/site-packages.zip）
-   ├─ core.py      主题(13 套)/颜色/字体解析/文本测量/图像处理/联系表/AIGC 盖章/QA 书写
+   ├─ core.py      主题(13 套)/颜色/字体解析/文本测量/图像处理/联系表/AIGC 开关与盖章/QA 书写
    ├─ ppt.py       场景图 Deck/Slide/ShapeRef → python-pptx 原生对象 + Pillow 近似预览 + QA
    ├─ icons.py     70 个线性图标（Pillow 4x 超采样，缓存 PNG；非 emoji/外部字体）
    ├─ ppt_motion.py 原生 OOXML 时间线/转场编译器（Morph/fallback、缓动/过冲、自动换片、校验）
@@ -43,7 +43,7 @@ openpyxl 3.1.5、XlsxWriter 3.3.0、Pillow 11、lxml 5.3、numpy 2.1.3、matplot
    ├─ xlsx.py      XlsxWriter 原生工作簿：主题标题/KPI/原生图表/条件格式/验证/公式缓存/预览/QA
    └─ __init__.py  懒加载公开 API：Deck / Doc / Workbook / Theme
         │
-        ├─→ 工作区 <name>.pptx / .docx / .xlsx（原生可编辑，AIGC 显式+隐式标识）
+        ├─→ 工作区 <name>.pptx / .docx / .xlsx（原生可编辑；AI 标识跟随应用设置开关，默认关闭）
         ├─→ preview/ 逐页 PNG、contact-sheet.png、*_qa_report.md/.json
         ▼
  view_image 逐页/联系表自检 → 修改脚本 → 重跑 → select_artifacts 登记最终成品
@@ -91,6 +91,14 @@ openpyxl 3.1.5、XlsxWriter 3.3.0、Pillow 11、lxml 5.3、numpy 2.1.3、matplot
   Pillow（设备 11 / 主机 13）、lxml、numpy（motion；主机无 numpy 时有 Pillow-only 回退）、
   `guncat_fonts`。不依赖浏览器、LibreOffice、ffmpeg、网络或 pip。
 - 本地包同步后请确认 `python3 tooling/python/sync-local-pkgs.py --check` 通过。
+- **AI 生成标识开关**：设置 →「系统」→「AI生成标识」默认关闭（升级后也保持关闭）。ArkTS 侧
+  `AigcMark` 静态开关控制界面角标、复制/分享/导出副本、旧版 `write_*` 构建器与 SVG/PNG 预览；
+  `ChatViewModel` 在恢复与切换设置时通过 `PythonService.writeAigcMarkConfig` 把同一取值写入
+  `filesDir/python/aigc_mark.conf`，shell 还同时注入 `GUNCAT_AIGC_MARK`。`guncat_office.core.aigc_enabled()`
+  按环境变量 → 配置文件 → 运行库目录顺序读取，`resolve_aigc()` 以总开关为最终裁决：关闭时
+  `Deck` / `Doc` / `Workbook` 即使收到显式 `aigc=True` 也不写任何可见标识、属性字样、自定义属性或
+  `AIGC` 字段；打开时沿用既有逻辑（默认写入，显式 `aigc=False` 可仅关闭单个产物）。技能文档
+  已改为不手动传 `aigc`、不自行增删标识。
 
 ## 5. PPT 动效实现
 

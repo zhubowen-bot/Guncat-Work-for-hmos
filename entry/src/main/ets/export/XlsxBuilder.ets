@@ -23,11 +23,14 @@ export class XlsxBuilder {
   private colors: XlsxStyleColors = new XlsxStyleColors();
   // 单个工作簿只生成一个内容制作编号, 文件内仅保留一份 AIGC 隐式标识。
   private produceId: string = AigcMark.newProduceId();
+  // 本次构建是否写入 AI 生成标识(取构建开始时的开关快照); 默认关闭。
+  private aigcEnabled: boolean = false;
   // 用到的自定义格式 id 集合(去重, 声明 numFmts 用)
   private usedFormats: number[] = [];
 
   static buildXlsxBytes(workbook: XlsxWorkbook): Uint8Array {
     let b: XlsxBuilder = new XlsxBuilder();
+    b.aigcEnabled = AigcMark.isEnabled();
     b.wb = workbook;
     b.colors = XlsxStylePalette.of(workbook.style);
     return b.build();
@@ -49,8 +52,10 @@ export class XlsxBuilder {
     entries.push(XlsxBuilder.entryBytes('docProps/workbook.json', XlsxParser.toJson(this.wb)));
     entries.push(XlsxBuilder.entry('docProps/core.xml', this.coreXml()));
     entries.push(XlsxBuilder.entry('docProps/app.xml', this.appXml()));
-    entries.push(XlsxBuilder.entry('docProps/custom.xml',
-      AigcMark.customPropertiesXml(this.produceId)));
+    if (this.aigcEnabled) {
+      entries.push(XlsxBuilder.entry('docProps/custom.xml',
+        AigcMark.customPropertiesXml(this.produceId)));
+    }
     return ZipWriter.create(entries);
   }
 
@@ -87,7 +92,7 @@ export class XlsxBuilder {
     }
     ct += '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
       '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
-      AigcMark.customContentTypeOverride() +
+      (this.aigcEnabled ? AigcMark.customContentTypeOverride() : '') +
       '</Types>';
     return ct;
   }
@@ -98,7 +103,7 @@ export class XlsxBuilder {
       '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
       '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
       '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>' +
-      AigcMark.customRootRelationship('rId4') +
+      (this.aigcEnabled ? AigcMark.customRootRelationship('rId4') : '') +
       '</Relationships>';
   }
 
@@ -162,10 +167,12 @@ export class XlsxBuilder {
       r++;
     }
     sb += '</sheetData>';
-    // 显式标识: 打印/页面布局时页脚左下角显示 "AI生成"; 屏幕上的表格数据保持原样。
-    sb += '<headerFooter><oddFooter>&amp;L ' + AigcMark.LABEL + '</oddFooter>' +
-      '<evenFooter>&amp;L ' + AigcMark.LABEL + '</evenFooter>' +
-      '<firstFooter>&amp;L ' + AigcMark.LABEL + '</firstFooter></headerFooter>';
+    // 显式标识: 仅开关打开时在打印/页面布局页脚左下角显示 "AI生成"; 屏幕上的表格数据保持原样。
+    if (this.aigcEnabled) {
+      sb += '<headerFooter><oddFooter>&amp;L ' + AigcMark.LABEL + '</oddFooter>' +
+        '<evenFooter>&amp;L ' + AigcMark.LABEL + '</evenFooter>' +
+        '<firstFooter>&amp;L ' + AigcMark.LABEL + '</firstFooter></headerFooter>';
+    }
     sb += '</worksheet>';
     return sb;
   }

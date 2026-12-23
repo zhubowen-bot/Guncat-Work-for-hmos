@@ -23,7 +23,7 @@ ROOT = HERE.parents[1]
 # 快速门禁：按组并发，组内串行（共享产物的 test_motion / test_ppt_motion 放同组）。
 # 每组是 [(测试文件名, unittest 额外参数), ...]。
 FAST_GROUPS = [
-    [('test_ppt.py', []), ('test_docx.py', ['TestDocAPI'])],
+    [('test_aigc_switch.py', []), ('test_ppt.py', []), ('test_docx.py', ['TestDocAPI'])],
     [('test_motion.py', ['TestCatalog', 'TestAnimatedFactories', 'TestStaticFactories', 'TestPathAndDispatch']),
      ('test_ppt_motion.py', [])],
     [('test_integration.py', []),

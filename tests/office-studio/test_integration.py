@@ -8,6 +8,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / 'tooling' / 'python' / 'local-pkgs'))
 
+# 既有集成用例覆盖「AI生成标识」打开时的行为; 关闭态由 test_aigc_switch.py 覆盖。
+os.environ.setdefault('GUNCAT_AIGC_MARK', '1')
+
 from guncat_office import Deck, Doc, Workbook, get_theme
 from guncat_office.ppt import inspect_pptx
 from guncat_office.ppt_motion import validate_motion, read_animations

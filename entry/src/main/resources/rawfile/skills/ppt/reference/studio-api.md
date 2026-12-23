@@ -21,7 +21,7 @@ theme.f("display"); theme.f("body"); theme.f("mono"); theme.f("latin_display"); 
 
 ```python
 deck = Deck(title="演示标题", theme="editorial-ivory" | Theme, author="", autoplay=False,
-            hold_ms=1200, aigc=True, width=960, height=540)
+            hold_ms=1200, width=960, height=540)
 s = deck.slide(name="cover", transition=None | "fade" | "push" | "wipe" | "morph" | {...},
                transition_ms=800, auto_ms=0, notes="", notes_title="")
 deck.autoplay(default_transition="fade", hold_ms=1200)   # 也可构建前调用，为各页计算自动换片
@@ -33,7 +33,7 @@ report = deck.check()                 # 只做 QA，不写文件（结构与几�
 
 - transition 传字符串或字典，如 `{"effect":"morph","durationMs":850,"option":"byObject"}`、`{"effect":"push","durationMs":700}`；基础效果：fade/push/wipe/split/cover/wheel/cut 等。
 - notes 会写入 PowerPoint 备注（演讲者视图可见）；每页建议 3–5 句可照读的话或口径/来源。
-- Deck 默认 aigc=True：每页左下角自动加 7.5pt 低对比“AI生成”，并写 docProps/custom.xml 的 AIGC 属性。不要删除或遮挡它；如页脚区域特别设计，可保留标签但不遮内容。
+- AI 生成标识由应用设置「AI生成标识」统一控制（默认关闭）：不要手动传 aigc=True/False，也不要自行添加或删除标识。开关打开时 Deck 默认每页左下角加 7.5pt 低对比“AI生成”，并写 docProps/custom.xml 的 AIGC 属性（不要遮挡或删除）；关闭时产物不带任何显式或隐式标识。
 - Deck 自动播放：`autoplay=True` 时构建会按动画时间线 + hold_ms 为每页设置自动换片。若希望手动点击，保持 autoplay=False 并在关键动画上 trigger="click"。
 - **动画延迟语义**（重要）：`anim(target, effect='fade', trigger='after', delay=0, duration=500)` 中，`trigger='after'`（默认）在上一动画**结束**后 + delay 开始；`trigger='with'` 在上一动画**开始**时刻 + delay 同时开始；`trigger='click'` 开启新的点击幕，delay 从点击时刻起算。所以 `anim('sub','fade',delay=100)` 是接在上一动画之后 100ms，不是绝对时间轴；需要同屏错峰入场时，对后续元素用 `trigger='with'` + 递增 delay。`target` 可为返回的 ShapeRef、唯一 shape 名、shape id，或它们的列表。
 

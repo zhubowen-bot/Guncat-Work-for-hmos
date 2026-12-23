@@ -220,12 +220,25 @@ jobs:
           python validate.py gen/out_all.pptx gen/out_dark.pptx gen/out_outline.pptx gen/out_edit.pptx
           python deep-check.py
 
-      - name: AI 生成内容标识检查
+      - name: AI 生成内容标识检查（开关打开）
         run: |
           python tools/check-aigc-mark.py \
             test/docx-harness/gen/out_all.docx \
             test/xlsx-harness/gen/out_all.xlsx \
             test/pptx-harness/gen/out_all.pptx
+
+      - name: AI 生成内容标识检查（默认关闭, 产物不得带任何标识）
+        run: |
+          for f in \
+            test/docx-harness/gen/out_noaigc.docx \
+            test/xlsx-harness/gen/out_noaigc.xlsx \
+            test/pptx-harness/gen/out_noaigc.pptx; do
+            test -f "$f" || { echo "构建未产出关闭态产物 $f"; exit 1; }
+          done
+          python tools/check-aigc-mark.py --expect-off \
+            test/docx-harness/gen/out_noaigc.docx \
+            test/xlsx-harness/gen/out_noaigc.xlsx \
+            test/pptx-harness/gen/out_noaigc.pptx
 
       - name: Office Studio 引擎回归（PPT / Word / Excel / 动效）
         env:

@@ -58,6 +58,8 @@ class WorkPanelStats {
 @Component
 struct ChatPage {
   @State private vm: ChatViewModel = new ChatViewModel();
+  // 设置页「AI生成标识」开关(默认关闭): 关闭时朗读控制条等界面不显示 AI 角标
+  @StorageProp('aigcMarkEnabled') private aigcMarkEnabled: boolean = false;
   @StorageLink('sharedFileUris') @Watch('onSharedFileUrisChanged')
   private sharedFileUris: string = '';
   // 前后台状态(EntryAbility 写入): 后台期间不重建页面/不滚动态, 回前台补一次刷新
@@ -1031,8 +1033,10 @@ struct ChatPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .fontColor($r('app.color.text_primary'))
         .layoutWeight(1)
-        // 朗读的是 AI 生成文本; 控制条上同时给出显式提示。
-        AigcBadge()
+        // 朗读的是 AI 生成文本; 仅当「AI生成标识」打开时控制条上才显示显式提示。
+        if (this.aigcMarkEnabled) {
+          AigcBadge()
+        }
         Button() {
           Text('×')
             .fontSize(16)

@@ -6,6 +6,7 @@ import { XlsxBuilder } from './gen/XlsxBuilder.ts';
 import { XlsxParser, XlsxOps, MdToXlsx } from './gen/XlsxModel.ts';
 import { XlsxImporter } from './gen/XlsxImporter.ts';
 import { ZipWriter, ZipEntry } from './gen/ZipWriter.ts';
+import { AigcMark } from './gen/AigcMark.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -89,6 +90,17 @@ function expectThrowOps(name, wb, ops) {
 }
 
 async function main() {
+  // AI 生成标识默认关闭: 先构建关闭态产物, 再打开开关构建带标识的主产物。
+  if (AigcMark.isEnabled()) {
+    console.error('FAIL: AigcMark 默认应为关闭');
+    process.exitCode = 1;
+  }
+  const offWb = XlsxParser.parse(JSON.stringify({ title: '关闭标识', sheets: [{ name: '数据', headers: ['项目'], rows: [['普通内容']] }] }));
+  const offBytes = XlsxBuilder.buildXlsxBytes(offWb);
+  writeFileSync(join(here, 'gen', 'out_noaigc.xlsx'), offBytes);
+  console.log('built out_noaigc.xlsx (aigc off)', offBytes.length, 'bytes');
+  AigcMark.setEnabled(true);
+
   // ===== 1. 全功能工作簿 =====
   const wb1 = XlsxParser.parse(JSON.stringify(fullWb));
   const outAll = XlsxBuilder.buildXlsxBytes(wb1);

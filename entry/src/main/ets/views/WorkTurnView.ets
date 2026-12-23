@@ -25,6 +25,8 @@ class DiffRow {
 @Component
 export struct WorkTurnView {
   @ObjectLink message: Message;
+  // 设置页「AI生成标识」开关(默认关闭): 关闭时不显示任何 AI 角标
+  @StorageProp('aigcMarkEnabled') aigcMarkEnabled: boolean = false;
   @Prop @Watch('onStreamChanged') isStreaming: boolean = false;
   @Prop isLastAssistant: boolean = false;
   // 本轮是否会产出思考内容: 交互模式选「关闭」思考时为 false,
@@ -394,8 +396,8 @@ export struct WorkTurnView {
       if (this.isStreaming || this.message.content !== '') {
         Column() {
           this.buildTurnContent()
-          // AI 生成显式标识: 最终回复/历史正文末尾常驻, 尺寸压到 9fp 不抢正文。
-          if (!this.isStreaming && this.message.content !== '' &&
+          // AI 生成显式标识: 仅开关打开时在最终回复/历史正文末尾常驻, 尺寸压到 9fp 不抢正文。
+          if (this.aigcMarkEnabled && !this.isStreaming && this.message.content !== '' &&
             (this.isLastAssistant || this.section !== 'full')) {
             Row() {
               Blank()

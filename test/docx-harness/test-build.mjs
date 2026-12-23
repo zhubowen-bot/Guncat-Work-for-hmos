@@ -8,6 +8,7 @@ import { DocxImporter } from './gen/DocxImporter.ts';
 import { OmmlConverter } from './gen/OmmlConverter.ts';
 import { DocxAudit } from './gen/DocxAudit.ts';
 import { ZipWriter, ZipEntry } from './gen/ZipWriter.ts';
+import { AigcMark } from './gen/AigcMark.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const b64File = join(here, 'png.b64');
@@ -108,6 +109,18 @@ const editOps = [
 ];
 
 async function main() {
+  // AI 生成标识默认关闭: 先构建关闭态产物(供 check-aigc-mark.py --expect-off 校验),
+  // 再打开开关构建带标识的主产物(供默认的标记检查校验)。
+  if (AigcMark.isEnabled()) {
+    console.error('FAIL: AigcMark 默认应为关闭');
+    process.exitCode = 1;
+  }
+  const offDoc = await DocxBuilder.buildDocxBytes(
+    DocParser.parse(JSON.stringify({ title: '关闭标识', blocks: [{ type: 'paragraph', text: '普通正文，不含任何标识。' }] })), resolver);
+  writeFileSync(join(here, 'gen', 'out_noaigc.docx'), offDoc);
+  console.log('built out_noaigc.docx (aigc off)', offDoc.length, 'bytes');
+  AigcMark.setEnabled(true);
+
   // ===== 1. 全类型文档(含封面/目录/图片/表格/代码/公式) =====
   const doc1 = DocParser.parse(JSON.stringify(fullDoc));
   const outAll = await DocxBuilder.buildDocxBytes(doc1, resolver);

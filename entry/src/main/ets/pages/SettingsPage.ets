@@ -75,6 +75,8 @@ struct SettingsPage {
 
   // 声音: 与聊天页右上角开关共用 VM.autoReadEnabled, 两边同步
   @State private autoReadEnabled: boolean = false;
+  // AI 生成标识总开关(与 VM.aigcMarkEnabled 同步; 默认关闭)
+  @State private aigcMarkEnabled: boolean = false;
   // 能力调度: 当前交互模式档位 id(与 VM.interactiveTier 同步; 详情页切换后立即生效)
   @State private interactiveTier: string = InteractiveTiers.DEFAULT_ID;
   // 个性化指令条目快照(VM 内部数组不受本页状态观察, 进入本页与从编辑页返回时重新取一份)
@@ -157,6 +159,18 @@ struct SettingsPage {
     return '本机设备';
   }
 
+  // 「AI生成标识」开关: 立即写入 VM(界面角标/Python 配置/Preferences 由 VM 统一同步)
+  private toggleAigcMark(enabled: boolean): void {
+    if (enabled === this.aigcMarkEnabled) {
+      return;
+    }
+    this.aigcMarkEnabled = enabled;
+    let vm: ChatViewModel | null = this.vm;
+    if (vm !== null) {
+      vm.setAigcMarkEnabled(enabled).catch((): void => {});
+    }
+  }
+
   // 与聊天页右上角开关共用 VM.autoReadEnabled: 任意一侧修改, 另一侧跟随
   private toggleAutoRead(enabled: boolean): void {
     this.autoReadEnabled = enabled;
@@ -207,6 +221,7 @@ struct SettingsPage {
     this.searchMaxResults = this.searchDraft.maxResults.toString();
 
     this.autoReadEnabled = vm.autoReadEnabled;
+    this.aigcMarkEnabled = vm.aigcMarkEnabled;
     this.interactiveTier = vm.interactiveTier;
   }
 
@@ -527,6 +542,11 @@ struct SettingsPage {
               .strokeWidth(0.5)
               .color($r('app.color.divider'))
               .margin({ left: 56 })
+            this.buildAigcMarkRow()
+            Divider()
+              .strokeWidth(0.5)
+              .color($r('app.color.divider'))
+              .margin({ left: 56 })
             this.buildOptionRow($r('sys.symbol.doc_text'), '合规与许可',
               'AI 生成内容标识 · 第三方组件与许可', (): void => {
                 router.pushUrl({ url: 'pages/LegalPage' }).catch((): void => {});
@@ -561,6 +581,49 @@ struct SettingsPage {
       .width('100%')
       .padding({ left: 4 })
       .margin({ top: 12, bottom: 8 })
+  }
+
+  // 设置首页「系统 → AI生成标识」开关行(默认关闭)
+  @Builder
+  private buildAigcMarkRow() {
+    Row() {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.wand_and_stars'))
+          .fontSize(23)
+          .fontColor([$r('app.color.brand')])
+      }
+      .width(28)
+      .height(40)
+      .backgroundColor(Color.Transparent)
+
+      Column() {
+        Text('AI生成标识')
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .width('100%')
+        Text(this.aigcMarkEnabled ?
+          '已开启：界面、复制文本与生成的图片、文档等带 AI 生成标识' :
+          '已关闭：界面不显示提示，生成的图片、文档等不带 AI 生成标识')
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+          .lineHeight(17)
+          .margin({ top: 4 })
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+      .margin({ left: 14 })
+
+      Toggle({ type: ToggleType.Switch, isOn: this.aigcMarkEnabled })
+        .selectedColor($r('app.color.brand'))
+        .onChange((enabled: boolean) => {
+          this.toggleAigcMark(enabled);
+        })
+    }
+    .width('100%')
+    .padding({ left: 14, right: 16, top: 14, bottom: 14 })
+    .alignItems(VerticalAlign.Center)
   }
 
   @Builder

@@ -16,6 +16,18 @@
 // 这里的 "生成合成服务提供者" 取应用名与包名, 用于标明内容由本应用侧的
 // AI 能力产出/整理, 不冒充模型服务商。
 export class AigcMark {
+  // 运行期总开关: 默认关闭。设置页「AI生成标识」打开后才写入任何显式/隐式标识;
+  // 关闭时所有 stamp 方法原样返回, 各导出器也不写入 AIGC 元数据/页脚/ZIP 说明文件。
+  private static enabled: boolean = false;
+
+  static isEnabled(): boolean {
+    return AigcMark.enabled;
+  }
+
+  static setEnabled(enabled: boolean): void {
+    AigcMark.enabled = enabled;
+  }
+
   static readonly LABEL: string = 'AI生成';
   static readonly NOTICE: string = '本内容由人工智能生成，请仔细甄别。';
   static readonly PRODUCER: string = 'Guncat Work';
@@ -109,7 +121,7 @@ export class AigcMark {
 
   // 纯文本末尾追加显式标识(用于复制/纯文本导出)。
   static stampPlainText(text: string): string {
-    if (text.trim() === '' || AigcMark.hasTrailingMark(text)) {
+    if (!AigcMark.isEnabled() || text.trim() === '' || AigcMark.hasTrailingMark(text)) {
       return text;
     }
     return text.replace(/\s+$/, '') + '\n\n' + AigcMark.LABEL;
@@ -117,7 +129,7 @@ export class AigcMark {
 
   // Markdown 末尾追加引用式显式标识(用于复制 MD / Markdown 导出)。
   static stampMarkdown(text: string): string {
-    if (text.trim() === '' || AigcMark.hasTrailingMark(text)) {
+    if (!AigcMark.isEnabled() || text.trim() === '' || AigcMark.hasTrailingMark(text)) {
       return text;
     }
     return text.replace(/\s+$/, '') + '\n\n> ' + AigcMark.LABEL;
@@ -125,7 +137,7 @@ export class AigcMark {
 
   // HTML 末尾追加一个不抢版面的小角标(用于分享/打包导出副本)。
   static stampHtml(text: string): string {
-    if (text.trim() === '' || AigcMark.hasTrailingMark(text)) {
+    if (!AigcMark.isEnabled() || text.trim() === '' || AigcMark.hasTrailingMark(text)) {
       return text;
     }
     let footer: string = '<footer style="margin:16px 0;text-align:right;font:12px/1.5 sans-serif;' +
@@ -225,7 +237,7 @@ export class AigcMark {
   // 在根元素后插入 AIGC 元数据, 在右下角加一行 "AI生成"。
   // 字号按规范取最短边的 5%, 同时设 12px 下限, 避免小图不可辨。
   static stampSvg(svg: string, produceId: string): string {
-    if (svg.indexOf('id="' + AigcMark.SVG_META_ID + '"') >= 0) {
+    if (!AigcMark.isEnabled() || svg.indexOf('id="' + AigcMark.SVG_META_ID + '"') >= 0) {
       return svg;
     }
     let lower: string = svg.toLowerCase();
@@ -308,6 +320,9 @@ export class AigcMark {
   // 在 PNG 的 IHDR 之后插入 tEXt 块(AIGC 关键字 + 附录 E JSON)。
   // 不是 PNG 或已存在 AIGC 块时原样返回, 不破坏图片。
   static stampPng(data: Uint8Array, produceId: string): Uint8Array {
+    if (!AigcMark.isEnabled()) {
+      return data;
+    }
     if (data.length < 33 || data[0] !== 0x89 || data[1] !== 0x50 ||
       data[2] !== 0x4E || data[3] !== 0x47) {
       return data;
