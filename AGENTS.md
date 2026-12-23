@@ -34,16 +34,19 @@
 1. 实现改动。
 2. 同步受影响的文档（见 §5）。
 3. 更新 `CHANGELOG.md`（见 §4）。只写用户可见的产品变化；纯文档、注释、测试、构建脚本改动不写。
-4. 用本机 DevEco Studio 跑 HAP 构建（见 §6）。**构建不通过不提交。**
+4. 仅当改动涉及应用底层代码时，用本机 DevEco Studio 跑 HAP 构建（见 §6）。**构建不通过不提交。**
 5. 跑与改动相关的检查（单元测试、`tsc`、文档链接检查等）。
 6. `git diff` 自查：有没有调试代码、生成物、无关格式化、错别字。
 7. 提交 git（见 §7）。一个任务至少留下一个可回滚的提交。
-8. 汇报：改了什么、构建结果、提交哈希、版本号是否变化、还有哪些没验证。
+8. 汇报：改了什么、构建结果（按 §6 跳过构建的说明原因）、提交哈希、版本号是否变化、还有哪些没验证。
 
 只读排查、没有产生文件改动的任务，不需要为了“必须提交”造一个空提交。
 
-纯文档改动（只改 Markdown、注释，不涉及应用代码、资源和构建配置）跳过第 4、5 步的
-HAP 构建与相关检查，其余步骤照常执行。
+改动与应用底层代码无关时跳过第 4 步的 HAP 构建：文档、注释、CI / 工作流、构建辅助脚本、
+`tooling/` 脚本、测试与 harness、图片 / 图标 / 截图、颜色 / 样式 / 间距 / 圆角 / 文案 / 提示词 /
+玩转应用页面，以及在 `.ets` 里仅替换颜色值、字号、文案等无害字面量且没有新增应用逻辑的改动。
+不要为了保险或交差顺手跑一次 HAP 构建。第 5 步只跑与改动相关的检查（如改单测跑单测、改文档
+跑 docs-check）；纯文档改动可跳过检查。其余步骤照常执行。
 
 ---
 
@@ -214,8 +217,24 @@ README 是项目的门面，不是实现说明或验收清单。新增功能时�
 
 ## 6. HAP 构建
 
-CI 不装 DevEco Studio，真实 ArkTS 编译和 HAP 打包必须在本地完成。每次任务只要产生文件改动，
-提交前都要跑一次；纯文档改动（只改 Markdown、注释）不需要跑构建和检查。
+CI 不装 DevEco Studio，真实 ArkTS 编译和 HAP 打包必须在本地完成。**只有改动涉及应用底层代码
+（ArkTS 实质逻辑、ArkUI 组件结构与状态、资源引用、原生层、随包库、Python 运行库、应用构建
+配置等）时才需要跑，构建不通过不提交。**
+
+### 不需要跑 HAP 构建的改动
+
+以下改动与应用编译、运行行为无关，**不要**运行 HAP 构建：
+
+- 文档、注释、README、CHANGELOG、AGENTS.md / CONTRIBUTING.md、`docs/`、提示词与技能文档、
+  「玩转应用」页面；
+- `.github/workflows/**` 等 CI 配置、`tooling/**`、`tools/**` 辅助脚本；
+- `test/**` 下的测试、harness、离线验证脚本与期望数据；
+- 图片、图标、截图等静态资源；
+- 颜色、字号、间距、圆角、样式、文案等纯视觉或文字微调；即使文件是 `.ets`，只要只是替换
+  无害的字面量 / 常量、没有新增或修改应用逻辑，也不算应用底层代码。
+
+怀疑改动可能影响应用编译或运行行为时，读代码确认；确认无关就跳过构建，不要把“每次都跑一遍”
+当成流程正确。提交前仍按改动性质跑相关检查。
 
 ### 命令
 
@@ -253,6 +272,27 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
   签名配置生效时以实际输出为准。
 - 失败就修，修完重跑；不要在失败状态下提交，也不要把“之前构建过”当成这次通过。
 - 本机确实没有 DevEco Studio 时，明确说明哪一步没跑、为什么；不要伪造构建结果。
+
+### worktree 首次构建：本机依赖与缓存
+
+在 `.tmp/worktrees/<topic>` 里直接跑 `tools/build-check.ps1` 常见失败不是代码问题，而是 worktree
+缺少被 `.gitignore` 忽略的本机文件或缓存。按报错补齐下面几项；它们都只留在本机，不要提交：
+
+1. **根目录 `build-profile.json5`**：本机签名配置，来自 `build-profile.json5.example`。worktree
+   没有就从主目录复制一份到 worktree 根目录。缺失时报
+   `Cannot find project build file build-profile.json5`。
+2. **根目录 `oh_modules/` 与 `entry/oh_modules/`**：`ohpm install` 生成的本机依赖，主目录已有就
+   复制到 worktree 对应位置。
+3. **hvigor 工具链缓存**：hvigor 按 `sha256("<项目根目录绝对路径>:<hvigor 版本>")` 的前 32 位在
+   `~/.hvigor/project_caches/<hash>/workspace` 查找工具链，worktree 路径不同会算出新 hash，因此
+   缓存缺失。可新建该目录下的 `workspace/node_modules/@ohos/`，把 `hvigor`、
+   `hvigor-ohos-plugin` 做成指向 DevEco Studio 的 Junction（分别是
+   `C:\Program Files\Huawei\DevEco Studio\tools\hvigor\hvigor` 与 `...\hvigor-ohos-plugin`）；
+   hvigor 版本从 DevEco 的 `tools/hvigor/hvigor/package.json` 读取。缺失时报
+   `Cannot find module '@ohos/hvigor-ohos-plugin'`。**这两个目录必须保持 Junction，不要复制成
+   实体目录**，否则会加载两份 hvigor 实例，报 `The root node is not yet available for build`。
+
+主目录能构建不代表新 worktree 能构建，因为 hvigor 缓存按项目根路径隔离。
 
 ---
 
@@ -422,7 +462,7 @@ chore(release): 同步 7.3.0 版本号与发布说明
 - 版本号：不改。
 - `CHANGELOG.md`：有用户可见变化才记在 `## 未发布`；纯文档、流程改动不写。
 - 是否发布：否。
-- HAP 构建、文档同步、git 提交：默认执行。
+- 文档同步、git 提交：默认执行；HAP 构建按 §6 判断，仅涉及应用底层代码时执行。
 
 模板全文：
 
@@ -473,7 +513,8 @@ chore(release): 同步 7.3.0 版本号与发布说明
 - [ ] 行为已实现，相关测试 / 检查通过。
 - [ ] 受影响的文档已同步，`docs-check` 无坏链（纯文档改动可跳过）。
 - [ ] 用户可见变化已写入 `CHANGELOG.md`；没有自行升版本。
-- [ ] 本机 HAP 构建通过（`BUILD SUCCESSFUL`；纯文档改动可跳过）。
+- [ ] 涉及应用底层代码时本机 HAP 构建通过（`BUILD SUCCESSFUL`）；纯文档、测试、CI、图片、
+      样式等非应用底层改动按 §6 跳过。
 - [ ] 只提交了本次相关文件，提交信息符合约定。
 - [ ] 汇报中包含提交哈希、构建结果、版本号状态和未验证项。
 
