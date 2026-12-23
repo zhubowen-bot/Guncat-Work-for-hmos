@@ -102,14 +102,14 @@ entry/src/main/resources/rawfile/
 ├── agents.json + *_prompt*.md      # 聊天智能体定义与提示词
 └── skills/                         # 工作模式技能（5 主 Skill + 7 格式分支顶层直连，25 分支位于主 Skill 子目录；见「3.3 技能系统」）
     ├── ppt/
-    │   ├── SKILL.md                # PPT 技能正文（工作流/速查/自检清单）
-    │   └── reference/              # deck-dsl.md / design-guide.md / themes.md / troubleshooting.md / deck-blueprints.md / visual-components.md / style-guidelines.md
+    │   ├── SKILL.md                # PPT 工坊（Office Studio v4：场景图 API/工作流/设计/动效/交付）
+    │   └── reference/              # studio-api.md / art-direction.md / motion.md / qa-and-delivery.md
     ├── docx/
-    │   ├── SKILL.md                # Word 技能正文（新建/编辑工作流/块速查/排版规则/自检清单）
-    │   └── reference/              # doc-dsl.md / design-guide.md / troubleshooting.md / document-blueprints.md / professional-docs.md / chatgpt-design-presets.md
+    │   ├── SKILL.md                # Word 工坊（Office Studio v4：Doc API/排版/文体/验收）
+    │   └── reference/              # studio-api.md / typography-and-layout.md / playbooks.md / qa-and-delivery.md
     ├── xlsx/
-    │   ├── SKILL.md                # Excel 技能正文（新建/编辑工作流/公式优先/速查/自检清单）
-    │   └── reference/              # workbook-dsl.md / format-guide.md / troubleshooting.md / report-blueprints.md / analysis-playbook.md
+    │   ├── SKILL.md                # Excel 工坊（Office Studio v4：Workbook API/设计建模/分析看板/验收）
+    │   └── reference/              # studio-api.md / design-and-modeling.md / analysis-and-dashboards.md / qa-and-delivery.md
     ├── data/
     │   ├── SKILL.md                # 数据管道技能（transform_file ops/表达式语法/数据质量/清洗提取互转配方）
     │   └── reference/              # data-pipeline.md / data-quality.md / recipes.md

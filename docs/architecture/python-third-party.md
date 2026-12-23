@@ -330,3 +330,20 @@ pypdf / markdown / tabulate / tqdm / packaging / six。
 
 C 扩展：`_ssl`/`_hashlib`（OpenSSL 3）、`_sqlite3`、`_bz2`、`_lzma`、`zlib`、`_json`、
 `_csv`、`math`、`struct`、`array` 等 56 个（见 `entry/libs/arm64-v8a/*.cpython-312-*.so`）。
+
+## 4. 本项目随包设计引擎：`guncat_office`（Office Studio v4，2026-12）
+
+纯 Python 包，源码在 [`tooling/python/local-pkgs/guncat_office/`](../../tooling/python/local-pkgs/guncat_office/)，
+随包进 `rawfile/python/site-packages.zip`（不放 extras，不含数据文件；依赖已有的 python-pptx / python-docx /
+openpyxl / XlsxWriter / Pillow / lxml / numpy）。功能：
+
+- `core.py`：13 套主题、颜色/对比度、字体解析与中文折行测量、图片处理、联系表、AIGC 盖章、QA 书写；
+- `ppt.py` + `icons.py` + `ppt_preview.py`：原生 PPT 场景图、70 个线性图标、Pillow 预览；
+- `ppt_motion.py` + `motion.py`：原生 OOXML 动画/转场编译器（MIT 参考，见 `THIRD_PARTY_NOTICES.md`）、程序化动态 GIF/纹理；
+- `docx.py` + `docx_preview.py`：真实 Word 样式/域/分节/表格/图表 + 近似分页预览；
+- `xlsx.py` + `xlsx_formula.py`：XlsxWriter 原生工作簿、公式/缓存/条件格式/验证/图表/预览/QA。
+
+同步命令：`python3 tooling/python/sync-local-pkgs.py`（幂等更新 zip；`--check` 校验）；
+`tooling/python/vendor-pure.sh` 重新 vendor 时也会把 `local-pkgs/*/` 打包进去。主机测试：
+`PYTHONPATH="tooling/python/local-pkgs:<主机依赖>" python3 tests/office-studio/test_*.py`。
+更完整架构与边界见 [Office Studio](office-studio.md)。

@@ -54,6 +54,8 @@ libs 里的 `.py`，所以 `.py` 必须在 extras 或 zip 里）。
 改动 `rawfile/python` 下任何文件后**必须**改 `Constants.WORK_PY_RUNTIME_REV`，
 否则老用户不会重新解压，仍用旧文件（典型症状：新加的库 import 不到）。
 
+**Office Studio v4（`guncat_office`）**：源码在 `tooling/python/local-pkgs/guncat_office/`，随包在 `site-packages.zip`。改完源码后运行 `python3 tooling/python/sync-local-pkgs.py` 同步 zip，并用 `python3 tooling/python/sync-local-pkgs.py --check` 校验；重新 vendor 时 `vendor-pure.sh` 也会打包 `local-pkgs/*/`。该改动已递增 `WORK_PY_RUNTIME_REV`。验证：`PYTHONPATH="tooling/python/local-pkgs:<主机依赖>" python3 tests/office-studio/test_ppt.py`（及 docx/xlsx/ppt_motion/motion）；主机依赖见 `docs/architecture/office-studio.md`。
+
 ## 3. 文档与许可
 
 - 新增库 → 更新 `docs/architecture/python-third-party.md` 的「已验证可用」与

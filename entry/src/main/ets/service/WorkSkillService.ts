@@ -54,97 +54,74 @@ export class WorkSkillService {
     let ppt: SkillInfo = new SkillInfo();
     ppt.id = 'ppt';
     ppt.name = 'PPT 制作与编辑';
-    ppt.description = '制作/修改/美化演示文稿(.pptx)时加载，V3 全量加载所有 reference：Deck JSON 完整语法(13 种版式/图表/表格/图片/备注/背景装饰)、' +
-      '8 套主题 + themeOverride 多色混搭、视觉风格目录(科技/古风/简约/杂志/商务/学术/路演)与每页内容配图(流程图/时间轴/架构图/插画/信息图)、设计规范、内容纪律与自检报告。' +
-      '任何 write_pptx / read_ppt / edit_ppt 任务开始前先 load_skill("ppt") 全量加载；新建 PPT 前须 ask_user_question 前置提问；默认 20 页以上；每页装饰 + 内容配图；交付前写 ppt_qa_report.md。';
-    let f1: SkillFileInfo = new SkillFileInfo();
-    f1.file = 'reference/deck-dsl.md';
-    f1.desc = 'Deck JSON 完整字段定义与示例';
-    let f2: SkillFileInfo = new SkillFileInfo();
-    f2.file = 'reference/design-guide.md';
-    f2.desc = '页面设计规范与场景建议';
-    let f3: SkillFileInfo = new SkillFileInfo();
-    f3.file = 'reference/themes.md';
-    f3.desc = '主题预设清单与自定义主题';
-    let f4: SkillFileInfo = new SkillFileInfo();
-    f4.file = 'reference/troubleshooting.md';
-    f4.desc = '常见问题排查（症状→修复）';
-    let f5: SkillFileInfo = new SkillFileInfo();
-    f5.file = 'reference/deck-blueprints.md';
-    f5.desc = '常见演示文稿蓝图：经营复盘/商业计划/技术分享/培训/路演页面节奏';
-    let f6: SkillFileInfo = new SkillFileInfo();
-    f6.file = 'reference/visual-components.md';
-    f6.desc = 'PPT 视觉组件目录：指标区/对比/SWOT/雷达/漏斗/甘特/时间线/飞轮/分层架构';
-    let f7: SkillFileInfo = new SkillFileInfo();
-    f7.file = 'reference/style-guidelines.md';
-    f7.desc = 'ChatGPT 演示文稿风格指南：沟通任务/叙事弧/文案/构图纪律/字号下限';
-    let f8: SkillFileInfo = new SkillFileInfo();
-    f8.file = 'reference/visual-styles.md';
-    f8.desc = '视觉风格目录与装饰配方：科技/古风/简约/杂志/商务/学术/路演 + 纹理/勾边/花色 SVG 骨架';
-    ppt.files.push(f1);
-    ppt.files.push(f2);
-    ppt.files.push(f3);
-    ppt.files.push(f4);
-    ppt.files.push(f5);
-    ppt.files.push(f6);
-    ppt.files.push(f7);
-    ppt.files.push(f8);
+    ppt.description = '制作/修改/美化演示文稿(.pptx)时加载：Office Studio v4。用 run_python 或 shell 写 Python ' +
+      '构建脚本，调用随包 guncat_office 生成原生可编辑的高端 PPT——自由构图、主题色板、字体层级、矢量图表、图标、图片与程序化动' +
+      '态素材；支持原生入场/强调/退场动画、Morph 平滑切换、自动播放与动态 GIF 分层。正式交付默认走此路径；write_pptx/rea' +
+      'd_ppt/edit_ppt 只是旧版 Deck JSON 基础工具。';
+    let p1: SkillFileInfo = new SkillFileInfo();
+    p1.file = 'reference/studio-api.md';
+    p1.desc = 'Deck/Slide 场景图 API、主题、图表、图标、构建/预览/QA 与完整示例';
+    let p2: SkillFileInfo = new SkillFileInfo();
+    p2.file = 'reference/art-direction.md';
+    p2.desc = '叙事、视觉指纹、配色/字体/构图、数据可视化与反 AI 模板化规范';
+    let p3: SkillFileInfo = new SkillFileInfo();
+    p3.file = 'reference/motion.md';
+    p3.desc = '原生动画时间线、Morph 规则、自动播放、GIF 动态分层与兼容性坑位';
+    let p4: SkillFileInfo = new SkillFileInfo();
+    p4.file = 'reference/qa-and-delivery.md';
+    p4.desc = '预览验收、自检清单、交付/编辑/旧工具边界与汇报要求';
+    ppt.files.push(p1);
+    ppt.files.push(p2);
+    ppt.files.push(p3);
+    ppt.files.push(p4);
     list.push(ppt);
     let docx: SkillInfo = new SkillInfo();
     docx.id = 'docx';
     docx.name = 'Word 文档制作与编辑';
-    docx.description = '制作/修改 Word 文档(.docx)时加载，V3 全量加载所有 reference：Doc JSON 完整语法(封面/目录/分级标题/正文/列表/表格/图片/引用/代码块)、' +
-      '三种样式预设、中文排版规范、文档形态选型与表格门禁、专业文书规范、自检报告。任何 write_docx / read_docx / edit_docx 任务开始前先 load_skill("docx") 全量加载；新建文档前须 ask_user_question 前置提问；交付前写 docx_qa_report.md。';
+    docx.description = '制作/修改/美化 Word 文档(.docx)时加载：Office Studio v4。用 run_python 或 shell 写 Pyt' +
+      'hon 构建脚本，调用随包 guncat_office.docx 生成可编辑的高端文档——主题字体、封面、目录域、分节与页眉页脚、统计卡、三' +
+      '线表、图表、引语、提示框、图片题注、中文排版与预览/QA。正式交付默认走此路径；write_docx/read_docx/edit_docx' +
+      ' 只是旧版 Doc JSON 基础工具。';
     let d1: SkillFileInfo = new SkillFileInfo();
-    d1.file = 'reference/doc-dsl.md';
-    d1.desc = 'Doc JSON 完整字段定义与示例';
+    d1.file = 'reference/studio-api.md';
+    d1.desc = 'Doc API、主题、块级方法、构建/预览/QA 与完整示例';
     let d2: SkillFileInfo = new SkillFileInfo();
-    d2.file = 'reference/design-guide.md';
-    d2.desc = '中文文档排版规范与场景建议';
+    d2.file = 'reference/typography-and-layout.md';
+    d2.desc = '中文排版、字体/色彩/网格、封面、表格、图表、图片与反模板化规范';
     let d3: SkillFileInfo = new SkillFileInfo();
-    d3.file = 'reference/troubleshooting.md';
-    d3.desc = '常见问题排查（症状→修复）';
+    d3.file = 'reference/playbooks.md';
+    d3.desc = '报告/白皮书/方案/备忘录/公文/简历/学术等文体的结构与设计选择';
     let d4: SkillFileInfo = new SkillFileInfo();
-    d4.file = 'reference/document-blueprints.md';
-    d4.desc = '常见 Word 文档蓝图：商务报告/方案/纪要/论文/操作手册结构';
-    let d5: SkillFileInfo = new SkillFileInfo();
-    d5.file = 'reference/professional-docs.md';
-    d5.desc = '专业文书规范：公文/合同/研究报告/新闻稿/技术交底书结构与 Doc JSON 建议';
-    let d6: SkillFileInfo = new SkillFileInfo();
-    d6.file = 'reference/chatgpt-design-presets.md';
-    d6.desc = 'ChatGPT 官方文档设计预设：memo/RFI/提案/决策备忘/指南的 token 级排版参考';
+    d4.file = 'reference/qa-and-delivery.md';
+    d4.desc = '回读校验、域/分页限制、预览验收、交付与旧工具边界';
     docx.files.push(d1);
     docx.files.push(d2);
     docx.files.push(d3);
     docx.files.push(d4);
-    docx.files.push(d5);
-    docx.files.push(d6);
     list.push(docx);
     let xlsx: SkillInfo = new SkillInfo();
     xlsx.id = 'xlsx';
     xlsx.name = 'Excel 表格制作与编辑';
-    xlsx.description = '制作/修改/分析 Excel 表格(.xlsx)时加载，V3 全量加载所有 reference：Workbook JSON 完整语法(多工作表/表头/公式/数字格式/列宽/冻结窗格)、' +
-      '表格规范(公式优先/数字格式矩阵/负数与零值显示/假设区与模型区分离)、数据分析与报表交付链路、编辑完整性规则与自检报告。任何 write_xlsx / read_xlsx / edit_xlsx 任务开始前先 load_skill("xlsx") 全量加载；新建工作簿前须 ask_user_question 前置提问；交付前写 xlsx_qa_report.md。';
+    xlsx.description = '制作/修改/美化 Excel 工作簿(.xlsx)时加载：Office Studio v4。用 run_python 或 shell 写 P' +
+      'ython 构建脚本，调用随包 guncat_office.xlsx 生成可编辑的设计级工作簿——主题化标题/KPI 看板、原生图表、条件格' +
+      '式、数据验证、公式与缓存值、财务模型、打印与预览/QA。正式交付默认走此路径；write_xlsx/read_xlsx/edit_xlsx ' +
+      '只是旧版 Workbook JSON 基础工具。';
     let x1: SkillFileInfo = new SkillFileInfo();
-    x1.file = 'reference/workbook-dsl.md';
-    x1.desc = 'Workbook JSON 完整字段定义与示例';
+    x1.file = 'reference/studio-api.md';
+    x1.desc = 'Workbook/Sheet API、主题、KPI/表格/图表/公式、构建/预览/QA 与完整示例';
     let x2: SkillFileInfo = new SkillFileInfo();
-    x2.file = 'reference/format-guide.md';
-    x2.desc = '表格规范: 公式优先/数字格式/财务配色/编辑完整性';
+    x2.file = 'reference/design-and-modeling.md';
+    x2.desc = '版式/色彩/数字格式、表格规范、公式与财务建模、条件格式与校验';
     let x3: SkillFileInfo = new SkillFileInfo();
-    x3.file = 'reference/troubleshooting.md';
-    x3.desc = '常见问题排查（症状→修复）';
+    x3.file = 'reference/analysis-and-dashboards.md';
+    x3.desc = '数据分析链路、看板/图表选择、来源与口径、结论呈现';
     let x4: SkillFileInfo = new SkillFileInfo();
-    x4.file = 'reference/report-blueprints.md';
-    x4.desc = '常见 Excel 报表蓝图：经营月报/预算/财务模型/明细汇总/任务跟踪/台账';
-    let x5: SkillFileInfo = new SkillFileInfo();
-    x5.file = 'reference/analysis-playbook.md';
-    x5.desc = '数据分析玩法：趋势/对比/构成/异常归因/敏感性/口径审计';
+    x4.file = 'reference/qa-and-delivery.md';
+    x4.desc = '公式/格式/版式自检、重算限制、预览验收、交付与旧工具边界';
     xlsx.files.push(x1);
     xlsx.files.push(x2);
     xlsx.files.push(x3);
     xlsx.files.push(x4);
-    xlsx.files.push(x5);
     list.push(xlsx);
     let svg: SkillInfo = new SkillInfo();
     svg.id = 'svg';
@@ -1013,10 +990,8 @@ export class WorkSkillService {
     if (target === '') {
       target = 'SKILL.md';
     }
-    // V3: 核心办公技能 load_skill(name) 必须全量返回 SKILL.md + 全部 reference，禁止按需挑读。
-    if ((skill.id === 'ppt' || skill.id === 'docx' || skill.id === 'xlsx') && target === 'SKILL.md') {
-      return await WorkSkillService.loadBundle(context, skill);
-    }
+    // 技能按需渐进加载：省略 file 只返回 SKILL.md（正文控制在工具结果上限内），
+    // 需要深入时由模型显式 load_skill(name, file) 逐份加载 reference，避免一次返回被截断。
     let allowed: boolean = target === 'SKILL.md';
     for (let i: number = 0; i < skill.files.length; i++) {
       if (skill.files[i].file === target) {
@@ -1050,34 +1025,5 @@ export class WorkSkillService {
     }
   }
 
-  // V3 全量 bundle：一次返回 SKILL.md + 全部 reference（ppt/docx/xlsx），避免 agent 按需挑读。
-  private static async loadBundle(context: common.UIAbilityContext, skill: SkillMeta): Promise<string> {
-    let parts: string[] = [];
-    let files: string[] = ['SKILL.md'];
-    for (let i: number = 0; i < skill.files.length; i++) {
-      files.push(skill.files[i].file);
-    }
-    let dir: string = WorkSkillService.skillPath(skill.id);
-    for (let i: number = 0; i < files.length; i++) {
-      let target: string = files[i];
-      let rawPath: string = 'skills/' + (dir.length > 0 ? dir : skill.id) + '/' + target;
-      try {
-        let raw: Uint8Array = await context.resourceManager.getRawFileContent(rawPath);
-        let decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
-        let text: string = decoder.decodeToString(raw, { stream: false });
-        if (text.trim() === '') {
-          return 'ERROR: 技能文件为空: ' + rawPath;
-        }
-        parts.push('【技能 ' + skill.id + ' · ' + target + '】\n' + text);
-      } catch (e) {
-        let msg: string = e instanceof Error ? (e as Error).message : String(e);
-        return 'ERROR: 技能文件加载失败(' + msg + '): ' + rawPath;
-      }
-    }
-    let bundle: string = parts.join('\n\n');
-    if (bundle.length > Constants.WORK_SKILL_BUNDLE_MAX_CHARS) {
-      bundle = bundle.substring(0, Constants.WORK_SKILL_BUNDLE_MAX_CHARS) + '\n...(过长已截断)';
-    }
-    return bundle;
-  }
+
 }

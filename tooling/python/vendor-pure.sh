@@ -155,6 +155,15 @@ if [ -d "$HERE/local-pkgs" ]; then
     esac
     cp -f "$f" "$STAGE/" 2>/dev/null || true
   done
+  # 本地工具包（guncat_office：Office Studio v4 的 PPT/Word/Excel 设计引擎）
+  for d in "$HERE"/local-pkgs/*/; do
+    [ -d "$d" ] || continue
+    name="$(basename "$d")"
+    case "$name" in __pycache__) continue ;; esac
+    rm -rf "$STAGE/$name"
+    cp -r "$d" "$STAGE/$name"
+    find "$STAGE/$name" -type d -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
+  done
 fi
 
 # 带"真实数据文件"的包不能留在 zip 里: 它们用 os.path 定位模板/证书, zipimport 下拿不到路径。

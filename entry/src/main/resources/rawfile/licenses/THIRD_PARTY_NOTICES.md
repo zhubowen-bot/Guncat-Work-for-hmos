@@ -302,6 +302,49 @@ OpenSSL 以 Apache-2.0 分发；许可原文见
 
 ---
 
+## 2.6 Office Studio v4（`guncat_office`）参考与许可
+
+`guncat_office` 为本项目原创实现的随包纯 Python 设计引擎（Apache-2.0-NC，见 `LICENSE`）。其中 PPT 原生动画 OOXML 编译器（`ppt_motion.py`）在实现上参考并改写了以下 MIT 许可项目的代码/结构；电影感动画与排版方法参考了第二项的公开文档（未直接复制代码）。原许可与版权声明如下：
+
+### player462/dsh-pptx-animation（MIT）
+
+- 来源：https://github.com/player462/dsh-pptx-animation
+- 参考文件：`scripts/pptx_anim_compiler.py`、`PITFALLS.md`
+- Copyright (c) 2026 YG
+
+```text
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+### Cennyk-learner/ppt-cinematic-animation（MIT）
+
+- 来源：https://github.com/Cennyk-learner/ppt-cinematic-animation
+- 参考：SKILL.md、references/{taste,motion,pipeline,pitfalls,typography}.md 的电影感动画/审美/排印方法论（原创改写，未拷贝代码）。
+- Copyright (c) 2026 Cennyk-learner
+- 许可同 MIT 文本（Copyright 年份与持有人如上行；其余条款与上段 MIT 文本相同）。
+
+### 参考归档中的技能方法论
+
+本机 `doubao-workbuddy-qwenwork-skills-12.23` 归档（doubao / workbuddy / qwenwork / xiaoyiwork / chatgpt）中的 PPT / Word / Excel 技能仅作为设计、内容、QA 方法论的参考来源；技能文档与工具包均为适配本运行环境后的原创重写，不包含专有技能原文或受限制代码。
+
 ## 3. 其它既有第三方组件
 
 | 组件 | 许可 | 说明 |

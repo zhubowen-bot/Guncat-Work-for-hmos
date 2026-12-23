@@ -748,7 +748,8 @@ export class HarnessTools {
       '数值数据 numpy(矩阵/FFT/linalg)、pandas(DataFrame/groupby/read_csv/时间序列)、**scipy**(linalg/optimize/sparse/integrate/signal/interpolate/stats/special); ' +
       '图像绘图 matplotlib(**必须先 `matplotlib.use("Agg")`**, fig.savefig 出 PNG; **中文开箱可用**, 随包思源黑体已自动注册, 字体族名是 `Source Han Sans SC`——写成 `Source Han Sans CN` 会退回 DejaVu, 中文全变方块)、Pillow(Image.open/save/resize; 中文用 `guncat_fonts.pillow_font(size)`); ' +
       '解析 lxml(etree.fromstring + `.xpath()`, lxml.html + `.cssselect()`)、regex(支持 `\\p{Han}`/`\\p{Emoji}` 等 Unicode 属性, 标准库 re 不支持)、bs4; ' +
-      '文档 python-docx、python-pptx、XlsxWriter(带格式/公式/图表)、reportlab(PDF)、pypdf; ' +
+      '文档 python-docx、python-pptx、XlsxWriter(带格式/公式/图表)、openpyxl、reportlab(PDF)、pypdf; ' +
+      '**Office Studio v4（正式 PPT/Word/Excel 首选）**: 随包 `guncat_office` 提供 Deck/Slide（PPT：自由构图、矢量图表、图标、原生动画/Morph/自动播放、程序化动态 GIF、预览与 QA）、Doc（Word：封面/TOC 域/页眉页脚/统计卡/表格/图表/预览）、Workbook（Excel：KPI 看板/原生图表/条件格式/公式/财务模型/预览）。先 load_skill("ppt"/"docx"/"xlsx") 读对应技能，再用 run_python 或 shell 写构建脚本并 `import guncat_office`；产物写进工作区后调用 select_artifacts 登记。旧 write_* 工具只用于简单草稿/兼容。' +
       '加密 PyCryptodome(Crypto.Cipher.AES / Crypto.PublicKey.RSA / ECC / SHA3); 数学 sympy; ' +
       '系统 psutil(CPU/内存/线程数)、ctypes(调系统库)、watchdog(文件监控); ' +
       '网络 requests(+certifi 根证书, 可直连外网)、guncat_net(分层网络自检 `check()` / `diagnose()` / `get()` / `download()`); ' +
