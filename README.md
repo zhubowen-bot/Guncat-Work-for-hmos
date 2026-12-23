@@ -309,7 +309,7 @@ pre-commit.ci runs the [configured hooks](.pre-commit-config.yaml) on pull reque
 
 ### Infra: github-actions
 
-GitHub Actions 运行项目的自动化检查，并在同仓库 PR 的每次推送后由 Bot 汇总检查结果。
+GitHub Actions 运行项目的自动化检查，并在同仓库 PR 的每次推送后由 Bot 汇总检查结果；维护者同仓库 PR 由 AI 审核，AI 通过且 CI 全绿时自动合并。
 
 ### Tool: github-actions
 

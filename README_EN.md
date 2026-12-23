@@ -227,6 +227,8 @@ Issues and pull requests are welcome. For the dev environment, coding convention
 4. Make sure the project passes type checking and the HAP build.
 5. Open a pull request describing what changed and how you verified it.
 
+Maintainer pull requests from this repository are reviewed by AI after CI completes; when the AI review passes and CI is green, the PR is merged automatically.
+
 ## Notes
 
 This version does not include the local TTS model approaches that were evaluated or trialled and ultimately withdrawn; this README only describes what is actually retained in the current code.

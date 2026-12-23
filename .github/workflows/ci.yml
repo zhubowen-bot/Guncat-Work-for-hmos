@@ -10,10 +10,13 @@ name: CI
 #   ✅ py_runner 宿主侧协议测试（x86_64 Linux，不需要设备）
 #   ✅ IEC 随包 .so 静态一致性（launcher 映射、blob、入口符号、NEEDED、源码新鲜度、HAP）
 #   ✅ 版本号一致性守护（version-check，push v* tag 时额外校验 tag 与 versionName 一致）
+#   ✅ AI 审核脚本单测（test/ai-review-harness：纯逻辑与流程，不访问网络）
 #
 #   ✅ 全部检查的结果由独立工作流 CI Report（ci-report.yml）通过 workflow_run
 #      在默认分支上下文以 github-actions[bot] 身份汇总，并在同仓库 PR 下
 #      发一条评论（每次 PR 推送一条；不检出、不执行 PR 代码）。
+#   ✅ CI 完成后由 AI Review（ai-review.yml）做 AI 终审：受信任作者的同仓库 PR
+#      在 AI 通过且 CI 全绿时自动合并；详见 CONTRIBUTING.md「自动化 AI 审核与合并」。
 #
 #   ❌ 真实 ArkTS 编译 / HAP 构建：第三层验证需要 DevEco Studio + HarmonyOS SDK +
 #      签名，GitHub 托管 runner 上无法提供。请在本地跑：
@@ -91,6 +94,9 @@ jobs:
 
       - name: 随包第三方许可（license-check）
         run: python3 tooling/license-check.py --strict
+
+      - name: AI 审核脚本单测
+        run: python3 test/ai-review-harness/test_ai_review.py
 
       # 大体积随包库（libnode.so）以 .xz 入库（GitHub 100MB 单文件上限），
       # 这里先还原；xz 在 ubuntu-latest 自带。check-all.sh 本地也会自动做。
