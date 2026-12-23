@@ -421,14 +421,14 @@ _FONT_FILES = {
     "serif_cjk_bold": ["NotoSerifCJK-Bold.ttc", "NotoSerifSC-Bold.otf", "NotoSerifSC-Bold.ttf",
                        "SourceHanSerifSC-Bold.otf", "simsun.ttc", "msyhbd.ttc", "simhei.ttf", "SourceHanSansSC-Regular.otf"],
     "mono": ["consola.ttf", "consolab.ttf", "DejaVuSansMono.ttf", "SFMono-Regular.otf",
-             "NotoSansMono-Regular.ttf", "Courier New.ttf"],
-    "latin_sans": ["arial.ttf", "Arial.ttf", "Helvetica.ttf", "DejaVuSans.ttf"],
-    "latin_sans_bold": ["arialbd.ttf", "Arial Bold.ttf", "Helvetica-Bold.ttf", "DejaVuSans-Bold.ttf"],
-    "latin_serif": ["georgia.ttf", "Georgia.ttf", "times.ttf", "Times New Roman.ttf", "DejaVuSerif.ttf"],
-    "latin_serif_bold": ["georgiab.ttf", "Georgia Bold.ttf", "timesbd.ttf", "Times New Roman Bold.ttf", "DejaVuSerif-Bold.ttf"],
-    "display_black": ["impact.ttf", "ariblk.ttf", "Arial Black.ttf", "impact.ttf", "arialbd.ttf"],
-    "hand": ["STXINGKA.TTF", "STKAITI.TTF", "simkai.ttf", "kaiu.ttf", "STKaiti.ttf", "georgia.ttf"],
-    "hand_bold": ["STXINGKA.TTF", "STKAITI.TTF", "simkai.ttf", "kaiu.ttf", "STKaiti.ttf", "georgiab.ttf"],
+             "NotoSansMono-Regular.ttf", "Courier New.ttf", "SourceHanSansSC-Regular.otf"],
+    "latin_sans": ["arial.ttf", "Arial.ttf", "Helvetica.ttf", "DejaVuSans.ttf", "SourceHanSansSC-Regular.otf"],
+    "latin_sans_bold": ["arialbd.ttf", "Arial Bold.ttf", "Helvetica-Bold.ttf", "DejaVuSans-Bold.ttf", "SourceHanSansSC-Regular.otf"],
+    "latin_serif": ["georgia.ttf", "Georgia.ttf", "times.ttf", "Times New Roman.ttf", "DejaVuSerif.ttf", "SourceHanSansSC-Regular.otf"],
+    "latin_serif_bold": ["georgiab.ttf", "Georgia Bold.ttf", "timesbd.ttf", "Times New Roman Bold.ttf", "DejaVuSerif-Bold.ttf", "SourceHanSansSC-Regular.otf"],
+    "display_black": ["impact.ttf", "ariblk.ttf", "Arial Black.ttf", "impact.ttf", "arialbd.ttf", "SourceHanSansSC-Regular.otf"],
+    "hand": ["STXINGKA.TTF", "STKAITI.TTF", "simkai.ttf", "kaiu.ttf", "STKaiti.ttf", "georgia.ttf", "SourceHanSansSC-Regular.otf"],
+    "hand_bold": ["STXINGKA.TTF", "STKAITI.TTF", "simkai.ttf", "kaiu.ttf", "STKaiti.ttf", "georgiab.ttf", "SourceHanSansSC-Regular.otf"],
 }
 
 _FONT_DIRS_CACHE: Optional[list[Path]] = None
@@ -462,6 +462,10 @@ def _font_dirs() -> list[Path]:
         pass
     # 设备系统字体
     dirs.append(Path("/system/fonts"))
+    # Linux（CI / 桌面）常见字体目录
+    dirs.extend([Path("/usr/share/fonts"), Path("/usr/share/fonts/truetype/dejavu"),
+                 Path("/usr/share/fonts/truetype/liberation"), Path("/usr/share/fonts/truetype/noto"),
+                 Path("/usr/local/share/fonts")])
     # Windows
     windir = os.environ.get("WINDIR", r"C:\Windows")
     dirs.append(Path(windir) / "Fonts")
