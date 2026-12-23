@@ -128,12 +128,12 @@ openpyxl 3.1.5、XlsxWriter 3.3.0、Pillow 11、lxml 5.3、numpy 2.1.3、matplot
 ## 7. 验证与回归
 
 - 单元/集成：`tests/office-studio/`（ppt/docx/xlsx/motion）生成真实文件并做回读/结构/内容断言；
-  `python3 tests/office-studio/run_all.py` 为全量回归，`--fast` 为 CI 快速门禁（三引擎端到端、
-  PPT 动效/形状、Excel 公式/图表、动效素材，以及 Word `TestDocAPI`/`TestSimpleBuild`；Word 的
-  封面/主题/表格/图表/14 页示范报告视觉回归约需数分钟，放到 `--full`）。PR 的 `ci.yml` 只跑
-  `--fast`；全量由 `.github/workflows/office-studio-full.yml` 每周/手动触发，发版前或改到 Word
-  预览/封面/主题时也可本地运行全量。主机上以 `PYTHONPATH=tooling/python/local-pkgs:<office deps>`
-  运行；CI 依赖已含 python-pptx/python-docx/openpyxl/XlsxWriter/Pillow/lxml/numpy。
+  `python3 tests/office-studio/run_all.py` 为全量回归，`--fast` 为 CI 快速门禁（按组并发：三引擎
+  端到端、PPT 动效/形状、Excel 公式/图表、动效核心工厂、Word `TestDocAPI`；本地约 20 秒）。
+  Word 的封面/主题/表格/图表/14 页示范报告、xlsx 示范工作簿、动效全套样例生成属于全量，
+  放到夜间/手动 workflow（`.github/workflows/office-studio-full.yml`）或发版前本地运行。PR 的
+  `ci.yml` 只跑 `--fast`。主机上以 `PYTHONPATH=tooling/python/local-pkgs:<office deps>` 运行；
+  CI 依赖已含 python-pptx/python-docx/openpyxl/XlsxWriter/Pillow/lxml/numpy。
 - 技能文档体量/围栏：`python3 test/pptx-harness/check-docs.py`（文件清单已更新为新 reference；
   旧技能移动后的部分历史路径不在本任务修复范围）。
 - 回归旧能力：`node test-core.mjs`、各 harness、`tooling/version-check.py --strict`、
