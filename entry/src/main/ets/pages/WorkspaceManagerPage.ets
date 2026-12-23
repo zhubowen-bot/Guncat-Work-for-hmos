@@ -795,6 +795,10 @@ struct WorkspaceManagerPage {
       if (!dirSet.has(dirName)) {
         continue;
       }
+      // 空工作区不在主列表显示; 只过滤根目录这一层, 进入工作区后的空子目录照常保留
+      if (!WorkFileService.workspaceRootHasEntries(ctx, conv.id)) {
+        continue;
+      }
       let item: WorkspaceSpaceItem = new WorkspaceSpaceItem();
       item.convId = conv.id;
       item.title = this.conversationTitle(conv);
