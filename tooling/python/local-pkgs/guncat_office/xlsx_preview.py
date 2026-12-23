@@ -2051,4 +2051,3 @@ __all__ = [
     "render_workbook", "render_sheet", "render_chart_image", "chart_palette",
     "format_display", "estimate_text_px", "is_percent_format", "PAPER_PX", "PX_PER_PT",
 ]
-

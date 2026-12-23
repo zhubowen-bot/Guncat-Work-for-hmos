@@ -3329,6 +3329,3 @@ def inspect_pptx(path: Any) -> dict:
         out["warnings"].append(f"ppt_motion 回读不可用：{type(exc).__name__}: {exc}")
     out["ok"] = bool(pkg.get("ok") and out["slide_count"] > 0)
     return out
-
-
-

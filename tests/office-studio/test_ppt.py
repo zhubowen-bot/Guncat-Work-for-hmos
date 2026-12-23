@@ -1940,5 +1940,3 @@ if __name__ == "__main__":
         sys.exit(0 if summary.get("ok") else 1)
     sys.argv = [sys.argv[0]] + argv
     unittest.main(verbosity=2)
-
-
