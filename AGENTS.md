@@ -258,10 +258,10 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 
 ### 分支与 PR 协作规范
 
-1. **禁止直推 `main`**：每次会话或独立任务必须从最新 `main` 切出独立分支开发，再提 PR 合回 `main`。
+1. **禁止直推 `main`**：主工作目录始终停留在 `main`（不切功能分支）；每次会话或独立任务从最新 `main` 切出独立分支开发，再提 PR 合回 `main`。
 2. **一会话/一任务对应一分支一 PR**：同一任务内允许多次 `commit`；收到机器人审核意见或小幅修改时，**必须在原 PR 对应的分支上继续 push**，严禁关闭重开 PR 或另起新 PR。
 3. **单向同步上游**：若 PR 期间 `main` 有新提交，只能在该任务分支上执行 `git fetch origin && git rebase origin/main`（必要时 `git push --force-with-lease`）对齐；**严禁**在 GitHub 开反向 PR 把 `main` 合进功能分支（避免产生多余合并提交）。
-4. **多任务并行隔离**：同时推进多个任务时，优先使用 `git worktree` 为每个分支分配独立目录，避免在同一目录频繁 `checkout` 串分支；分支名需体现任务/会话标识（如 `feat/<topic>`、`fix/<topic>`）。
+4. **每会话独立 `git worktree`**：每个 AI 会话/任务都必须用 `git worktree` 分配独立的目录与分支（目录如 `.tmp/worktrees/<topic>`，分支名体现任务/会话标识：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`）；AI 只在各自的 worktree 目录里改代码、提交、推送分支、开 PR，主工作目录保持 `main` 不受影响；需要对齐上游时也在该 worktree 内 rebase；PR 合并后在主目录用 `git worktree remove` 清理。
 
 ### 规则
 
