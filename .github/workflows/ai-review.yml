@@ -16,7 +16,10 @@ name: AI Review
 # - 检测到 CodeRabbit / Copilot 仍在审核时，本轮照常完成审核但不合并；它们的新评论
 #   或评审（issue_comment / pull_request_review / pull_request_review_comment）会触发
 #   新一轮 AI 审核重新评估并结合其意见，确认审核通过、问题已解决且没有正在运行的
-#   bot 后才合并；它们提示额度不足时忽略。合并不在单次运行内同步等待 bot；
+#   bot 后才合并；它们提示额度不足时忽略。**人工维护者/代理的普通 PR 评论、review
+#   thread 回复与评审不自动触发审核**（避免批量回复/总结评论把排队中的审核互相顶掉
+#   造成 Actions 风暴）；确需重审时勾选 AI 总结评论里的「手动重新审核」复选框。
+#   合并不在单次运行内同步等待 bot；
 # - DeepSeek 偶发空内容、超时或 JSON 解析失败会重试（必要时关闭思考模式），不会
 #   直接当成审核不通过卡住；非阻塞建议会另开 issue 跟踪，PR 合并后自动关闭被本次
 #   PR 解决的 issue（因此需要 checks: read 与 issues: write 权限）；

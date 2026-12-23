@@ -2950,7 +2950,11 @@ def preflight_trigger_allowed(env: dict[str, str]) -> tuple[bool, str]:
         return False, "不认识的机器人评论"
     if trigger_association not in TRUSTED_ASSOCIATIONS:
         return False, "触发评论来自非受信任用户"
-    return True, "受信任维护者评论"
+    # 人工维护者/代理在 PR 上的普通评论、回复与评审不自动触发审核：这些事件在代理协作中
+    # 往往成批出现（逐条回复 review thread、发总结评论），会把正在协调的审核排队/顶掉，
+    # 造成“被更高优先级取消”的 Actions 风暴。确需重审时请勾选 AI 总结评论里的
+    # 「手动重新审核」复选框（走 issue_comment edited 分支，不受此处影响）。
+    return False, "非机器人评论/评审不自动触发审核（需要重审请勾选手动重审复选框）"
 
 
 def run_review(env: dict[str, str]) -> int:

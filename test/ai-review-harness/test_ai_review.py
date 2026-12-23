@@ -2436,13 +2436,44 @@ class PreflightTests(unittest.TestCase):
             ),
             (
                 {
+                    "RUN_EVENT": "pull_request_review_comment",
+                    "RUN_ACTION": "created",
+                    "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                    "TRIGGER_BODY": "review thread comment",
+                },
+                True,
+            ),
+            (
+                # 人工维护者/代理的普通 PR 评论不自动触发审核（避免回复/总结评论造成审核风暴）；
+                # 需要重新审核时走手动重审复选框（issue_comment edited 分支）。
+                {
                     "RUN_EVENT": "issue_comment",
                     "RUN_ACTION": "created",
                     "TRIGGER_AUTHOR": "zhubowen-bot",
                     "TRIGGER_BODY": "请确认",
                     "TRIGGER_ASSOCIATION": "OWNER",
                 },
-                True,
+                False,
+            ),
+            (
+                {
+                    "RUN_EVENT": "pull_request_review_comment",
+                    "RUN_ACTION": "created",
+                    "TRIGGER_AUTHOR": "zhubowen-bot",
+                    "TRIGGER_BODY": "已修复，请复核",
+                    "TRIGGER_ASSOCIATION": "OWNER",
+                },
+                False,
+            ),
+            (
+                {
+                    "RUN_EVENT": "pull_request_review",
+                    "RUN_ACTION": "submitted",
+                    "TRIGGER_AUTHOR": "zhubowen-bot",
+                    "TRIGGER_BODY": "LGTM",
+                    "TRIGGER_ASSOCIATION": "OWNER",
+                },
+                False,
             ),
             ({"RUN_EVENT": "workflow_dispatch"}, True),
             ({"RUN_EVENT": "pull_request"}, True),
