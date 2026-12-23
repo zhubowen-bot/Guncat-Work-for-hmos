@@ -1,0 +1,413 @@
+name: CI Report
+
+# 由默认分支上的受信任工作流汇总 CI 结果并发布 Bot 评论：
+# - workflow_run 只会在默认分支存在本工作流时触发，发布脚本与写令牌不受 PR 内
+#   工作流改动影响；
+# - 本工作流不检出、不执行任何 PR 代码，只读取 Actions jobs API 与 CI 运行上传的
+#   版本号检查文本产物；
+# - 同仓库 PR 上以 github-actions[bot] 身份在每次推送后新增一条汇报评论，
+#   fork PR 只写 step summary。
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  actions: read
+  pull-requests: write
+
+jobs:
+  report:
+    name: CI 检查汇报（Bot）
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 下载版本号检查明细
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: version-check-detail
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/version-detail
+
+      - name: 汇总检查结果并发布 Bot 评论
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          EVENT_NAME: ${{ github.event.workflow_run.event }}
+          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_HEAD_SHA: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          VERSION_DETAIL_FILE: ${{ runner.temp }}/version-detail/version-check.txt
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import time
+          import urllib.error
+          import urllib.request
+
+          MARKER = "<!-- guncat-ci-bot -->"
+          JOB_ORDER = [
+              "版本号一致性守护",
+              "纯逻辑回归 + 类型检查",
+              "py_runner 宿主协议测试",
+              "Office 生成器离线验证",
+          ]
+          NON_CHECK_STEPS = {
+              "Set up job",
+              "Complete job",
+              "还原大体积随包库",
+              "安装构建依赖",
+              "安装 Python 校验依赖",
+              "清掉已提交的旧产物",
+              "失败时保留生成物以便排查",
+              "上传版本号检查明细",
+          }
+          STATUS_TEXT = {
+              "success": "通过",
+              "failure": "失败",
+              "cancelled": "取消",
+              "skipped": "跳过",
+              "neutral": "中性",
+              "timed_out": "超时",
+              "action_required": "需处理",
+              "in_progress": "进行中",
+              "queued": "排队中",
+              "pending": "等待中",
+          }
+          NON_FAILURE = {"success", "skipped", "neutral"}
+
+          def is_failure(state):
+              return bool(state) and state not in NON_FAILURE
+
+          def status_text(state):
+              value = state or "unknown"
+              return STATUS_TEXT.get(value, value)
+
+          ESCAPE_RE = re.compile(r"([\\`*_{}\[\]()#+\-.!|>~<&@:])")
+
+          def clean(text):
+              value = re.sub(r"\s+", " ", str(text or "")).strip()
+              return ESCAPE_RE.sub(r"\\\1", value)
+
+          def check_steps(job):
+              steps = []
+              for step in job.get("steps") or []:
+                  name = step.get("name", "")
+                  if name in NON_CHECK_STEPS:
+                      continue
+                  if name.startswith("Run actions/") or name.startswith("Post Run actions/"):
+                      continue
+                  steps.append(step)
+              steps.sort(key=lambda item: item.get("number", 0))
+              return steps
+
+          token = os.environ.get("GH_TOKEN", "")
+          repo = os.environ.get("GH_REPO", "")
+          run_id = os.environ.get("RUN_ID", "")
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "User-Agent": "guncat-ci-report",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+          if token:
+              headers["Authorization"] = "Bearer " + token
+
+          def api_get(url):
+              request = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(request, timeout=20) as response:
+                  return json.loads(response.read().decode("utf-8"))
+
+          def fetch_pr_head(pr_number):
+              last_error = "未知错误"
+              for attempt in range(1, 4):
+                  try:
+                      info = api_get(
+                          "https://api.github.com/repos/%s/pulls/%s" % (repo, pr_number)
+                      )
+                      head = ((info.get("head") or {}).get("sha") or "").strip()
+                      if head:
+                          return head, ""
+                      last_error = "PR API 未返回 head.sha"
+                  except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
+                      last_error = str(exc)
+                  if attempt < 3:
+                      time.sleep(2)
+              return "", last_error
+
+          try:
+              raw_jobs = []
+              jobs_file = os.environ.get("CI_REPORT_JOBS_FILE", "").strip()
+              if jobs_file:
+                  with open(jobs_file, encoding="utf-8") as handle:
+                      raw_jobs = json.load(handle)
+              else:
+                  for page in range(1, 11):
+                      url = (
+                          "https://api.github.com/repos/%s/actions/runs/%s/jobs?per_page=100&page=%d"
+                          % (repo, run_id, page)
+                      )
+                      batch = api_get(url).get("jobs", [])
+                      raw_jobs.extend(batch)
+                      if len(batch) < 100:
+                          break
+          except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
+              print("查询 Actions jobs 失败: %s" % exc, file=sys.stderr)
+              sys.exit(1)
+
+          jobs = list(raw_jobs)
+          order = {name: index for index, name in enumerate(JOB_ORDER)}
+          jobs.sort(
+              key=lambda job: (
+                  order.get(job.get("name", ""), len(order)),
+                  job.get("started_at") or "",
+                  job.get("name") or "",
+              )
+          )
+
+          job_entries = []
+          checks = []
+          for job in jobs:
+              job_name = clean(job.get("name", "未命名 job"))
+              job_state = job.get("conclusion") or job.get("status") or "unknown"
+              all_steps = sorted(
+                  job.get("steps") or [], key=lambda item: item.get("number", 0)
+              )
+              check_step_objs = check_steps(job)
+              check_ids = {id(step) for step in check_step_objs}
+              job_checks = []
+              for step in check_step_objs:
+                  job_checks.append(
+                      {
+                          "name": clean(step.get("name", "?")),
+                          "conclusion": step.get("conclusion") or step.get("status") or "unknown",
+                          "whole_job": False,
+                      }
+                  )
+              for step in all_steps:
+                  if id(step) in check_ids:
+                      continue
+                  step_state = step.get("conclusion") or step.get("status") or "unknown"
+                  if is_failure(step_state):
+                      job_checks.append(
+                          {
+                              "name": "%s / %s" % (job_name, clean(step.get("name", "?"))),
+                              "conclusion": step_state,
+                              "whole_job": False,
+                          }
+                      )
+              if not job_checks:
+                  job_checks.append(
+                      {
+                          "name": "%s（整 job）" % job_name,
+                          "conclusion": job_state,
+                          "whole_job": True,
+                      }
+                  )
+              elif is_failure(job_state) and not any(
+                  is_failure(item["conclusion"]) for item in job_checks
+              ):
+                  job_checks.append(
+                      {
+                          "name": "%s（整 job）" % job_name,
+                          "conclusion": job_state,
+                          "whole_job": True,
+                      }
+                  )
+              job_entries.append(
+                  {
+                      "name": job_name,
+                      "state": job_state,
+                      "has_steps": bool(all_steps),
+                      "checks": job_checks,
+                  }
+              )
+              checks.extend(job_checks)
+
+          run_conclusion = (os.environ.get("RUN_CONCLUSION", "") or "").strip().lower()
+          if not job_entries:
+              run_state = run_conclusion or "unknown"
+              empty_check = {
+                  "name": "CI 工作流（无 job 记录）",
+                  "conclusion": run_state,
+                  "whole_job": True,
+              }
+              job_entries.append(
+                  {
+                      "name": "CI 工作流",
+                      "state": run_state,
+                      "has_steps": False,
+                      "checks": [empty_check],
+                  }
+              )
+              checks.append(empty_check)
+          elif is_failure(run_conclusion) and not any(
+              is_failure(item["conclusion"]) for item in checks
+          ):
+              run_check = {
+                  "name": "CI 工作流（整 run）",
+                  "conclusion": run_conclusion,
+                  "whole_job": True,
+              }
+              job_entries.append(
+                  {
+                      "name": "CI 工作流",
+                      "state": run_conclusion,
+                      "has_steps": False,
+                      "checks": [run_check],
+                  }
+              )
+              checks.append(run_check)
+
+          total = len(checks)
+          passed = sum(1 for item in checks if item["conclusion"] == "success")
+          failed = sum(1 for item in checks if is_failure(item["conclusion"]))
+          other = total - passed - failed
+
+          if failed == 0:
+              if other == 0:
+                  title = "CI 检查汇报：全部通过"
+              else:
+                  title = "CI 检查汇报：未发现失败（%d 项跳过/其他）" % other
+          else:
+              title = "CI 检查汇报：发现 %d 项未通过或异常" % failed
+
+          detail = ""
+          detail_file = os.environ.get("VERSION_DETAIL_FILE", "").strip()
+          if detail_file and os.path.isfile(detail_file):
+              try:
+                  with open(detail_file, encoding="utf-8", errors="replace") as handle:
+                      detail = handle.read(4000).strip()
+                      truncated = bool(handle.read(1))
+                  if truncated:
+                      detail += "\n……（明细过长，已截断）"
+              except OSError as exc:
+                  print("读取版本号检查明细失败: %s" % exc, file=sys.stderr)
+          detail = (detail or "（无版本号检查输出）").replace("```", "'''")
+          version_match = re.search(r"版本基准:\s*([^\s(]+)", detail)
+          raw_version = version_match.group(1) if version_match else ""
+          version = re.sub(r"[^0-9A-Za-z._+-]", "", raw_version) or "?"
+          sha = os.environ.get("HEAD_SHA", "").strip()
+          payload_head_sha = os.environ.get("PR_HEAD_SHA", "").strip()
+          source_sha = payload_head_sha or sha
+          display_sha = re.sub(r"[^0-9a-fA-F]", "", source_sha)[:7] or "?"
+          run_url = os.environ.get("RUN_URL", "").strip()
+
+          lines = [MARKER, "### " + title, ""]
+          subtitle = [
+              "检查提交 <code>" + display_sha + "</code>",
+              "版本 <code>" + version + "</code>",
+          ]
+          if run_url:
+              subtitle.append('<a href="' + run_url + '">查看运行详情</a>')
+          lines.append("<sub>" + " · ".join(subtitle) + "</sub>")
+          lines.append("")
+          lines.append(
+              "**汇总**：%d 项检查，通过 %d / 失败 %d / 其他 %d"
+              % (total, passed, failed, other)
+          )
+          lines.append("")
+          for entry in job_entries:
+              lines.append("- **%s** — %s" % (entry["name"], status_text(entry["state"])))
+              if (
+                  len(entry["checks"]) == 1
+                  and entry["checks"][0]["whole_job"]
+                  and entry["state"] == "skipped"
+              ):
+                  lines.append("  - （该事件下跳过）")
+              else:
+                  for item in entry["checks"]:
+                      lines.append(
+                          "  - %s：%s" % (item["name"], status_text(item["conclusion"]))
+                      )
+          lines.extend(
+              [
+                  "",
+                  "<details><summary>版本号同步点明细（tooling/version-check.py）</summary>",
+                  "",
+                  "```text",
+                  detail,
+                  "```",
+                  "",
+                  "</details>",
+                  "",
+                  "<sub>由 CI Report 工作流自动生成（github-actions[bot]）</sub>",
+              ]
+          )
+          body = "\n".join(lines)
+          print(body)
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as handle:
+                  handle.write(body + "\n")
+
+          event = os.environ.get("EVENT_NAME", "").strip()
+          pr = os.environ.get("PR_NUMBER", "").strip()
+          head_repo = os.environ.get("HEAD_REPO", "").strip()
+          same_repo = bool(head_repo and repo and head_repo.lower() == repo.lower())
+          lookup_sha = source_sha or sha
+          if event == "pull_request" and not pr and lookup_sha:
+              try:
+                  pulls = api_get(
+                      "https://api.github.com/repos/%s/commits/%s/pulls" % (repo, lookup_sha)
+                  )
+                  if isinstance(pulls, list) and pulls:
+                      pr = str(pulls[0].get("number") or "")
+              except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
+                  print("查询 PR 编号失败: %s" % exc, file=sys.stderr)
+
+          if event == "pull_request" and pr:
+              current_head, head_error = fetch_pr_head(pr)
+              if not current_head:
+                  print(
+                      "无法确认 PR #%s 当前最新提交，停止发布以免发出过期结果：%s"
+                      % (pr, head_error),
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              if not source_sha:
+                  print("缺少可比较的提交 SHA，停止发布以免发出过期结果", file=sys.stderr)
+                  sys.exit(1)
+              if current_head != source_sha:
+                  current_short = re.sub(r"[^0-9a-fA-F]", "", current_head)[:7] or "?"
+                  print(
+                      "跳过过期提交的汇报：运行提交 %s，PR #%s 当前最新提交 %s"
+                      % (display_sha, pr, current_short)
+                  )
+                  sys.exit(0)
+
+          if event == "pull_request" and pr and same_repo:
+              if not token:
+                  print("缺少 GH_TOKEN，跳过发布 PR 评论", file=sys.stderr)
+                  sys.exit(1)
+              request = urllib.request.Request(
+                  "https://api.github.com/repos/%s/issues/%s/comments" % (repo, pr),
+                  data=json.dumps({"body": body}).encode("utf-8"),
+                  headers=dict(headers, **{"Content-Type": "application/json"}),
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=20) as response:
+                      created = json.loads(response.read().decode("utf-8") or "null")
+              except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
+                  print("发表 PR 评论失败: %s" % exc, file=sys.stderr)
+                  sys.exit(1)
+              print("created comment #%s on PR #%s" % (created.get("id"), pr))
+          elif event == "pull_request" and pr and not same_repo:
+              print("fork PR 不发布 PR 评论；完整结果已写入 step summary", file=sys.stderr)
+          else:
+              print("非 PR 运行，不发布 PR 评论；完整结果已写入 step summary")
+          PY

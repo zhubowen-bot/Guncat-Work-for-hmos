@@ -9,6 +9,11 @@ name: CI
 #   ✅ docx / pptx / xlsx 三个 Office 生成器离线验证（Node 构建 + Python 结构校验）
 #   ✅ py_runner 宿主侧协议测试（x86_64 Linux，不需要设备）
 #   ✅ IEC 随包 .so 静态一致性（launcher 映射、blob、入口符号、NEEDED、源码新鲜度、HAP）
+#   ✅ 版本号一致性守护（version-check，push v* tag 时额外校验 tag 与 versionName 一致）
+#
+#   ✅ 全部检查的结果由独立工作流 CI Report（ci-report.yml）通过 workflow_run
+#      在默认分支上下文以 github-actions[bot] 身份汇总，并在同仓库 PR 下
+#      发一条评论（每次 PR 推送一条；不检出、不执行 PR 代码）。
 #
 #   ❌ 真实 ArkTS 编译 / HAP 构建：第三层验证需要 DevEco Studio + HarmonyOS SDK +
 #      签名，GitHub 托管 runner 上无法提供。请在本地跑：
@@ -20,6 +25,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -31,8 +37,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  version:
+    name: 版本号一致性守护
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: 检查版本号同步点
+        shell: bash
+        run: |
+          set +e
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            python3 tooling/version-check.py --strict --tag "${GITHUB_REF_NAME}" > version-check.txt 2>&1
+          else
+            python3 tooling/version-check.py --strict > version-check.txt 2>&1
+          fi
+          code=$?
+          cat version-check.txt
+          exit $code
+
+      - name: 上传版本号检查明细
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: version-check-detail
+          path: version-check.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
   logic:
     name: 纯逻辑回归 + 类型检查
+    # tag 推送只跑版本号守护，不重复跑其余重型检查
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     # 固定 runner 版本：ubuntu-latest 会随 GitHub 迁移镜像（官方已在提示迁移到 Ubuntu 26），
     # 固定版本可避免某天构建毫无征兆地变化
     runs-on: ubuntu-24.04
@@ -46,10 +86,11 @@ jobs:
 
       # 纯 Python、秒级，且都是发布门槛：坏链会让文档指向不存在的文件，
       # 许可不同步会让 HAP 带旧声明/漏原文。放在最便宜的 job 里先失败。
-      - name: 文档相对链接 + 随包许可
-        run: |
-          python3 tooling/docs-check.py --strict
-          python3 tooling/license-check.py --strict
+      - name: 文档相对链接（docs-check）
+        run: python3 tooling/docs-check.py --strict
+
+      - name: 随包第三方许可（license-check）
+        run: python3 tooling/license-check.py --strict
 
       # 大体积随包库（libnode.so）以 .xz 入库（GitHub 100MB 单文件上限），
       # 这里先还原；xz 在 ubuntu-latest 自带。check-all.sh 本地也会自动做。
@@ -95,6 +136,7 @@ jobs:
 
   py-runner:
     name: py_runner 宿主协议测试
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     # 不需要设备：用宿主的 libpython 覆盖编译期路径，走本机 UDS 跑完整的
     # 退出码 / stdio 分离 / 二进制 / 并发 / SIGKILL / 大输出 / 错误路径断言。
     # 入口见 third_party/bettersh/scripts/test_py_runner_host.sh。
@@ -115,6 +157,7 @@ jobs:
 
   office:
     name: Office 生成器离线验证
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
