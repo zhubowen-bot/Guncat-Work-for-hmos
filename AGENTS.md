@@ -298,6 +298,16 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 
 ## 7. Git 提交
 
+### 交差铁律：本地提交不算完成，必须推送并开 PR（2026-12-23 教训）
+
+> 事故：Office Studio v4 重做中，代理完成了实现、验证和 worktree 提交，却因 shell 内置 git（niugit）推送时报 schannel/凭据失败就停止，只在最终回复里写“推送失败、尚未创建 PR”，漏掉了本文件明确要求的推送、创建 PR 和 PR 评论；用户被迫追问后才补做。**问题不是文档不详细，而是执行不完整。**
+
+1. **“完成”的定义**：除用户明确要求“只本地提交/不要开 PR”等例外外，任何产生文件改动的任务，收尾必须完成整条链：相关验证通过 → 提交 → 推送到目标远端 → 创建或更新 PR → 在 PR 下发表本次提交说明评论。停在“已本地提交”“push 失败”“PR 待创建”都不算完成；不要把未推送/未开 PR 当成交付结果写在最终回复里。
+2. **推送与开 PR 是必做步骤**：默认直接创建 PR（标题遵循 Conventional Commits；描述按模板写清改动、原因、验证/构建证明、影响面、自查与未验证项）。做完后核对 PR 为 open、head SHA 与本地提交一致；不要把创建 PR 留给用户。
+3. **凭据失败先换通道，不要草率放弃**：`git push/fetch` 报 `schannel`、`SEC_E_NO_CREDENTIALS`、`could not read Username` 时，不要立刻断定“环境没有权限”。检查是否还有系统安装的 Git 与 Credential Manager/GCM：Windows 上可尝试 `'/c/Program Files/Git/cmd/git.exe' ls-remote origin HEAD`；系统 Git 可用时，用它 `push`，并用其 `git credential fill` 取得的凭据调用 GitHub REST API 创建 PR、发评论/读取评审（**绝不把 token 写进日志、文件或回复**）。只有所有可用通道都确认失败时，才在最终回复说明已尝试的通道与原始报错，并给出用户可执行的补做命令。
+4. **开工与收尾都要自查**：开工先做开放 PR/issue 查重并把结论写进 PR 描述；收尾确认 `main` 主工作区干净、分支已推送且工作区干净、PR 已创建/更新并有本次提交的评论，且没有把本地 commit 误报成“已交付”。
+5. **一句话**：**没推送、没 PR、没评论 = 没做完。** 不要等用户来提醒。
+
 ### 分支与 PR 协作规范
 
 1. **开工前先查重开放 PR / issue**：从 `main` 新建分支前，先运行 `python3 tooling/pr-overlap.py --repo zhubowen-bot/Guncat-Work-for-hmos --query "<问题关键词>" --path <预计改动的文件或目录>`（脚本缺省优先 `upstream` 远端、其次 `origin`；不传 `--path` 时自动取当前分支相对 `upstream/main` 或 `origin/main` 的改动文件；`--path .` 匹配整个仓库；`--all-open` 可列出全部开放 PR / issue；`--strict` 发现机械匹配或分页不完整时退出码为 2）。脚本只按关键词与改动文件做机械筛选，必须再通读开放 PR 列表并核对命中项的标题、正文与 diff，确认是否已有相同或相似修复。**发现重叠时不要重复开分支 / PR**：能在已有 PR 里补充就评论或等待；确需接续时基于已有 PR 的分支开发，并在新 PR 里写明来源与依赖；只有确认不重叠、或原 PR 已关闭 / 合并后，才独立开分支。PR 描述中写明查重结论（如“查重：无重叠”“承接 #25”）；查重失败、结果不完整或无法访问 GitHub 时要在汇报里说明，不能当作没有重叠。
