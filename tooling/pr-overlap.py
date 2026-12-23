@@ -12,7 +12,7 @@
 - 关键词: 在开放 PR 的标题、正文、分支名、标签，以及开放 issue 的标题、正文、标签里匹配；
 - 文件: --path 指定的文件或目录（. 表示仓库根目录；缺省取当前分支相对 upstream/main 或 origin/main 的改动文件）
   与开放 PR 的改动文件（含重命名前路径）比对；
-- 默认排除自己：PR head 仓库属于本地远端仓库且分支与当前分支同名（--include-self 可关闭）；其他 fork 的同名分支不会被误排除。
+- 默认排除自己：PR head 仓库与本地 origin 远端仓库一致（无 origin 时回退到目标仓库）且分支与当前分支同名（--include-self 可关闭）；upstream 目标仓库或其他 fork 的同名分支不会被误排除。
 
 退出码:
 - 0: 未发现可能重叠的开放项（或未传 --strict）；
@@ -252,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     if "/" not in repo:
         print("无法识别 GitHub 仓库，请用 --repo owner/name 指定。", file=sys.stderr)
         return 1
-    own_repos = {item.lower() for item in (origin_repo, upstream_repo, repo) if item}
+    own_repo = (origin_repo or repo).lower()
 
     terms = split_terms(list(args.keywords) + list(args.query))
     paths = [normalize_path(item) for item in args.path if item.strip()]
@@ -310,7 +310,7 @@ def main(argv: list[str] | None = None) -> int:
             not args.include_self
             and branch
             and head_ref == branch
-            and head_repo.lower() in own_repos
+            and head_repo.lower() == own_repo
         ):
             excluded_self.append(number)
             continue
