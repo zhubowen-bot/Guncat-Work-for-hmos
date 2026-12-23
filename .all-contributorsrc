@@ -1,0 +1,28 @@
+{
+  "files": [
+    "README.md"
+  ],
+  "imageSize": 100,
+  "commit": false,
+  "commitType": "docs",
+  "commitConvention": "angular",
+  "contributors": [
+    {
+      "login": "zhubowen-bot",
+      "name": "Guncat",
+      "avatar_url": "https://avatars.githubusercontent.com/u/247927128?v=4",
+      "profile": "https://guncatwork.netlify.app/",
+      "contributions": [
+        "code",
+        "doc",
+        "ideas"
+      ]
+    }
+  ],
+  "contributorsPerLine": 7,
+  "skipCi": true,
+  "repoType": "github",
+  "repoHost": "https://github.com",
+  "projectName": "Guncat-Work-for-hmos",
+  "projectOwner": "zhubowen-bot"
+}
