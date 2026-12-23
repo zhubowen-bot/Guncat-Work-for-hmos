@@ -273,7 +273,7 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
     - 该 PR 出现在上述快照中，且**不是本会话创建、推送或续改的 PR**；本会话自己的 PR 一律不问、不合并；
     - 不是 draft，且 GitHub 判定可合并（无冲突）；
     - 没有任何未解决的 review thread（GraphQL `reviewThreads` 全部 `isResolved: true`），也没有仍生效的 `CHANGES_REQUESTED` 评审；只有同一评审人后续明确提交 `APPROVED` 评审或该评审已被显式 dismiss 才算解除（`COMMENTED` 等后续评审不解除）；
-    - 该 PR 最新提交上有本次 PR CI 的完整检查结果：按检查名称 / status context 只取最新一次结果（同一检查重跑留下的旧记录不算），每个预期检查都已完成（没有 `queued` / `in_progress` / `pending` 等在线检查任务）且通过（`success` / `skipped` / `neutral` 视为通过，其余结论都算未通过），或 GitHub 综合状态 / 分支保护判定通过。最新提交没有任何可见检查结果时视为未就绪（缺少结果不等于通过）；仓库 / 该提交本来就不会产生某类检查结果时，不要求不存在的 commit status。
+    - 该 PR 最新提交上有本次 PR CI 的完整检查结果：按检查名称 / status context 只取最新一次结果（同一检查重跑留下的旧记录不算），每个预期检查都已完成（没有 `queued` / `in_progress` / `pending` 等在线检查任务）且通过（`success` / `skipped` / `neutral` 视为通过，其余结论都算未通过）。GitHub 综合状态 / 分支保护结果最多用于确认预期检查集合，不能替代逐项检查，也不能绕过任何可见的失败或未完成结果。最新提交没有任何可见检查结果时视为未就绪（缺少结果不等于通过）；仓库 / 该提交本来就不会产生某类检查结果时，不要求不存在的 commit status。
 
     问法可以是逐个确认也可以一次列出多选，以用户明确选中的为准。用户确认后、调用合并接口前，**立即重新读取**该 PR 的 head SHA、draft / 可合并状态、未解决 review thread、当前评审状态与最新提交检查结果，确认仍满足上面全部条件；任一条件不满足（包括确认期间 head 变化、新增未解决线程或检查失败）就不合并并重新询问用户。调用 GitHub API `PUT /repos/{repo}/pulls/{n}/merge` 时，传入向用户展示并获确认的 head SHA 作为 `sha` 参数，`merge_method` 沿用仓库现有惯例 `merge`；若 GitHub 因 head 变化或条件不再满足而拒绝合并，则重新评估并再次询问用户。合并成功后，在汇报里写明合并提交号，并在主工作目录把本地 `main` 快进到最新目标远端 `main`。用户拒绝、未回答或任一条件不满足时不动该 PR（不合并也不关闭），留给后续会话按本规则重新判断；没有符合条件的 PR 时不要为了询问而打扰用户。如果当前环境不提供这类交互式询问工具，不要退化成在普通回复里问一句后自行合并：只在收尾汇报里列出候选 PR 并跳过合并，留给后续具备交互能力的会话确认。
 
