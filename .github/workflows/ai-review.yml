@@ -58,7 +58,10 @@ permissions: {}
 
 concurrency:
   group: ai-review-${{ github.event.workflow_run.pull_requests[0].number || inputs.pr_number || github.event.issue.number || github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  # 不用 cancel-in-progress：评论 / 编辑事件在脚本来源过滤之前就会进入并发组，
+  # 取消进行中的审核会让外部评论或无关编辑打断正常审核；新排队会替换旧排队项，
+  # 运行中的审核继续完成，过期结果由脚本内的 HEAD_SHA 与 PR head 复核丢弃。
+  cancel-in-progress: false
 
 jobs:
   review:

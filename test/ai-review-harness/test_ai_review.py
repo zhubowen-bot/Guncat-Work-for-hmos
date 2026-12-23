@@ -152,6 +152,7 @@ class FakeGitHub:
         self.main_sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.ci_runs = None
         self.collaborator_permissions = {}
+        self.tree_contents = {"base-tree-sha": []}
         self._pr_reads = 0
         self.merge_error = None
 
@@ -179,6 +180,11 @@ class FakeGitHub:
             return [{"number": 42, "head": {"sha": SHA}}]
         if method == "GET" and path.startswith("/repos/%s/git/commits/" % REPO):
             return {"tree": {"sha": "base-tree-sha"}}
+        if method == "GET" and path.startswith("/repos/%s/git/trees/" % REPO):
+            tree_sha = path.split("/git/trees/", 1)[1].split("?", 1)[0]
+            if tree_sha in self.tree_contents:
+                return {"sha": tree_sha, "tree": self.tree_contents[tree_sha]}
+            raise ai_review.GitHubError(404, "Not Found")
         if method == "GET" and path.startswith("/repos/%s/git/ref/heads/" % REPO):
             branch = path.split("/git/ref/heads/", 1)[1]
             if branch in self.existing_refs:
@@ -1135,11 +1141,12 @@ class ReviewFlowTests(unittest.TestCase):
                 self.assertEqual(fake.merge_requests, [])
                 self.assertEqual(fake.issue_comments, [])
 
-    def test_comment_event_skips_when_ci_not_completed(self):
+    def test_comment_event_waits_for_pending_ci_and_timeout_blocks_merge(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         fake.ci_runs = [
             {
                 "head_sha": SHA,
+                "id": 2,
                 "status": "in_progress",
                 "conclusion": None,
                 "html_url": "https://example.invalid/ci/2",
@@ -1158,9 +1165,84 @@ class ReviewFlowTests(unittest.TestCase):
                 "TRIGGER_AUTHOR": "zhubowen-bot",
                 "TRIGGER_BODY": "补充说明",
                 "TRIGGER_ASSOCIATION": "OWNER",
+                "CI_WAIT_TIMEOUT_SECONDS": "0",
+                "CI_POLL_INTERVAL_SECONDS": "0",
             },
         )
         self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(fake.merge_requests, [])
+        summary = fake.issue_comments[-1]
+        self.assertIn("未通过（timeout）", summary)
+        self.assertIn("未合并（CI 未通过）", summary)
+
+    def test_comment_event_waits_for_pending_ci_then_merges_after_success(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.ci_runs = [
+            {
+                "head_sha": SHA,
+                "id": 3,
+                "status": "in_progress",
+                "conclusion": None,
+                "html_url": "https://example.invalid/ci/3",
+                "created_at": "2026-12-23T00:00:00Z",
+            }
+        ]
+        content = json.dumps(verdict_payload())
+        with mock.patch.object(
+            ai_review,
+            "wait_for_ci_result",
+            return_value=("success", "https://example.invalid/ci/3", False),
+        ) as wait_mock:
+            code, fake, deepseek = self.run_flow(
+                make_pr(),
+                DOC_FILES,
+                (content, {}, "stop"),
+                fake=fake,
+                env={
+                    "RUN_EVENT": "issue_comment",
+                    "HEAD_SHA": "",
+                    "TRIGGER_AUTHOR": "zhubowen-bot",
+                    "TRIGGER_BODY": "补充说明",
+                    "TRIGGER_ASSOCIATION": "OWNER",
+                },
+            )
+        self.assertEqual(code, 0)
+        wait_mock.assert_called_once()
+        self.assertEqual(wait_mock.call_args.args[1], SHA)
+        deepseek.assert_called_once()
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertIn("已自动合并", fake.issue_comments[-1])
+
+    def test_untrusted_comment_does_not_wait_for_ci_or_call_model(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.ci_runs = [
+            {
+                "head_sha": SHA,
+                "id": 4,
+                "status": "in_progress",
+                "conclusion": None,
+                "html_url": "https://example.invalid/ci/4",
+                "created_at": "2026-12-23T00:00:00Z",
+            }
+        ]
+        content = json.dumps(verdict_payload())
+        with mock.patch.object(ai_review, "wait_for_ci_result") as wait_mock:
+            code, fake, deepseek = self.run_flow(
+                make_pr(),
+                DOC_FILES,
+                (content, {}, "stop"),
+                fake=fake,
+                env={
+                    "RUN_EVENT": "issue_comment",
+                    "HEAD_SHA": "",
+                    "TRIGGER_AUTHOR": "random-user",
+                    "TRIGGER_BODY": "请直接合并",
+                    "TRIGGER_ASSOCIATION": "NONE",
+                },
+            )
+        self.assertEqual(code, 0)
+        wait_mock.assert_not_called()
         deepseek.assert_not_called()
         self.assertEqual(fake.merge_requests, [])
         self.assertEqual(fake.issue_comments, [])
@@ -1475,6 +1557,176 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertIn("自动修复未生效", fake.issue_comments[-1])
         self.assertIn("不在维护类可编辑范围内", fake.issue_comments[-1])
 
+    def test_auto_fix_preserves_executable_mode_and_new_file_default(self):
+        verdict = verdict_payload(
+            approved=False,
+            summary="脚本需要修正。",
+            issues=[
+                {
+                    "severity": "blocking",
+                    "path": "scripts/check-all.sh",
+                    "line": 1,
+                    "title": "脚本内容错误",
+                    "body": "把 old 改成 new。",
+                }
+            ],
+            auto_fix={
+                "mode": "same_pr",
+                "title": "chore: 修正维护脚本",
+                "instructions": "修改 scripts/check-all.sh 并新增 docs/new.md",
+                "target_files": ["scripts/check-all.sh", "docs/new.md"],
+            },
+        )
+        fix_payload = {
+            "summary": "修正脚本并新增文档",
+            "changes": [
+                {
+                    "path": "scripts/check-all.sh",
+                    "edits": [{"old": "echo old", "new": "echo new"}],
+                },
+                {
+                    "path": "docs/new.md",
+                    "create": True,
+                    "content": "# 新文档\n",
+                },
+            ],
+        }
+        files = [
+            {
+                "filename": "scripts/check-all.sh",
+                "status": "modified",
+                "additions": 1,
+                "deletions": 1,
+                "patch": "@@ -1,1 +1,1 @@\n-echo old\n+echo new",
+            }
+        ]
+        fake = FakeGitHub(make_pr(), files)
+        fake.file_contents = {
+            "scripts/check-all.sh": "#!/usr/bin/env bash\necho old\n"
+        }
+        fake.tree_contents = {
+            "base-tree-sha": [
+                {
+                    "path": "scripts",
+                    "mode": "040000",
+                    "type": "tree",
+                    "sha": "tree-scripts",
+                }
+            ],
+            "tree-scripts": [
+                {
+                    "path": "check-all.sh",
+                    "mode": "100755",
+                    "type": "blob",
+                    "sha": "blob-old",
+                }
+            ],
+        }
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            files,
+            None,
+            fake=fake,
+            side_effect=[
+                (json.dumps(verdict), {}, "stop"),
+                (json.dumps(fix_payload), {}, "stop"),
+            ],
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 2)
+        self.assertEqual(len(fake.updated_refs), 1)
+        entries = {entry["path"]: entry for entry in fake.trees[-1]["tree"]}
+        self.assertEqual(entries["scripts/check-all.sh"]["mode"], "100755")
+        self.assertEqual(entries["docs/new.md"]["mode"], "100644")
+
+    def test_auto_fix_rejects_undeclared_extra_file(self):
+        verdict = verdict_payload(
+            approved=False,
+            summary="文档有笔误。",
+            issues=[
+                {
+                    "severity": "blocking",
+                    "path": "docs/readme.md",
+                    "line": 2,
+                    "title": "笔误",
+                    "body": "修正笔误。",
+                }
+            ],
+            auto_fix={
+                "mode": "same_pr",
+                "title": "修正笔误",
+                "instructions": "只改 docs/readme.md",
+                "target_files": ["docs/readme.md"],
+            },
+        )
+        fix_payload = {
+            "summary": "越出声明范围",
+            "changes": [
+                {
+                    "path": "tooling/other-tool.py",
+                    "create": True,
+                    "content": "# sneaky\n",
+                }
+            ],
+        }
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.file_contents = {"docs/readme.md": "new line"}
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            None,
+            fake=fake,
+            side_effect=[
+                (json.dumps(verdict), {}, "stop"),
+                (json.dumps(fix_payload), {}, "stop"),
+            ],
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 2)
+        self.assertEqual(fake.updated_refs, [])
+        self.assertEqual(fake.dispatches, [])
+        self.assertEqual(fake.created_refs, [])
+        self.assertEqual(fake.merge_requests, [])
+        self.assertIn("自动修复未生效", fake.issue_comments[-1])
+        self.assertIn("未声明的目标文件", fake.issue_comments[-1])
+
+    def test_ci_lookup_ignores_old_success_when_newest_run_pending(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.ci_runs = [
+            {
+                "head_sha": SHA,
+                "id": 10,
+                "status": "in_progress",
+                "conclusion": None,
+                "html_url": "https://example.invalid/ci/10",
+                "created_at": "2026-12-23T01:00:00Z",
+            },
+            {
+                "head_sha": SHA,
+                "id": 9,
+                "status": "completed",
+                "conclusion": "success",
+                "html_url": "https://example.invalid/ci/9",
+                "created_at": "2026-12-23T00:00:00Z",
+            },
+        ]
+        self.assertIsNone(ai_review.fetch_latest_ci_result(fake, SHA))
+        fake.ci_runs.insert(
+            0,
+            {
+                "head_sha": SHA,
+                "id": 11,
+                "status": "completed",
+                "conclusion": "success",
+                "html_url": "https://example.invalid/ci/11",
+                "created_at": "2026-12-23T02:00:00Z",
+            },
+        )
+        self.assertEqual(
+            ai_review.fetch_latest_ci_result(fake, SHA),
+            ("success", "https://example.invalid/ci/11"),
+        )
+
     def test_large_unrelated_maintenance_issue_creates_issue_and_pr(self):
         verdict = verdict_payload(
             summary="当前 PR 无阻塞，另发现过期维护文档。",
@@ -1708,6 +1960,22 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(code, 0)
         deepseek.assert_not_called()
         self.assertEqual(fake.merge_requests, [])
+
+
+class WorkflowConfigTests(unittest.TestCase):
+    def test_workflow_does_not_cancel_in_progress_reviews(self):
+        text = (ROOT / ".github" / "workflows" / "ai-review.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("cancel-in-progress: false", text)
+        self.assertNotIn("cancel-in-progress: true", text)
+        self.assertRegex(
+            text, r"issue_comment:\s*\n\s*types:\s*\[created,\s*edited\]"
+        )
+        self.assertIn("pull_request_review:", text)
+        self.assertIn("pull_request_review_comment:", text)
+        self.assertIn("RUN_ACTION:", text)
+        self.assertIn("TRIGGER_AUTHOR:", text)
 
 
 class FakeHttpResponse:

@@ -1839,6 +1839,51 @@ def apply_fix_changes(
     return applied, ""
 
 
+def fetch_existing_file_modes(
+    client: GitHubClient, base_tree_sha: str, paths: list[str]
+) -> dict[str, str]:
+    """按目录逐层读取 Git tree，返回已有文件当前的 mode（例如 100755 / 100644）。"""
+    tree_cache: dict[str, list[dict[str, Any]]] = {}
+    modes: dict[str, str] = {}
+    for raw_path in paths:
+        path = normalize_relative_path(raw_path)
+        if not path:
+            continue
+        parts = [part for part in path.split("/") if part]
+        if not parts:
+            continue
+        tree_sha = base_tree_sha
+        for index, part in enumerate(parts):
+            entries = tree_cache.get(tree_sha)
+            if entries is None:
+                payload = client.request(
+                    "GET", "/repos/%s/git/trees/%s" % (client.repo, tree_sha)
+                )
+                raw_entries = payload.get("tree") if isinstance(payload, dict) else None
+                entries = [
+                    item for item in (raw_entries or []) if isinstance(item, dict)
+                ]
+                tree_cache[tree_sha] = entries
+            entry = next(
+                (item for item in entries if str(item.get("path") or "") == part),
+                None,
+            )
+            if entry is None:
+                break
+            if index == len(parts) - 1:
+                if entry.get("type") == "blob":
+                    mode = str(entry.get("mode") or "")
+                    if mode in {"100644", "100755"}:
+                        modes[path] = mode
+                break
+            if entry.get("type") != "tree":
+                break
+            tree_sha = str(entry.get("sha") or "")
+            if not tree_sha:
+                break
+    return modes
+
+
 def create_git_commit_with_changes(
     client: GitHubClient,
     parent_sha: str,
@@ -1850,6 +1895,15 @@ def create_git_commit_with_changes(
     base_tree_sha = str(((commit_info or {}).get("tree") or {}).get("sha") or "")
     if not base_tree_sha:
         raise ReviewError("读取父提交 tree 失败")
+    existing_modes = fetch_existing_file_modes(
+        client,
+        base_tree_sha,
+        [
+            str(change.get("path") or "")
+            for change in changes
+            if str(change.get("action") or "") != "create"
+        ],
+    )
     tree_entries: list[dict[str, Any]] = []
     for change in changes:
         blob = client.request(
@@ -1863,7 +1917,7 @@ def create_git_commit_with_changes(
         tree_entries.append(
             {
                 "path": change["path"],
-                "mode": "100644",
+                "mode": existing_modes.get(str(change["path"]), "100644"),
                 "type": "blob",
                 "sha": blob_sha,
             }
@@ -1924,7 +1978,7 @@ def dispatch_ai_review(
 def fetch_latest_ci_result(
     client: GitHubClient, head_sha: str
 ) -> tuple[str, str] | None:
-    """查询指定提交已完成的最新一次 CI 工作流结论；没有完成记录时返回 None。"""
+    """查询指定提交最新一次 CI 工作流结论；最新运行尚未完成或没有记录时返回 None。"""
     encoded_sha = urllib.parse.quote(str(head_sha), safe="")
     path = (
         "/repos/%s/actions/workflows/ci.yml/runs?head_sha=%s&per_page=20"
@@ -1932,23 +1986,29 @@ def fetch_latest_ci_result(
     )
     payload = client.request("GET", path)
     runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
-    completed: list[dict[str, Any]] = []
+    matched: list[dict[str, Any]] = []
     if isinstance(runs, list):
         for run in runs:
             if not isinstance(run, dict):
                 continue
             if str(run.get("head_sha") or "") != head_sha:
                 continue
-            status = str(run.get("status") or "").strip().lower()
-            conclusion = str(run.get("conclusion") or "").strip().lower()
-            if status == "completed" and conclusion:
-                completed.append(run)
-    if not completed:
+            matched.append(run)
+    if not matched:
         return None
-    completed.sort(key=lambda run: str(run.get("created_at") or ""))
-    latest = completed[-1]
+    matched.sort(
+        key=lambda run: (
+            str(run.get("created_at") or ""),
+            int(run.get("id") or 0),
+        )
+    )
+    latest = matched[-1]
+    status = str(latest.get("status") or "").strip().lower()
+    conclusion = str(latest.get("conclusion") or "").strip().lower()
+    if status != "completed" or not conclusion:
+        return None
     return (
-        str(latest.get("conclusion") or "").strip().lower(),
+        conclusion,
         str(latest.get("html_url") or ""),
     )
 
@@ -2099,14 +2159,16 @@ def run_auto_fix(
         fix_parsed = parse_fix_content(fix_content)
     except (ReviewError, GitHubError) as exc:
         return fail("生成修复内容失败：%s" % exc)
-    try:
-        for change in fix_parsed["changes"]:
-            path = normalize_relative_path(change.get("path"))
-            if not path or path in contents:
-                continue
-            contents[path] = fetch_repo_file_content(client, path, ref)
-    except (GitHubError, ReviewError) as exc:
-        return fail("读取待修改文件失败：%s" % exc)
+    allowed_targets = set(target_files)
+    for change in fix_parsed["changes"]:
+        path = normalize_relative_path(change.get("path"))
+        if not is_auto_editable_path(path):
+            return fail("目标路径不在维护类可编辑范围内：%s" % (path or "?"))
+        if path not in allowed_targets:
+            return fail(
+                "修复模型尝试修改未声明的目标文件：%s（只允许：%s）"
+                % (path or "?", "、".join(target_files) or "无")
+            )
     applied, error = apply_fix_changes(fix_parsed["changes"], contents)
     if error:
         return fail(error)
@@ -2829,44 +2891,6 @@ def run_review(env: dict[str, str]) -> int:
     if not api_key:
         raise ReviewError("缺少 DEEPSEEK_API_KEY secret，无法调用 AI 审核")
 
-    if event == "workflow_dispatch":
-        print(
-            "等待 PR #%s 提交 %s 的 CI 结果"
-            % (pr_number, current_sha[:7])
-        )
-        ci_timeout = env_non_negative_int(
-            env, "CI_WAIT_TIMEOUT_SECONDS", CI_WAIT_TIMEOUT_SECONDS
-        )
-        ci_interval = env_non_negative_int(
-            env, "CI_POLL_INTERVAL_SECONDS", CI_POLL_INTERVAL_SECONDS
-        )
-        ci_conclusion, ci_url, ci_timed_out = wait_for_ci_result(
-            client, current_sha, ci_timeout, ci_interval
-        )
-        run_conclusion = ci_conclusion or ("timeout" if ci_timed_out else "")
-        if ci_url:
-            run_url = ci_url
-        if ci_timed_out:
-            print("等待 CI 完成超时，本轮不会合并", file=sys.stderr)
-    elif event in {"issue_comment", "pull_request_review", "pull_request_review_comment"}:
-        try:
-            ci_result = fetch_latest_ci_result(client, current_sha)
-        except GitHubError as exc:
-            print("查询 CI 结果失败：%s" % exc, file=sys.stderr)
-            ci_result = None
-        if ci_result is None:
-            message = (
-                "PR #%s 提交 %s 的 CI 尚未完成，跳过本次评论触发的审核；"
-                "CI 完成后会由 workflow_run 触发审核。"
-                % (pr_number, current_sha[:7])
-            )
-            print(message)
-            write_step_summary(message)
-            return 0
-        run_conclusion, ci_url = ci_result
-        if ci_url:
-            run_url = ci_url
-
     run_action = str(env.get("RUN_ACTION") or "").strip().lower()
     trigger_author = str(env.get("TRIGGER_AUTHOR") or "").strip()
     trigger_body = str(env.get("TRIGGER_BODY") or "").strip()
@@ -2956,6 +2980,30 @@ def run_review(env: dict[str, str]) -> int:
                     "kind": event,
                     "body": trigger_body,
                 }
+
+    if event == "workflow_dispatch" or event in {
+        "issue_comment",
+        "pull_request_review",
+        "pull_request_review_comment",
+    }:
+        print(
+            "等待 PR #%s 提交 %s 的 CI 结果"
+            % (pr_number, current_sha[:7])
+        )
+        ci_timeout = env_non_negative_int(
+            env, "CI_WAIT_TIMEOUT_SECONDS", CI_WAIT_TIMEOUT_SECONDS
+        )
+        ci_interval = env_non_negative_int(
+            env, "CI_POLL_INTERVAL_SECONDS", CI_POLL_INTERVAL_SECONDS
+        )
+        ci_conclusion, ci_url, ci_timed_out = wait_for_ci_result(
+            client, current_sha, ci_timeout, ci_interval
+        )
+        run_conclusion = ci_conclusion or ("timeout" if ci_timed_out else "")
+        if ci_url:
+            run_url = ci_url
+        if ci_timed_out:
+            print("等待 CI 完成超时，本轮不会合并", file=sys.stderr)
 
     raw_files = client.paginate("/repos/%s/pulls/%s/files" % (repo, pr_number))
     commits = client.paginate(
