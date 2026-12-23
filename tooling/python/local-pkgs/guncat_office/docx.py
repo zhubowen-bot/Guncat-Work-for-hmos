@@ -2794,8 +2794,10 @@ def _qa_report_lines(res, expected=None):
     if pk:
         lines.append("- 页面构成：" + "，".join("%s × %d" % ({"cover": "封面", "toc": "目录", "body": "正文"}.get(k, k), pk.count(k)) for k in ["cover", "toc", "body"] if pk.count(k)))
     lines.append("- 预览缩放：150 dpi；A4 = 1240×1754 px（Letter = 1275×1650 px）；每页 PNG 存于 previews 目录，contact sheet 为 contact-sheet.png。")
+    # 与 inspect_docx 保持同一默认口径: expected 未显式给出 aigc 时跟随当前总开关, 不能默认视为开启
+    aigc_on = (expected or {}).get("aigc", core.aigc_mark_enabled())
     lines.append("- 预览包含：封面构图、页眉页脚（含页码%s）、正文折行与首行缩进、标题层级、表格跨页重复表头、callout、引语、统计卡、图片/图表与题注%s。" % (
-        "与 AI生成" if (expected or {}).get("aigc", True) else "", "、AIGC 末尾声明" if (expected or {}).get("aigc", True) else ""))
+        "与 AI生成" if aigc_on else "", "、AIGC 末尾声明" if aigc_on else ""))
     lines.append("")
     lines += ["## 4. Word 结构与样式（回读）", ""]
     rb = read
