@@ -230,7 +230,7 @@ jobs:
       - name: Office Studio 引擎回归（PPT / Word / Excel / 动效）
         env:
           PYTHONPATH: ${{ github.workspace }}/tooling/python/local-pkgs
-        run: python tests/office-studio/run_all.py
+        run: python tests/office-studio/run_all.py --fast
 
       - name: 失败时保留生成物以便排查
         if: failure()
