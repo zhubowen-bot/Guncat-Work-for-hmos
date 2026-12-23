@@ -650,6 +650,42 @@ class PureLogicTests(unittest.TestCase):
         _, error = ai_review.apply_fix_changes(overwrite["changes"], {"docs/a.md": "A"})
         self.assertIn("文件已存在", error)
 
+    def test_format_bot_feedback_keeps_newest_entries_and_marks_truncation(self):
+        entries = [
+            {
+                "kind": "issue_comment",
+                "bot": "coderabbit",
+                "item": {"id": index},
+                "time": None,
+                "text": "反馈 %02d" % index,
+            }
+            for index in range(1, 46)
+        ]
+        formatted = ai_review.format_bot_feedback(entries)
+        self.assertIn("已省略 5 条更早的机器人评论", formatted)
+        self.assertNotIn("反馈 05", formatted)
+        self.assertIn("反馈 06", formatted)
+        self.assertIn("反馈 45", formatted)
+        self.assertLess(formatted.index("反馈 06"), formatted.index("反馈 45"))
+
+    def test_format_bot_feedback_char_budget_keeps_latest_entries(self):
+        entries = [
+            {
+                "kind": "review_comment",
+                "bot": "coderabbit",
+                "item": {"id": index, "path": "docs/readme.md", "line": index},
+                "time": None,
+                "text": "条目%02d " % index + ("内容" * 1900),
+            }
+            for index in range(1, 11)
+        ]
+        formatted = ai_review.format_bot_feedback(entries)
+        self.assertIn("已省略 7 条更早的机器人评论", formatted)
+        self.assertIn("条目08", formatted)
+        self.assertIn("条目10", formatted)
+        self.assertNotIn("条目01", formatted)
+        self.assertLess(formatted.index("条目08"), formatted.index("条目10"))
+
 
 class ReviewFlowTests(unittest.TestCase):
     def run_flow(
@@ -1305,6 +1341,82 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertIn(final_text, messages[1]["content"])
         self.assertEqual(len(fake.merge_requests), 1)
         self.assertIn("已自动合并", fake.issue_comments[-1])
+
+    def test_edited_bot_comment_after_commit_is_included_and_passed_as_trigger(self):
+        fake = FakeGitHub(
+            make_pr(),
+            DOC_FILES,
+            commits=[
+                {
+                    "commit": {
+                        "message": "docs: 更新说明",
+                        "committer": {"date": "2026-12-23T01:00:00Z"},
+                    }
+                }
+            ],
+        )
+        fake.check_runs = [
+            make_check_run(
+                status="completed", conclusion="success", app_slug="coderabbitai"
+            )
+        ]
+        final_text = "CodeRabbit 最终评审：没有阻塞问题。"
+        fake.bot_issue_comments = [
+            make_comment(
+                "coderabbitai[bot]",
+                final_text,
+                created_at="2026-12-22T23:00:00Z",
+                updated_at="2026-12-23T01:05:00Z",
+                id=701,
+            )
+        ]
+        content = json.dumps(verdict_payload())
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "edited",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                "TRIGGER_ACTOR": "coderabbitai[bot]",
+                "TRIGGER_BODY": final_text,
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        messages = deepseek.call_args.args[1]
+        self.assertIn("<trigger_comment>", messages[1]["content"])
+        self.assertIn(final_text, messages[1]["content"])
+        feedback = messages[1]["content"].split("<other_bot_feedback>", 1)[1]
+        self.assertIn(final_text, feedback.split("</other_bot_feedback>", 1)[0])
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertIn("已自动合并", fake.issue_comments[-1])
+
+    def test_fetch_bot_activity_uses_updated_at_for_edit_filtering(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.bot_issue_comments = [
+            make_comment(
+                "coderabbitai[bot]",
+                "已过期的旧评论",
+                created_at="2026-12-22T20:00:00Z",
+                updated_at="2026-12-22T21:00:00Z",
+                id=711,
+            ),
+            make_comment(
+                "coderabbitai[bot]",
+                "提交后编辑的最终评审",
+                created_at="2026-12-22T23:30:00Z",
+                updated_at="2026-12-23T01:05:00Z",
+                id=712,
+            ),
+        ]
+        head_ts = ai_review.parse_iso_timestamp("2026-12-23T01:00:00Z")
+        entries = ai_review.fetch_bot_activity(fake, 42, head_ts)
+        self.assertEqual([entry["text"] for entry in entries], ["提交后编辑的最终评审"])
 
     def test_inline_comments_are_deduplicated_on_rereview(self):
         issue = {
@@ -2082,6 +2194,7 @@ class WorkflowConfigTests(unittest.TestCase):
         self.assertIn("TRIGGER_ACTOR:", text)
         self.assertIn("RUN_ACTION:", text)
         self.assertIn("TRIGGER_AUTHOR:", text)
+        self.assertIn("timeout-minutes: 90", text)
 
 
 class PreflightTests(unittest.TestCase):

@@ -254,8 +254,8 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   完成 HAP 构建后重新推送。
 - **通过并合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub 合并接口以
   `merge` 方式合并 PR 并删除 head 分支，不使用 GitHub 原生 auto-merge，也不要求人工批准。
-  AI 是最终判定标准；合并前提是审核通过、所有问题已解决、CI 成功且没有正在运行的
-  CodeRabbit / Copilot。
+  AI 是最终判定标准；合并前提是审核通过、所有阻塞问题已由 AI 复核确认解决（不要求 GitHub
+  未解决 review thread 清零）、CI 成功且没有正在运行的 CodeRabbit / Copilot。
 - **协同 CodeRabbit / Copilot（事件驱动，不轮询等待）**：检测到它们仍在审核且未提示额度不足
   时，AI 本轮照常审核但暂不合并并在总结评论说明；它们发表新评论或评审后，由 `issue_comment`
   / `pull_request_review` / `pull_request_review_comment` 事件触发新一轮 AI 审核，结合其意见

@@ -1393,6 +1393,27 @@ def parse_iso_timestamp(value: Any) -> datetime | None:
     return parsed
 
 
+def activity_timestamp(item: Any, *keys: str) -> datetime | None:
+    """取评论 / 评审在多个时间字段（如 created_at / updated_at）中最新的一个。"""
+    if not isinstance(item, dict):
+        return None
+    latest: datetime | None = None
+    for key in keys:
+        ts = parse_iso_timestamp(item.get(key))
+        if ts is not None and (latest is None or ts > latest):
+            latest = ts
+    return latest
+
+
+def item_id_sort_key(item: Any) -> int:
+    if not isinstance(item, dict):
+        return 0
+    try:
+        return int(item.get("id"))
+    except (TypeError, ValueError):
+        return 0
+
+
 def latest_commit_timestamp(commits: list[dict[str, Any]]) -> datetime | None:
     latest: datetime | None = None
     for item in commits:
@@ -1475,7 +1496,7 @@ def fetch_bot_activity(
                     "kind": "issue_comment",
                     "bot": key,
                     "item": item,
-                    "time": parse_iso_timestamp(item.get("created_at")),
+                    "time": activity_timestamp(item, "created_at", "updated_at"),
                     "text": str(item.get("body") or ""),
                 }
             )
@@ -1491,9 +1512,7 @@ def fetch_bot_activity(
                     "kind": "review",
                     "bot": key,
                     "item": item,
-                    "time": parse_iso_timestamp(
-                        item.get("submitted_at") or item.get("created_at")
-                    ),
+                    "time": activity_timestamp(item, "submitted_at", "created_at"),
                     "text": str(item.get("body") or ""),
                 }
             )
@@ -1509,7 +1528,7 @@ def fetch_bot_activity(
                     "kind": "review_comment",
                     "bot": key,
                     "item": item,
-                    "time": parse_iso_timestamp(item.get("created_at")),
+                    "time": activity_timestamp(item, "created_at", "updated_at"),
                     "text": str(item.get("body") or ""),
                 }
             )
@@ -1517,7 +1536,9 @@ def fetch_bot_activity(
         cutoff = head_ts - timedelta(seconds=120)
         entries = [entry for entry in entries if entry["time"] is None or entry["time"] >= cutoff]
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    entries.sort(key=lambda entry: entry["time"] or epoch)
+    entries.sort(
+        key=lambda entry: (entry["time"] or epoch, item_id_sort_key(entry.get("item")))
+    )
     return entries
 
 
@@ -1603,9 +1624,14 @@ def bot_feedback_signature(entries: list[dict[str, Any]]) -> tuple[Any, ...]:
 
 
 def format_bot_feedback(activity: list[dict[str, Any]]) -> str:
+    entries = list(activity)
+    omitted_older = max(0, len(entries) - MAX_BOT_FEEDBACK_ITEMS)
+    if omitted_older:
+        entries = entries[-MAX_BOT_FEEDBACK_ITEMS:]
     blocks: list[str] = []
     total_chars = 0
-    for entry in activity[:MAX_BOT_FEEDBACK_ITEMS]:
+    for index in range(len(entries) - 1, -1, -1):
+        entry = entries[index]
         text = str(entry.get("text") or "").strip()
         if not text:
             continue
@@ -1625,12 +1651,16 @@ def format_bot_feedback(activity: list[dict[str, Any]]) -> str:
             text = text[:MAX_BOT_FEEDBACK_ITEM_CHARS] + "\n……（该评论过长，已截断）"
         block = "%s\n%s" % (header, text)
         if total_chars + len(block) > MAX_BOT_FEEDBACK_CHARS:
-            remaining = MAX_BOT_FEEDBACK_CHARS - total_chars
-            if remaining > 200:
-                blocks.append(block[:remaining] + "\n……（更多评论已截断）")
+            omitted_older += index + 1
             break
         blocks.append(block)
         total_chars += len(block) + 2
+    blocks.reverse()
+    if omitted_older:
+        blocks.insert(
+            0,
+            "（已省略 %d 条更早的机器人评论，仅保留最新反馈）" % omitted_older,
+        )
     return "\n\n".join(blocks)
 
 
@@ -3016,6 +3046,11 @@ def run_review(env: dict[str, str]) -> int:
             )
             print(message)
             write_step_summary(message)
+            trigger_comment = {
+                "author": trigger_author[:100] or "unknown",
+                "kind": event,
+                "body": trigger_body,
+            }
         else:
             print("跳过：评论编辑不是对 AI 审核总结的手动重审勾选")
             return 0

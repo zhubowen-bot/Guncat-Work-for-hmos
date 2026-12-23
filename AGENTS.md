@@ -341,7 +341,8 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
 - **通过即直接合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub
   合并接口以 `merge` 方式合并 PR 并删除 head 分支；不使用 GitHub 原生 auto-merge，不等待人工
   批准，也不要求未解决线程清零。AI 判定通过后被自动合并属于预期行为，不需要再发起“手动审批”。
-  **合并前提是所有问题已解决、审核通过、CI 成功且没有正在运行的 CodeRabbit / Copilot**：
+  **合并前提是 AI 判定所有阻塞问题已解决（不依赖 GitHub review thread 是否清零）、审核通过、
+  CI 成功且没有正在运行的 CodeRabbit / Copilot**：
   检测到它们仍在审核且未提示额度不足时，本轮照常完成审核但**不合并**，不在同一次运行内
   同步等待；它们发表新评论或评审后由 `issue_comment` / `pull_request_review` /
   `pull_request_review_comment` 事件触发新一轮 AI 审核（包括机器人把占位评论编辑为正式
