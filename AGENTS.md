@@ -284,9 +284,29 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 1. **根目录 `build-profile.json5`**：本机签名配置，来自 `build-profile.json5.example`。worktree
    没有就从主目录复制一份到 worktree 根目录。缺失时报
    `Cannot find project build file build-profile.json5`。
-2. **根目录 `oh_modules/` 与 `entry/oh_modules/`**：`ohpm install` 生成的本机依赖，主目录已有就
-   复制到 worktree 对应位置。
-3. **hvigor 工具链缓存**：hvigor 按 `sha256("<项目根目录绝对路径>:<hvigor 版本>")` 的前 32 位在
+2. **`oh_modules/` 必须在 worktree 内自洽**：`ohpm install` 生成的依赖及其软链解析后的真实路径
+   都要落在 worktree 根目录内；不要把整个 `oh_modules/` 或 `entry/oh_modules/` 做成指向主目录的
+   Junction / 软链接，否则 hvigor 会把 worktree 外的模块路径当成模块名，报 `Failed to resolve
+   OhmUrl`、`EINVAL: invalid argument, mkdir '...\entry\build\...\debug\C:'`，或让
+   `service/IecRuntime.ets` 等文件出现成批 `arkts-no-any-unknown`（模块类型没解析到，并非源码
+   回归）。具体落地：
+   - 根目录 `oh_modules/` 实体复制到 worktree（含 `.ohpm/` 与 `@ohos/`，并解引用内部软链，
+     如 `cp -rL <主目录>/oh_modules/. <worktree>/oh_modules/`）。Windows 无符号链接权限时
+     `cp -a` 会因创建软链失败，改用解引用复制。
+   - `entry/oh_modules/iec` 指向 **worktree 自己的** `third_party/bettersh/iec/platform/ohos/har`，
+     不要指向主目录的 HAR。
+   - `entry/oh_modules/@luvi/lv-markdown-in` 指向 worktree 内
+     `oh_modules/.ohpm/oh_modules/@luvi/lv-markdown-in`。
+3. **IEC HAR 被 `.gitignore` 排除的构建产物**：HAR 在 `third_party/bettersh/iec/platform/ohos/har`，
+   以下产物不会随新 worktree checkout，主应用编译却需要，可从主目录同名 HAR 复制到 worktree（都
+   只留在本机，不要提交）：
+   - `oh_modules/libiec_server.so/`：这是 HAR 的 native 模块类型入口（目录名带 `.so`），从同一
+     HAR 的 `src/main/cpp/types/libiec_server/` 复制整个实体目录（含 `Index.d.ts` 与
+     `oh-package.json5`）。缺失时 `libiec_server.so` 解析成 any，`IecRuntime.ets` 会报成批
+     `Use explicit types instead of "any", "unknown" (arkts-no-any-unknown)`。
+   - `libs/arm64-v8a/libnode.so`：从主目录同名 HAR 的 `libs/arm64-v8a/` 复制，或用原生构建
+     流程重建。
+4. **hvigor 工具链缓存**：hvigor 按 `sha256("<项目根目录绝对路径>:<hvigor 版本>")` 的前 32 位在
    `~/.hvigor/project_caches/<hash>/workspace` 查找工具链，worktree 路径不同会算出新 hash，因此
    缓存缺失。可新建该目录下的 `workspace/node_modules/@ohos/`，把 `hvigor`、
    `hvigor-ohos-plugin` 做成指向 DevEco Studio 的 Junction（分别是
