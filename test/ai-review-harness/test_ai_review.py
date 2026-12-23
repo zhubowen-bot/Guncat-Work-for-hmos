@@ -92,6 +92,26 @@ APP_FILES = [
 ]
 
 
+def make_check_run(name="CodeRabbit", status="in_progress", conclusion=None, app_slug=""):
+    return {
+        "name": name,
+        "status": status,
+        "conclusion": conclusion,
+        "app": {"slug": app_slug},
+        "output": {},
+    }
+
+
+def make_comment(login, body, created_at="2026-12-23T00:00:00Z", **extra):
+    data = {
+        "user": {"login": login},
+        "body": body,
+        "created_at": created_at,
+    }
+    data.update(extra)
+    return data
+
+
 class FakeGitHub:
     def __init__(self, pr, files, commits=None, latest_pr=None):
         self.repo = REPO
@@ -106,6 +126,15 @@ class FakeGitHub:
         self.inline_comments = []
         self.issue_comments = []
         self.merge_requests = []
+        self.bot_issue_comments = []
+        self.reviews = []
+        self.review_comments = []
+        self.check_runs = []
+        self.check_run_responses = None
+        self.open_issues = []
+        self.created_issues = []
+        self.issue_updates = []
+        self.issue_thread_comments = []
         self._pr_reads = 0
         self.merge_error = None
 
@@ -115,12 +144,36 @@ class FakeGitHub:
         if method == "GET" and path.startswith("/repos/%s/pulls/" % REPO) and path.count("/") == 5:
             self._pr_reads += 1
             return pr
+        if method == "GET" and "/commits/" in path and "/check-runs" in path:
+            if self.check_run_responses:
+                if len(self.check_run_responses) > 1:
+                    runs = self.check_run_responses.pop(0)
+                else:
+                    runs = self.check_run_responses[0]
+            else:
+                runs = self.check_runs
+            return {"total_count": len(runs), "check_runs": runs}
         if method == "POST" and path.endswith("/pulls/42/comments"):
             self.inline_comments.append(body)
             return {"id": len(self.inline_comments)}
-        if method == "POST" and path.endswith("/issues/42/comments"):
-            self.issue_comments.append(body["body"])
-            return {"id": len(self.issue_comments)}
+        if method == "POST" and path == "/repos/%s/issues" % REPO:
+            number = 900 + len(self.created_issues)
+            self.created_issues.append(body)
+            return {
+                "number": number,
+                "html_url": "https://github.com/%s/issues/%s" % (REPO, number),
+            }
+        if method == "POST" and "/issues/" in path and path.endswith("/comments"):
+            number = int(path.split("/issues/", 1)[1].split("/", 1)[0])
+            if number == 42:
+                self.issue_comments.append(body["body"])
+                return {"id": len(self.issue_comments)}
+            self.issue_thread_comments.append({"number": number, "body": body["body"]})
+            return {"id": len(self.issue_thread_comments)}
+        if method == "PATCH" and "/issues/" in path:
+            number = int(path.rsplit("/", 1)[-1])
+            self.issue_updates.append((path, body))
+            return {"number": number, "state": "closed"}
         if method == "PUT" and path.endswith("/pulls/42/merge"):
             self.merge_requests.append(body)
             if self.merge_error:
@@ -135,6 +188,14 @@ class FakeGitHub:
             return self.files
         if path.endswith("/commits"):
             return self.commits
+        if "/issues/42/comments" in path:
+            return self.bot_issue_comments
+        if "/pulls/42/reviews" in path:
+            return self.reviews
+        if "/pulls/42/comments" in path:
+            return self.review_comments
+        if "/issues?state=open" in path:
+            return self.open_issues
         raise AssertionError("unexpected paginate: %s" % path)
 
 
@@ -292,6 +353,64 @@ class PureLogicTests(unittest.TestCase):
         self.assertFalse(final["approved"])
         self.assertFalse(ai_review.should_merge(final, True))
 
+    def test_parse_verdict_resolved_issues_and_filter_unknown(self):
+        parsed = ai_review.parse_verdict(
+            json.dumps(
+                verdict_payload(
+                    resolved_issues=[
+                        {"number": "12", "reason": "已修复"},
+                        {"number": 12, "reason": "重复"},
+                        {"number": 0, "reason": "无效"},
+                        {"number": 95},
+                        "bad",
+                    ]
+                )
+            ),
+            {"docs/readme.md"},
+        )
+        self.assertEqual(
+            [(item["number"], item["reason"]) for item in parsed["resolved_issues"]],
+            [(12, "已修复"), (95, "")],
+        )
+        final = ai_review.finalize_verdict(parsed, hap_build_evidence=False)
+        filtered = ai_review.filter_resolved_issues(final, [{"number": 12, "title": "t"}])
+        self.assertEqual([item["number"] for item in filtered], [12])
+        self.assertEqual([item["number"] for item in final["resolved_issues"]], [12])
+
+    def test_bot_quota_signal_patterns(self):
+        self.assertTrue(
+            ai_review.text_has_quota_signal(
+                "Copilot was unable to review this pull request because the user who "
+                "requested the review has insufficient remaining quota."
+            )
+        )
+        self.assertTrue(
+            ai_review.text_has_quota_signal("Rate limit exceeded. Please try again in 5 minutes.")
+        )
+        self.assertTrue(ai_review.text_has_quota_signal("暂时没有额度了，请等待 30 分钟后再试"))
+        self.assertTrue(ai_review.text_has_quota_signal("资源库没有余量"))
+        self.assertFalse(ai_review.text_has_quota_signal("Review completed, looks good to me."))
+        self.assertFalse(ai_review.text_has_quota_signal("Feels like a limited approach."))
+
+    def test_bot_identity_matching(self):
+        self.assertEqual(ai_review.bot_key_for_login("coderabbitai[bot]"), "coderabbit")
+        self.assertEqual(ai_review.bot_key_for_login("Copilot"), "copilot")
+        self.assertEqual(
+            ai_review.bot_key_for_login("copilot-pull-request-reviewer[bot]"), "copilot"
+        )
+        self.assertEqual(ai_review.bot_key_for_login("github-actions[bot]"), "")
+        self.assertEqual(
+            ai_review.bot_key_for_check_run(make_check_run(app_slug="coderabbitai")),
+            "coderabbit",
+        )
+        self.assertEqual(
+            ai_review.bot_key_for_check_run(
+                make_check_run(name="copilot-pull-request-reviewer", app_slug="github-actions")
+            ),
+            "copilot",
+        )
+        self.assertEqual(ai_review.bot_key_for_check_run(make_check_run(name="CI")), "")
+
     def test_prepare_files_prioritizes_app_core_and_truncates(self):
         many = [
             {
@@ -317,12 +436,29 @@ class PureLogicTests(unittest.TestCase):
 
 
 class ReviewFlowTests(unittest.TestCase):
-    def run_flow(self, pr, files, model_result, env=None, latest_pr=None, commits=None):
-        fake = FakeGitHub(pr, files, commits=commits, latest_pr=latest_pr)
-        content, usage, finish = model_result
-        with mock.patch.object(ai_review, "GitHubClient", return_value=fake), mock.patch.object(
-            ai_review, "call_deepseek", return_value=(content, usage, finish)
-        ) as deepseek:
+    def run_flow(
+        self,
+        pr,
+        files,
+        model_result,
+        env=None,
+        latest_pr=None,
+        commits=None,
+        fake=None,
+        side_effect=None,
+    ):
+        if fake is None:
+            fake = FakeGitHub(pr, files, commits=commits, latest_pr=latest_pr)
+        if side_effect is not None:
+            deepseek_patch = mock.patch.object(
+                ai_review, "call_deepseek", side_effect=side_effect
+            )
+        else:
+            content, usage, finish = model_result
+            deepseek_patch = mock.patch.object(
+                ai_review, "call_deepseek", return_value=(content, usage, finish)
+            )
+        with mock.patch.object(ai_review, "GitHubClient", return_value=fake), deepseek_patch as deepseek:
             code = ai_review.run_review(make_env(**(env or {})))
         return code, fake, deepseek
 
@@ -372,6 +508,7 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(len(fake.issue_comments), 1)
         self.assertIn("未解决意见", fake.issue_comments[0])
         self.assertIn("未合并", fake.issue_comments[0])
+        self.assertEqual(fake.created_issues, [])
 
     def test_app_code_without_hap_evidence_blocks(self):
         content = json.dumps(
@@ -460,6 +597,239 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(len(fake.merge_requests), 1)
         self.assertIn("自动合并失败", fake.issue_comments[0])
+
+    def test_waits_for_active_bot_then_rechecks_and_merges(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.check_run_responses = [
+            [make_check_run(status="in_progress", app_slug="coderabbitai")],
+            [make_check_run(status="completed", conclusion="success", app_slug="coderabbitai")],
+        ]
+        fake.bot_issue_comments = [
+            make_comment("coderabbitai[bot]", "CodeRabbit 发现需要确认的问题。"),
+            make_comment("github-actions[bot]", "CI 汇报，不应进入其他 Bot 反馈。"),
+        ]
+        first = json.dumps(verdict_payload(summary="初审通过。"))
+        second = json.dumps(verdict_payload(summary="结合 CodeRabbit 评论复核通过。"))
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            None,
+            fake=fake,
+            side_effect=[(first, {}, "stop"), (second, {}, "stop")],
+            env={
+                "OTHER_BOT_POLL_INTERVAL_SECONDS": "0",
+                "OTHER_BOT_WAIT_TIMEOUT_SECONDS": "30",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 2)
+        first_messages = deepseek.call_args_list[0].args[1]
+        self.assertIn("<open_issues>", first_messages[1]["content"])
+        second_messages = deepseek.call_args_list[1].args[1]
+        self.assertIn("<other_bot_feedback>", second_messages[1]["content"])
+        self.assertIn("CodeRabbit 发现需要确认的问题。", second_messages[1]["content"])
+        self.assertNotIn("CI 汇报", second_messages[1]["content"])
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertIn("结合其评论二次复核", fake.issue_comments[-1])
+        self.assertIn("已自动合并", fake.issue_comments[-1])
+
+    def test_active_bot_with_quota_notice_is_ignored(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.check_runs = [
+            make_check_run(name="copilot-pull-request-reviewer", status="in_progress")
+        ]
+        fake.reviews = [
+            {
+                "user": {"login": "copilot-pull-request-reviewer[bot]"},
+                "state": "COMMENTED",
+                "body": (
+                    "Copilot was unable to review this pull request because the user who "
+                    "requested the review has insufficient remaining quota."
+                ),
+                "submitted_at": "2026-12-23T00:00:00Z",
+            }
+        ]
+        content = json.dumps(verdict_payload())
+        code, fake, deepseek = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 1)
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertIn("已忽略", fake.issue_comments[-1])
+        self.assertIn("Copilot", fake.issue_comments[-1])
+
+    def test_second_pass_rejection_marks_blocking_and_skips_merge(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.check_run_responses = [
+            [make_check_run(status="in_progress", app_slug="coderabbitai")],
+            [make_check_run(status="completed", conclusion="success", app_slug="coderabbitai")],
+        ]
+        fake.review_comments = [
+            make_comment("Copilot", "这里有问题", path="docs/readme.md", line=2)
+        ]
+        first = json.dumps(verdict_payload())
+        second = json.dumps(
+            verdict_payload(
+                approved=False,
+                summary="复核发现阻塞问题。",
+                issues=[
+                    {
+                        "severity": "blocking",
+                        "path": "docs/readme.md",
+                        "line": 2,
+                        "title": "复核发现真实问题",
+                        "body": "需要修改。",
+                    }
+                ],
+            )
+        )
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            None,
+            fake=fake,
+            side_effect=[(first, {}, "stop"), (second, {}, "stop")],
+            env={
+                "OTHER_BOT_POLL_INTERVAL_SECONDS": "0",
+                "OTHER_BOT_WAIT_TIMEOUT_SECONDS": "30",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 2)
+        self.assertEqual(fake.merge_requests, [])
+        self.assertEqual(len(fake.inline_comments), 1)
+        self.assertIn("阻塞", fake.inline_comments[0]["body"])
+        self.assertIn("复核发现真实问题", fake.inline_comments[0]["body"])
+        self.assertIn("AI 审核未通过", fake.issue_comments[-1])
+        self.assertIn("二次复核", fake.issue_comments[-1])
+
+    def test_wait_timeout_does_not_merge(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.check_runs = [
+            make_check_run(status="in_progress", app_slug="coderabbitai")
+        ]
+        content = json.dumps(verdict_payload())
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={"OTHER_BOT_WAIT_TIMEOUT_SECONDS": "0"},
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(deepseek.call_count, 1)
+        self.assertEqual(fake.merge_requests, [])
+        self.assertIn("等待其他审核超时", fake.issue_comments[-1])
+        self.assertIn("本次不合并", fake.issue_comments[-1])
+
+    def test_non_blocking_suggestion_creates_issue_and_dedupes(self):
+        suggestion = {
+            "severity": "suggestion",
+            "path": "docs/readme.md",
+            "line": 2,
+            "title": "补充边界说明",
+            "body": "建议补充边界条件。",
+        }
+        content = json.dumps(verdict_payload(issues=[suggestion]))
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        code, fake, _ = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertEqual(len(fake.created_issues), 1)
+        payload = fake.created_issues[0]
+        self.assertEqual(payload["title"], "[AI 审核建议] 补充边界说明")
+        fingerprint = ai_review.suggestion_fingerprint(suggestion)
+        self.assertIn("<!-- guncat-ai-suggestion:%s -->" % fingerprint, payload["body"])
+        self.assertIn("PR #42", payload["body"])
+        self.assertIn("建议已创建 issue", fake.issue_comments[-1])
+
+        duplicate_fake = FakeGitHub(make_pr(), DOC_FILES)
+        duplicate_fake.open_issues = [
+            {
+                "number": 77,
+                "state": "open",
+                "title": "[AI 审核建议] 补充边界说明",
+                "body": "<!-- guncat-ai-suggestion:%s -->\n已有 issue" % fingerprint,
+            }
+        ]
+        code, duplicate_fake, _ = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=duplicate_fake
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(duplicate_fake.created_issues, [])
+
+    def test_merged_pr_closes_resolved_open_issues(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.open_issues = [
+            {
+                "number": 12,
+                "state": "open",
+                "title": "已有问题",
+                "body": "详情",
+                "html_url": "https://example.invalid/issues/12",
+            },
+            {
+                "number": 13,
+                "state": "open",
+                "title": "未解决",
+                "body": "其他",
+                "html_url": "https://example.invalid/issues/13",
+            },
+        ]
+        content = json.dumps(
+            verdict_payload(
+                resolved_issues=[
+                    {"number": 12, "reason": "修复了该问题"},
+                    {"number": 999, "reason": "不在开放列表"},
+                ]
+            )
+        )
+        code, fake, deepseek = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(fake.merge_requests), 1)
+        first_messages = deepseek.call_args_list[0].args[1]
+        self.assertIn("#12 已有问题", first_messages[1]["content"])
+        self.assertEqual(
+            fake.issue_updates,
+            [
+                (
+                    "/repos/%s/issues/12" % REPO,
+                    {"state": "closed", "state_reason": "completed"},
+                )
+            ],
+        )
+        self.assertEqual(len(fake.issue_thread_comments), 1)
+        self.assertEqual(fake.issue_thread_comments[0]["number"], 12)
+        self.assertIn("PR #42", fake.issue_thread_comments[0]["body"])
+        self.assertIn("修复了该问题", fake.issue_thread_comments[0]["body"])
+        self.assertIn("已解决并关闭 issue", fake.issue_comments[-1])
+        self.assertIn("#12", fake.issue_comments[-1])
+
+    def test_merge_failure_does_not_close_resolved_issue(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.open_issues = [
+            {
+                "number": 12,
+                "state": "open",
+                "title": "已有问题",
+                "body": "详情",
+            }
+        ]
+        fake.merge_error = "Pull Request is not mergeable"
+        content = json.dumps(
+            verdict_payload(resolved_issues=[{"number": 12, "reason": "修复"}])
+        )
+        code, fake, _ = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 1)
+        self.assertEqual(fake.issue_updates, [])
+        self.assertEqual(fake.issue_thread_comments, [])
 
 
 if __name__ == "__main__":
