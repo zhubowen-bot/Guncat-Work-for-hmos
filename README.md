@@ -1,6 +1,6 @@
 # Guncat Work（鸿蒙版）
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-3-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-4-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 > 中文 | [English](README_EN.md)
@@ -303,6 +303,7 @@ Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/e
       <td align="center" valign="top" width="14.28%"><a href="https://guncatwork.netlify.app/"><img src="https://avatars.githubusercontent.com/u/247927128?v=4&size=100" width="100px" height="100px" alt="Guncat"/><br /><sub><b>Guncat</b></sub></a><br /><a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/commits?author=zhubowen-bot" title="Code">💻</a> <a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/commits?author=zhubowen-bot" title="Documentation">📖</a> <a href="#ideas-zhubowen-bot" title="Ideas, Planning, & Feedback">🤔</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://www.coderabbit.ai/?utm_source=cr_org&utm_medium=github"><img src="https://avatars.githubusercontent.com/u/132028505?v=4&size=100" width="100px" height="100px" alt="CodeRabbit"/><br /><sub><b>CodeRabbit</b></sub></a><br /><a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/pulls?q=is%3Apr+reviewed-by%3Acoderabbitai" title="Reviewed Pull Requests">👀</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://allcontributors.org"><img src="https://avatars.githubusercontent.com/u/46410174?v=4&size=100" width="100px" height="100px" alt="All Contributors"/><br /><sub><b>All Contributors</b></sub></a><br /><a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/pulls?q=is%3Apr+reviewed-by%3Aall-contributors" title="Reviewed Pull Requests">👀</a> <a href="#tool-all-contributors" title="Tools">🔧</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://pre-commit.ci"><img src="https://avatars.githubusercontent.com/u/64617429?v=4&size=100" width="100px" height="100px" alt="pre-commit.ci"/><br /><sub><b>pre-commit.ci</b></sub></a><br /><a href="#infra-pre-commit-ci" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a></td>
     </tr>
   </tbody>
 </table>
