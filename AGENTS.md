@@ -258,12 +258,13 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 
 ### 分支与 PR 协作规范
 
-1. **任务开始前先同步 `main`**：每次会话或任务开始时，先在主工作目录执行 `git fetch origin --prune && git pull --ff-only`（等价于 `git merge --ff-only origin/main`），把本地 `main` 快进到最新 `origin/main`——PR 合并后本地 `main` 不会自动更新，必须先同步；再基于最新的 `origin/main` 新建 worktree 与分支。PR 合并后也及时同步本地 `main`。
-2. **禁止直推 `main`**：主工作目录始终停留在 `main`（不切功能分支）；每次会话或独立任务从最新 `main` 切出独立分支开发，再提 PR 合回 `main`。
-3. **一会话/一任务对应一分支一 PR**：同一任务内允许多次 `commit`；收到机器人审核意见或小幅修改时，**必须在原 PR 对应的分支上继续 push**，严禁关闭重开 PR 或另起新 PR。
-4. **动手前先查 PR 状态与 `main` 是否落地**：开始任务、继续修改或判断改动是否生效前，先确认相关 PR 的状态（GitHub 页面或 API 的 `state`/`merged`，如 `gh pr view <n> --json state,mergedAt`），并 `git fetch origin --prune` 后核对 `origin/main` 是否已包含对应的合并提交——PR 可能刚合并而本地 `main` 尚未同步，或合并没有进入当前 `main`。PR 仍为 `open` 时在原分支继续 push；已 `merged` 时不要再往旧分支 push（不会进入 `main`），应同步最新 `main` 后在该基础上新开分支与新 PR。
-5. **单向同步上游**：若 PR 期间 `main` 有新提交，只能在该任务分支上执行 `git fetch origin && git rebase origin/main`（必要时 `git push --force-with-lease`）对齐；**严禁**在 GitHub 开反向 PR 把 `main` 合进功能分支（避免产生多余合并提交）。
-6. **每会话独立 `git worktree`**：每个 AI 会话/任务都必须用 `git worktree` 分配独立的目录与分支（目录如 `.tmp/worktrees/<topic>`，分支名体现任务/会话标识：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`）；AI 只在各自的 worktree 目录里改代码、提交、推送分支、开 PR，主工作目录保持 `main` 不受影响；需要对齐上游时也在该 worktree 内 rebase；PR 合并后在主目录用 `git worktree remove` 清理。
+1. **开工前先查重开放 PR / issue**：从 `main` 新建分支前，先运行 `python3 tooling/pr-overlap.py --query "<问题关键词>" --path <预计改动的文件或目录>`（不传 `--path` 时自动取当前分支相对 `origin/main` 的改动文件；`--all-open` 可列出全部开放 PR / issue；`--strict` 发现机械匹配时退出码为 2）。脚本只按关键词与改动文件做机械筛选，必须再通读开放 PR 列表并核对命中项的标题、正文与 diff，确认是否已有相同或相似修复。**发现重叠时不要重复开分支 / PR**：能在已有 PR 里补充就评论或等待；确需接续时基于已有 PR 的分支开发，并在新 PR 里写明来源与依赖；只有确认不重叠、或原 PR 已关闭 / 合并后，才独立开分支。PR 描述中写明查重结论（如“查重：无重叠”“承接 #25”）；查重失败或无法访问 GitHub 时要在汇报里说明，不能当作没有重叠。
+2. **任务开始前先同步 `main`**：每次会话或任务开始时，先在主工作目录执行 `git fetch origin --prune && git pull --ff-only`（等价于 `git merge --ff-only origin/main`），把本地 `main` 快进到最新 `origin/main`——PR 合并后本地 `main` 不会自动更新，必须先同步；再基于最新的 `origin/main` 新建 worktree 与分支。PR 合并后也及时同步本地 `main`。
+3. **禁止直推 `main`**：主工作目录始终停留在 `main`（不切功能分支）；每次会话或独立任务从最新 `main` 切出独立分支开发，再提 PR 合回 `main`。
+4. **一会话/一任务对应一分支一 PR**：同一任务内允许多次 `commit`；收到机器人审核意见或小幅修改时，**必须在原 PR 对应的分支上继续 push**，严禁关闭重开 PR 或另起新 PR。
+5. **动手前先查 PR 状态与 `main` 是否落地**：开始任务、继续修改或判断改动是否生效前，先确认相关 PR 的状态（GitHub 页面或 API 的 `state`/`merged`，如 `gh pr view <n> --json state,mergedAt`），并 `git fetch origin --prune` 后核对 `origin/main` 是否已包含对应的合并提交——PR 可能刚合并而本地 `main` 尚未同步，或合并没有进入当前 `main`。PR 仍为 `open` 时在原分支继续 push；已 `merged` 时不要再往旧分支 push（不会进入 `main`），应同步最新 `main` 后在该基础上新开分支与新 PR。
+6. **单向同步上游**：若 PR 期间 `main` 有新提交，只能在该任务分支上执行 `git fetch origin && git rebase origin/main`（必要时 `git push --force-with-lease`）对齐；**严禁**在 GitHub 开反向 PR 把 `main` 合进功能分支（避免产生多余合并提交）。
+7. **每会话独立 `git worktree`**：每个 AI 会话/任务都必须用 `git worktree` 分配独立的目录与分支（目录如 `.tmp/worktrees/<topic>`，分支名体现任务/会话标识：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`）；AI 只在各自的 worktree 目录里改代码、提交、推送分支、开 PR，主工作目录保持 `main` 不受影响；需要对齐上游时也在该 worktree 内 rebase；PR 合并后在主目录用 `git worktree remove` 清理。
 
 ### 规则
 

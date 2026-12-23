@@ -228,7 +228,7 @@ ArkTS 不是 TypeScript 的超集，它砍掉了大量动态特性。**最容易
 
 ## 提交与 PR 流程
 
-1. Fork 仓库，从 `main` 创建功能分支。
+1. Fork 仓库，从 `main` 创建功能分支。开工前先查重：`python3 tooling/pr-overlap.py --query "<问题关键词>" --path <预计改动的文件>` 会搜索开放 PR 与 issue（加 `--all-open` 列出全部开放项），发现相同或相似的修复时先在已有 PR 里协作，不要重复开分支。
 2. 使用 AI 代理时先读 [`AGENTS.md`](AGENTS.md)，任务描述可以直接套用[任务请求模板](docs/templates/task-request.md)。
 3. 完成修改，跑通上面对应的验证层（PR 模板里有勾选项，**别勾没跑过的**）。
 4. 提交，遵循下面的提交信息约定。
