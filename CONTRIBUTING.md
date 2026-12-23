@@ -241,14 +241,20 @@ ArkTS 不是 TypeScript 的超集，它砍掉了大量动态特性。**最容易
 AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-review.yml)，审核逻辑在
 [`tooling/ai-review.py`](tooling/ai-review.py)）：
 
-- **审核**：AI 只读 PR 元数据与 diff，不检出、不执行 PR 代码，也不修改任何文件。模型固定为
-  DeepSeek `deepseek-flash`（思考强度 `low`），API Key 存放在仓库 Secret `DEEPSEEK_API_KEY`。
+- **审核**：AI 只读 PR 元数据、diff、开放 issue 与其他机器人评论，不检出、不执行 PR 代码，
+  也不修改仓库文件。模型固定为 DeepSeek `deepseek-flash`（思考强度 `low`），API Key 存放在
+  仓库 Secret `DEEPSEEK_API_KEY`。
 - **不通过**：有阻塞问题时，AI 在对应 diff 行留下**未解决的评审意见（unresolved review
   comment）**，并发布一条总结评论，本次不合并。修改由你（或本地编码代理）在本地完成并重新
   推送，AI 会重新审核；机器人不会自动改代码。
 - **通过并合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub 合并接口以
   `merge` 方式合并 PR 并删除 head 分支，不使用 GitHub 原生 auto-merge，也不要求人工批准。
-  AI 是最终判定标准，CI Report、CodeRabbit 等其它 Bot 的意见只作参考与辅助。
+  AI 是最终判定标准；CodeRabbit、Copilot 的意见会参与等待与二次复核。
+- **协同 CodeRabbit / Copilot**：检测到它们仍在审核且未提示额度不足时，AI 先完成首轮审核但
+  暂不合并，轮询等它们结束后把评论并入二次复核；二次复核不通过会标记阻塞并跳过合并。若它们
+  提示额度 / 资源不足（如 `insufficient remaining quota`、`rate limit exceeded`），则忽略它们。
+- **建议转 issue**：非阻塞 `suggestion` 会由 AI 自动新建 GitHub issue 跟踪（相同指纹不重复）；
+  审核时也会读取开放 issue，PR 合并后自动关闭被本次 PR 解决的 issue。
 - **本地 HAP 构建**：云端 runner 没有 DevEco Studio / HarmonyOS SDK。只有改到应用底层代码
   （ArkTS 实质逻辑、原生层、随包库、Python 运行库、构建配置等）时，AI 才要求本地 HAP 构建
   证明：在 PR 描述或提交信息里注明已运行 `pwsh -File tools/build-check.ps1` 且

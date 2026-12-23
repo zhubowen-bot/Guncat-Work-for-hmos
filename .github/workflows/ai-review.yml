@@ -12,6 +12,9 @@ name: AI Review
 # - 审核只读代码、只发评论与总结，不修改任何文件；只有 AI 审核通过且 CI
 #   conclusion 为 success 时，脚本才调用 GitHub 合并接口（不使用原生 auto-merge，
 #   也不需要人工批准）；
+# - 检测到 CodeRabbit / Copilot 仍在审核且未提示额度不足时，会等待其完成并把评论
+#   并入二次复核；它们提示额度不足时忽略。非阻塞建议会另开 issue 跟踪，PR 合并后
+#   自动关闭被本次 PR 解决的 issue（因此需要 checks: read 与 issues: write 权限）；
 # - 命中路径不依赖 PR 分支里的工作流：本 PR 对脚本/工作流的修改在合入默认分支后
 #   才对后续审核生效。
 
@@ -31,8 +34,11 @@ jobs:
     name: AI 审核与自动合并
     if: ${{ github.event.workflow_run.event == 'pull_request' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
+      checks: read
       contents: write
+      issues: write
       pull-requests: write
     steps:
       - name: 检出默认分支的受信任审核脚本
