@@ -10,11 +10,15 @@
 versionCode 公式、`Constants.APP_VERSION`、README / README_EN 的版本徽章与当前版本行、
 更新记录里的版本范围、「玩转应用」首页 hero-sub 与维护指南「本次修订」、
 `docs/guides/device-verification.md` 的「应用版本」、`CHANGELOG.md` 顶部版本小节。
+versionCode 默认按 `major*100 + minor*10 + patch` 计算；需要偏离公式时，在
+`tooling/version-code-overrides.json` 的 `overrides` 里登记 `"versionName": versionCode`，
+本地与 CI 共用这份显式覆盖。
 CI 在 push tag `v*` 时会自动校验 tag。
 """
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import re
@@ -23,6 +27,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 APP_JSON5 = ROOT / "AppScope/app.json5"
+OVERRIDES = ROOT / "tooling/version-code-overrides.json"
 CONSTANTS = ROOT / "entry/src/main/ets/common/Constants.ts"
 README = ROOT / "README.md"
 README_EN = ROOT / "README_EN.md"
@@ -49,6 +54,30 @@ def find(path: pathlib.Path, pattern: str, label: str):
     return match.group(1), None
 
 
+def load_overrides():
+    """读取 versionName -> versionCode 的显式覆盖；文件不存在时返回空表。"""
+    overrides = {}
+    problems = []
+    if not OVERRIDES.is_file():
+        return overrides, problems
+    try:
+        data = json.loads(OVERRIDES.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {}, ["%s 解析失败: %s" % (rel(OVERRIDES), exc)]
+    raw = data.get("overrides", data) if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return {}, ["%s 的 overrides 必须是 {\"versionName\": versionCode} 对象" % rel(OVERRIDES)]
+    for name, code in raw.items():
+        if name.startswith("_"):
+            continue
+        if not isinstance(name, str) or not isinstance(code, int) or isinstance(code, bool):
+            problems.append("%s: %r -> %r 无效（versionName 为字符串，versionCode 为整数）"
+                            % (rel(OVERRIDES), name, code))
+            continue
+        overrides[name] = code
+    return overrides, problems
+
+
 def main() -> int:
     strict = "--strict" in sys.argv
     tag = None
@@ -65,6 +94,8 @@ def main() -> int:
 
     problems: list[str] = []
     rows: list[tuple[str, str, bool]] = []
+    overrides, override_problems = load_overrides()
+    problems.extend(override_problems)
 
     version_code_raw, err = find(APP_JSON5, r'"versionCode"\s*:\s*(\d+)', " versionCode")
     if err:
@@ -94,21 +125,27 @@ def main() -> int:
         actual, err = find(path, pattern, what)
         record("%s: %s" % (rel(path), what), actual, err, expected)
 
-    # 1. versionCode 公式：major*100 + minor*10 + patch
+    # 1. versionCode：默认 major*100 + minor*10 + patch；有显式覆盖时以覆盖为准
     if version_code_raw is not None:
         match = re.match(r"^(\d+)\.(\d+)\.(\d+)", version)
-        if not match:
-            problems.append("%s: versionName %s 不是 major.minor.patch 形式，无法校验 versionCode"
-                            % (rel(APP_JSON5), version))
-        else:
+        if version in overrides:
+            expected_code = overrides[version]
+            basis = "显式覆盖 %s" % rel(OVERRIDES)
+        elif match:
             expected_code = (int(match.group(1)) * 100
                              + int(match.group(2)) * 10
                              + int(match.group(3)))
+            basis = "公式 major*100+minor*10+patch"
+        else:
+            expected_code = None
+            problems.append("%s: versionName %s 不是 major.minor.patch 形式，且 %s 里没有显式覆盖"
+                            % (rel(APP_JSON5), version, rel(OVERRIDES)))
+        if expected_code is not None:
             same = int(version_code_raw) == expected_code
-            rows.append(("versionCode 公式 (major*100+minor*10+patch)", version_code_raw, same))
+            rows.append(("versionCode 校验（%s）" % basis, version_code_raw, same))
             if not same:
-                problems.append("%s: versionCode %s 与 versionName %s 不匹配（应为 %d）"
-                                % (rel(APP_JSON5), version_code_raw, version, expected_code))
+                problems.append("%s: versionCode %s 与 versionName %s 不匹配（按%s应为 %d）"
+                                % (rel(APP_JSON5), version_code_raw, version, basis, expected_code))
 
     # 2. 应用内版本常量
     check_text(CONSTANTS, r"APP_VERSION\s*:\s*string\s*=\s*['\"]([^'\"]+)['\"]", "APP_VERSION", version)

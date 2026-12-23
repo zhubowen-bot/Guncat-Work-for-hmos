@@ -132,7 +132,7 @@ if ($hasRootfs) {
   Write-Host '== 版本号一致性检查 =='
   & wsl -d Ubuntu -u root -- bash -c "cd '$wslPath' && python3 tooling/version-check.py --strict" 2>&1 | Select-Object -Last 6
   if ($LASTEXITCODE -ne 0) {
-    Write-Error "版本号同步点不一致(exit $LASTEXITCODE) —— 按 AGENTS.md §3 同步后再打包"
+    Write-Error "版本号同步点不一致(exit $LASTEXITCODE) —— 按 AGENTS.md §3 同步后再打包" -ErrorAction Continue
     exit 8
   }
 

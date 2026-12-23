@@ -60,6 +60,8 @@ HAP 构建与相关检查，其余步骤照常执行。
 
 先确认目标版本号和 versionCode。仓库现有 7.x 的 versionCode 按
 `major*100 + minor*10 + patch` 递增（7.2.0 → 720）；如果用户给了明确值，以用户给的为准。
+偏离公式的 versionCode 需在 `tooling/version-code-overrides.json` 的 `overrides` 里显式登记
+（`"versionName": versionCode`），本地与 CI 校验共用这份可审计的覆盖。
 然后同步下面所有位置：
 
 | 位置 | 需要同步的内容 |

@@ -1,0 +1,4 @@
+{
+  "_comment": "versionName -> versionCode 的显式覆盖（AGENTS.md §3）。默认按 major*100+minor*10+patch；确实需要偏离公式时在 overrides 里登记，本地与 CI 校验共用。",
+  "overrides": {}
+}
