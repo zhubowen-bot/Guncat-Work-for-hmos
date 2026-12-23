@@ -265,10 +265,17 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 3. **禁止直推 `main`**：主工作目录始终停留在 `main`（不切功能分支）；每次会话或独立任务从最新 `main` 切出独立分支开发，再提 PR 合回 `main`。
 4. **一会话/一任务对应一分支一 PR**：同一任务内允许多次 `commit`；收到机器人审核意见或小幅修改时，**必须在原 PR 对应的分支上继续 push**，严禁关闭重开 PR 或另起新 PR。
 5. **动手前先查 PR 状态与目标 `main` 是否落地**：开始任务、继续修改或判断改动是否生效前，先确认相关 PR 的状态（GitHub 页面或 API 的 `state`/`merged`，如 `gh pr view <n> --json state,mergedAt`），并 `git fetch <目标远端> --prune` 后核对 `<目标远端>/main`（本仓库为 `origin/main`，fork 贡献者为 `upstream/main`）是否已包含对应的合并提交——PR 可能刚合并而本地 `main` 尚未同步，或合并没有进入当前 `main`。PR 仍为 `open` 时在原分支继续 push；已 `merged` 时不要再往旧分支 push（不会进入 `main`），应同步最新目标 `main` 后在该基础上新开分支与新 PR。
-6. **推送后复盘全部开放 PR 的未解决评审线程（unsolved comments）**：每次 `git push` 更新 PR 后（以及每轮协作开始前），先列出仓库内**全部开放 PR**（`gh pr list --state open` 或 `GET /repos/{repo}/pulls?state=open`），逐一拉取评审、普通评论与分页行内 review comments，并用 GraphQL `reviewThreads` 找出所有 `isResolved: false` 的线程。个人维护项目往往同时有多个开放 PR，不能只看刚推送的那一个，也不能等用户提醒。逐条判断：需要修的在对应 PR 原分支修复、推送并在该线程回复说明，随后用 GraphQL `resolveReviewThread` 把线程标记为 resolved；不修或判定误报的写明理由后再 resolve。目标是所有开放 PR 的未解决线程清零，修好的线程不要留着 unsolved。**不要 sleep / 轮询等待 CI 或机器人复审结果**：推送后只处理当前已存在的意见，后续新出现的机器人意见由下一次提交或后续会话按本规则统一清理。
+6. **推送后复盘全部开放 PR 的未解决评审线程（unsolved comments）**：每次 `git push` 更新 PR 后（以及每轮协作开始前），先列出仓库内**全部开放 PR**（`gh pr list --state open` 或 `GET /repos/{repo}/pulls?state=open`），逐一拉取评审、普通评论与分页行内 review comments，并用 GraphQL `reviewThreads` 找出所有 `isResolved: false` 的线程。个人维护项目往往同时有多个开放 PR，不能只看刚推送的那一个，也不能等用户提醒。逐条判断：需要修的在对应 PR 原分支修复、推送并在该线程回复说明，随后用 GraphQL `resolveReviewThread` 把线程标记为 resolved；不修或判定误报的写明理由后再 resolve。目标是所有开放 PR 的未解决线程清零，修好的线程不要留着 unsolved。**不要 sleep / 轮询等待 CI 或机器人复审结果**：推送后只处理当前已存在的意见，后续新出现的机器人意见由下一次提交或后续会话按本规则统一清理。复盘时若发现非本会话的开放 PR 已完全就绪，按规则 10 在收尾前询问用户是否合并。
 7. **推送后立即在 PR 发表评论说明改动**：每次 `git commit` + `git push` 后，立即在 PR 下发表一条评论（`gh pr comment <n> --body "..."` 或 `POST /repos/{repo}/issues/{n}/comments`），说明本次提交改了什么、对应 commit SHA、本地已做的验证，以及本轮处理的既有 Bot 意见（已修 / 不修及理由）。这条评论是对本次提交的说明，**不要等 CI 检查跑完或 Bot 复审结束再发**；每次推送都要发，不因改动小而省略。评论用中文，避免只写“已修复”之类无法核对的内容。
 8. **单向同步上游**：若 PR 期间目标分支有提交，只能在该任务分支上执行 `git fetch <目标远端> && git rebase <目标远端>/main`（本仓库为 `origin`，fork 为 `upstream`；必要时 `git push --force-with-lease`）对齐；**严禁**在 GitHub 开反向 PR 把 `main` 合进功能分支（避免产生多余合并提交）。
 9. **每任务独立 `git worktree`**：每个 AI 会话/任务都必须用 `git worktree` 分配独立的目录与分支（目录如 `.tmp/worktrees/<topic>`，分支名体现任务/会话标识：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`）；**新建 worktree 只用于没有待续 PR 的新任务**，已有开放 PR 的后续修改（含评审修复）进入其原有 worktree 与分支继续 push，不再另建目录或分支。AI 只在各自的 worktree 目录里改代码、提交、推送分支、开 PR，主工作目录保持 `main` 不受影响；需要对齐上游时也在该 worktree 内 rebase；PR 合并后在主目录用 `git worktree remove` 清理。
+10. **收尾前询问并代为合并“已就绪”的历史 PR**：每轮协作收尾前（完成本会话改动、推送与规则 6 的开放 PR 复盘之后），如果发现有**非本会话**的开放 PR 同时满足下面全部条件，就用当前环境提供的询问用户工具（如 `message_user`、`AskUserQuestion` 等，不能只在普通回复里提一句）列出这些 PR（编号、标题、head SHA、检查与线程摘要），询问用户是否需要合并：
+    - 该 PR 在本会话开始前就已存在，且**不是本会话创建、推送或续改的 PR**；本会话自己的 PR 一律不问、不合并；
+    - 不是 draft，且 GitHub 判定可合并（无冲突）；
+    - 没有任何未解决的 review thread（GraphQL `reviewThreads` 全部 `isResolved: true`），也没有当前仍为 `CHANGES_REQUESTED` 状态且未被同一评审人后续评审覆盖的评审；
+    - 该 PR 最新提交上的 check-runs 与 commit statuses 全部已完成（没有 `queued` / `in_progress` / `pending` 等在线检查任务），且全部通过（`success` / `skipped` / `neutral` 视为通过，其余结论都算未通过）。
+
+    问法可以是逐个确认也可以一次列出多选，以用户明确选中的为准。用户确认合并后，用 GitHub API（`PUT /repos/{repo}/pulls/{n}/merge`，`merge_method` 沿用仓库现有惯例 `merge`）完成合并，并在汇报里写明合并提交号；合并成功后在主工作目录把本地 `main` 快进到最新目标远端 `main`。用户拒绝、未回答或任一条件不满足时不动该 PR（不合并也不关闭），留给后续会话按本规则重新判断；没有符合条件的 PR 时不要为了询问而打扰用户。
 
 ### 规则
 
