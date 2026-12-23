@@ -132,7 +132,17 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 命令本身运行在应用沙箱内的 IEC sysroot 中，能访问 sysroot 与本会话工作区；应用没有系统存储权限，
 看不到手机其它应用或公共目录，也没有对外监听端口。
 
-## 3.1 PPT 生成链路（Deck JSON 中间层）
+## 3.0 Office Studio v4（当前正式生成路径）
+
+正式 PPT / Word / Excel 由技能 + Python 构建脚本 + 随包 `guncat_office` 生成，不再要求模型填旧版 JSON DSL：
+
+- **架构、打包、验证**：[Office Studio v4 架构](office-studio.md)。源码在 `tooling/python/local-pkgs/guncat_office/`，随包进 `rawfile/python/site-packages.zip`（`tooling/python/sync-local-pkgs.py` 幂等同步；`vendor-pure.sh` 重新 vendor 时也会带上）；`Constants.WORK_PY_RUNTIME_REV` 已递增触发旧安装重新释放。
+- **技能**：`rawfile/skills/{ppt,docx,xlsx}/SKILL.md` + `reference/*.md`（按需加载）。`load_skill(name)` 只返回 SKILL.md；`load_skill(name, file)` 读指定 reference；旧版一次性全量 `loadBundle` 已移除。每份文件控制在 12000 字符内，确保在工具结果截断前完整送达。
+- **正式工具链**：`load_skill` → `write_file` 写构建脚本/素材 → `run_python` / `shell` 执行 → `view_image` 看联系表/逐页预览 → 改脚本重跑 → `select_artifacts` 登记最终 .pptx/.docx/.xlsx。产物原生可编辑，不内嵌 deck.json/doc.json/workbook.json。
+- **动效**：PPT 由 `ppt_motion` 写原生 OOXML transition/timing（Morph + fallback、入场/强调/退场、过冲曲线、自动换片）；`motion.py` 生成程序化动态 GIF/纹理。Word/Excel 不做动画。
+- **旧版路径**：`write_pptx/read_ppt/edit_ppt`、`write_docx/read_docx/edit_docx`、`write_xlsx/read_xlsx/edit_xlsx` 与 `export/*` 导出器保留为快速草稿和旧 JSON 文件兼容；它们不认识 `guncat_office` 产物，技能与工具描述均明确“改构建脚本重跑”。下面 3.1–3.2 只描述旧版管线。
+
+## 3.1 PPT 旧版生成链路（Deck JSON 中间层，保留兼容）
 
 设计对齐 open-kimi-ppt-skill 的 PPTD 思想：**AI 可编辑的中间层与导出器分离**。AI 永远只面向 Deck JSON 这一层——"生成 PPT"= 写 Deck → 渲染；"编辑 PPT"= 还原 Deck → 应用算子 → 重建。导出器不认识 prompt，只认识 Deck 结构，因此行为完全确定、可离线测试。
 
@@ -161,10 +171,10 @@ read_ppt  ───┤                                    └─ edit_ppt(DeckOp
 
 ### Deck JSON 契约（改字段必同步的三处）
 
-AI 视角的完整字段文档 = **ppt 技能的 `reference/deck-dsl.md`**。Deck 结构的权威实现在 `DeckModel.ets`。改动任一字段时，以下三处必须同步，否则模型会按旧文档生成、报错率上升：
+旧版完整字段文档（原 `reference/deck-dsl.md`）已随 V4 重做移除；历史版本见 git 历史。旧版 Deck 结构的权威实现在 `DeckModel.ets`，仅用于兼容工具；改动旧字段时仍需同步模型、测试与历史说明：
 
 1. `DeckModel.ets`（解析 + 校验：`parseSlide`/`validateSlide` 的报错文案要带页码、说清缺什么，供 AI 自纠错）；
-2. 技能文档 `rawfile/skills/ppt/reference/deck-dsl.md`（字段表）与 `SKILL.md`（速查示例）；
+2. 旧版字段说明（当前技能正式路径为 `rawfile/skills/ppt/reference/studio-api.md`；旧 Deck 仅保留兼容，不再作为技能主线）；
 3. `test/pptx-harness/test-build.mjs`（样例覆盖该字段，负例覆盖新校验）。
 
 结构概览：顶层 `{title, theme, themeOverride{8 色槽}, slides[]}`；页上限 `DECK_MAX_SLIDES(80)`；页公共字段 `{layout, title, subtitle, notes, background{color|image, fit, overlay}}`；13 种版式各有专属字段（bullets / columns / image / table / chart / elements / text/author / imageSide…）；limits：表格 ≤20 行、单图 ≤10MB（`WORK_PPT_IMAGE_MAX_BYTES`）、整册 ≤40 图（`WORK_PPT_MAX_IMAGES`）。
@@ -211,7 +221,7 @@ node check-setup.mjs && npx -y -p typescript@5.5.4 tsc -p check/tsconfig.json   
 
 视觉自检（装了 PowerPoint 的机器）：`export-png.ps1` 导出 PNG 后逐页目检——重点看文字出界、深色页反白、图表标签可读、表格对比度（历史上 3 个视觉 bug 全是这三类）。
 
-## 3.2 Word 生成链路（Doc JSON 中间层）
+## 3.2 Word 旧版生成链路（Doc JSON 中间层，保留兼容）
 
 与 PPT 同构：**AI 可编辑的中间层与导出器分离**。"生成 Word"= 写 Doc JSON → 渲染；"编辑 Word"= 还原 Doc → 应用算子 → 重建。导出器只认识 Doc 结构，不认 prompt，行为确定、可离线测试。
 
@@ -237,10 +247,10 @@ read_docx ───┤                                  └─ edit_docx(DocOps 
 
 ### Doc JSON 契约（改字段必同步的三处）
 
-AI 视角的完整字段文档 = **docx 技能的 `reference/doc-dsl.md`**。Doc 结构的权威实现在 `DocModel.ets`。改动任一字段时，以下三处必须同步：
+旧版完整字段文档（原 `reference/doc-dsl.md`）已随 V4 重做移除；历史版本见 git 历史。旧版 Doc 结构的权威实现在 `DocModel.ets`，仅用于兼容工具。改动旧字段时同步：
 
 1. `DocModel.ets`（解析 + 校验：报错文案带块序号、说清缺什么，供 AI 自纠错）；
-2. 技能文档 `rawfile/skills/docx/reference/doc-dsl.md`（字段表）与 `SKILL.md`（速查示例）；
+2. 旧版字段说明（当前技能正式路径为 `rawfile/skills/docx/reference/studio-api.md`；旧 Doc 仅保留兼容）；
 3. `test/docx-harness/test-build.mjs`（样例覆盖该字段，负例覆盖新校验）。
 
 结构概览：顶层 `{title, subtitle, author, date, style, cover, toc, blocks[]}`；块上限 `WORK_DOC_MAX_BLOCKS(400)`；块类型 `heading(1~6)/paragraph/list(有序无序)/table/image/quote/code/divider/pagebreak`；行内支持 `**加粗** *斜体* \`代码\` [链接](url) $公式$ ![](内联图)`；limits：表格 ≤20 列/500 行、单图 ≤10MB、整篇 ≤40 图。
@@ -257,7 +267,7 @@ node check-setup.mjs && npx -y -p typescript@5.5.4 tsc -p check/tsconfig.json   
 
 视觉自检（装了 Word/WPS 的机器）：打开 `gen/out_all.docx` 检查封面、标题分级、图片与表格排版。
 
-### Excel 管线（Workbook JSON 中间层，与 PPT/Word 同构）
+### Excel 旧版管线（Workbook JSON 中间层，保留兼容）
 
 设计对齐 PPT/Word：**AI 可编辑的中间层与导出器分离**。AI 永远只面向 Workbook JSON 这一层——"生成 Excel"= 写 Workbook → 渲染；"编辑 Excel"= 还原 Workbook → 应用算子 → 重建。导出器不认识 prompt，只认识 Workbook 结构，行为确定、可离线测试。
 
@@ -283,10 +293,10 @@ read_xlsx ───┤                                  └─ edit_xlsx(XlsxOps
 
 ### Workbook JSON 契约（改字段必同步的三处）
 
-AI 视角的完整字段文档 = **xlsx 技能的 `reference/workbook-dsl.md`**。Workbook 结构的权威实现在 `XlsxModel.ets`。改动任一字段时，以下三处必须同步：
+旧版完整字段文档（原 `reference/workbook-dsl.md`）已随 V4 重做移除；历史版本见 git 历史。旧版 Workbook 结构的权威实现在 `XlsxModel.ets`，仅用于兼容工具。改动旧字段时同步：
 
 1. `XlsxModel.ets`（解析 + 校验：报错文案带表名/行/列号，供 AI 自纠错）；
-2. 技能文档 `rawfile/skills/xlsx/reference/workbook-dsl.md`（字段表）与 `SKILL.md`（速查示例）；
+2. 旧版字段说明（当前技能正式路径为 `rawfile/skills/xlsx/reference/studio-api.md`；旧 Workbook 仅保留兼容）；
 3. `test/xlsx-harness/test-build.mjs`（样例覆盖该字段，负例覆盖新校验）。
 
 结构概览：顶层 `{name, style, sheets[]}`；每 sheet `{name, headers?, rows, colWidths?, freeze?, formats?}`；单元格值 = 数字 | 字符串 | `"=公式"`。`read_xlsx` 读回：自家文件无损（内嵌源）；外来 xlsx 近似导入（表顺序/数值/文本/公式还原，样式与合并细节丢失），`edit_xlsx` 对外来文件重建前自动备份 `*_原版备份.xlsx`。
@@ -333,10 +343,10 @@ entry/src/main/resources/rawfile/skills/
 ├── ppt/                         ← 格式分支（保持顶层直连）
 │   ├── SKILL.md                 ← 技能正文（必备）：何时用 / 工具链 / 工作流 / 速查 / 自检清单
 │   └── reference/              ← 深入资料，按需逐文件加载（可选）
-│       ├── deck-dsl.md         # 字段级语法
-│       ├── design-guide.md     # 设计规范
-│       ├── themes.md           # 主题清单
-│       └── troubleshooting.md  # 症状→修复排查表
+│       ├── studio-api.md       # Office Studio PPT API
+│       ├── art-direction.md    # 视觉/叙事/数据规范
+│       ├── motion.md           # 动画/Morph/自动播放/GIF
+│       └── qa-and-delivery.md  # 验收与交付
 ├── docx/ xlsx/ data/ svg/ html/ pdf/
 │                                ← 其余 6 个格式分支同样保持顶层直连
 └── …/
@@ -354,7 +364,7 @@ entry/src/main/resources/rawfile/skills/
       返回: 12 个可见技能(5 主 Skill + 7 格式分支) id + name + 触发语义 + 文件索引
   → 命中主 Skill 领域 → load_skill("<主 Skill>")   → 读 SKILL.md/ROUTING.md, 路由到分支
   → load_skill("research")                    → skillPath() 映射到 research-intelligence/research, 读 SKILL.md 全文
-  → load_skill("ppt", "reference/deck-dsl.md") → 按文件加载深入资料
+  → load_skill("ppt", "reference/studio-api.md") → 按文件加载深入资料
 分发: WorkFileService.dispatchTool()（纯 TS, 无需 .ets）; 二者登记在 isReadOnlyTool() 可并发。
 结果与普通工具一致: 超 1.2 万字符被头尾保留式截断(WORK_SKILL_MAX_CHARS 是加载侧硬上限)。
 ```

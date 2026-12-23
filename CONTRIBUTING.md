@@ -256,14 +256,12 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
 - **通过并合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub 合并接口以
   `merge` 方式合并 PR 并删除 head 分支，不使用 GitHub 原生 auto-merge，也不要求人工批准。
   AI 是最终判定标准；合并前提是审核通过、所有阻塞问题已由 AI 复核确认解决（不要求 GitHub
-  未解决 review thread 清零）、CI 成功且没有正在运行的 CodeRabbit / Copilot。
-- **协同 CodeRabbit / Copilot（事件驱动，不轮询等待）**：检测到它们仍在审核且未提示额度不足
-  时，AI 本轮照常审核但暂不合并并在总结评论说明；它们发表新评论或评审后，由 `issue_comment`
+  未解决 review thread 清零）、CI 成功且没有正在运行的 Copilot。
+- **协同 Copilot（事件驱动，不轮询等待）**：检测到它仍在审核且未提示额度不足
+  时，AI 本轮照常审核但暂不合并并在总结评论说明；它发表新评论或评审后，由 `issue_comment`
   / `pull_request_review` / `pull_request_review_comment` 事件触发新一轮 AI 审核，结合其意见
-  重新评估，通过且确认它们已空闲才合并，不通过会标记阻塞并跳过合并。若它们提示额度 / 资源
-  不足（如 `insufficient remaining quota`、`rate limit exceeded`），则忽略它们。机器人把
-  占位评论编辑为正式评审也会触发复审；AI 自身与占位评论、未知机器人、非受信任用户的评论
-  不会触发复审。
+  重新评估，通过且确认它已空闲才合并，不通过会标记阻塞并跳过合并。若它提示额度 / 资源
+  不足（如 `insufficient remaining quota`），则忽略它。AI 自身、未知机器人、非受信任用户的评论不会触发复审。
 - **模型偶发异常会重试**：DeepSeek 返回空内容、缺少 `choices`、超时、限流或输出不是合法审核
   JSON 时会自动重试（必要时关闭思考模式），不会把偶发空内容直接当成审核不通过。
 - **手动重审**：每条 AI 审核总结评论顶部都有「手动重新审核」复选框，勾选即可触发新一轮审核；

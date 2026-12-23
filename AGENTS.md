@@ -228,10 +228,13 @@ CI 不装 DevEco Studio，真实 ArkTS 编译和 HAP 打包必须在本地完成
 - 文档、注释、README、CHANGELOG、AGENTS.md / CONTRIBUTING.md、`docs/`、提示词与技能文档、
   「玩转应用」页面；
 - `.github/workflows/**` 等 CI 配置、`tooling/**`、`tools/**` 辅助脚本；
-- `test/**` 下的测试、harness、离线验证脚本与期望数据；
+- `test/**`、`tests/**` 下的测试、harness、离线验证脚本与期望数据；
 - 图片、图标、截图等静态资源；
 - 颜色、字号、间距、圆角、样式、文案等纯视觉或文字微调；即使文件是 `.ets`，只要只是替换
-  无害的字面量 / 常量、没有新增或修改应用逻辑，也不算应用底层代码。
+  无害的字面量 / 常量、没有新增或修改应用逻辑，也不算应用底层代码；
+- 只更新协作规则或文档（如 AGENTS.md §7）、或 pre-commit 自动修复仅改动文件末尾换行/空行/
+  格式的提交；即使为保持随包 zip 与格式化后的源码字节一致而重新同步了 `site-packages.zip`，
+  只要没有功能或语义变化，也不重建 HAP。
 
 怀疑改动可能影响应用编译或运行行为时，读代码确认；确认无关就跳过构建，不要把“每次都跑一遍”
 当成流程正确。提交前仍按改动性质跑相关检查。
@@ -298,6 +301,15 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 
 ## 7. Git 提交
 
+### 交差铁律：本地提交不算完成，必须推送并开 PR
+
+1. **“完成”的定义**：除用户明确要求“只本地提交/不要开 PR”等例外外，任何产生文件改动的任务，收尾必须完成整条链：相关验证通过 → 提交 → 推送到目标远端 → 创建或更新 PR → 在 PR 下发表本次提交说明评论。停在“已本地提交”“push 失败”“PR 待创建”都不算完成；不要把未推送/未开 PR 当成交付结果写在最终回复里。
+2. **推送与开 PR 是必做步骤**：默认直接创建 PR（标题遵循 Conventional Commits；描述按模板写清改动、原因、验证/构建证明、影响面、自查与未验证项）。做完后核对 PR 为 open、head SHA 与本地提交一致；不要把创建 PR 留给用户。
+3. **凭据失败先换通道，不要草率放弃**：`git push/fetch` 报 `schannel`、`SEC_E_NO_CREDENTIALS`、`could not read Username` 时，不要立刻断定“环境没有权限”。检查是否还有系统安装的 Git 与 Credential Manager/GCM：Windows 上可尝试 `'/c/Program Files/Git/cmd/git.exe' ls-remote origin HEAD`；系统 Git 可用时，用它 `push`，并用其 `git credential fill` 取得的凭据调用 GitHub REST API 创建 PR、发评论/读取评审（**绝不把 token 写进日志、文件或回复**）。只有所有可用通道都确认失败时，才在最终回复说明已尝试的通道与原始报错，并给出用户可执行的补做命令。
+4. **开工与收尾都要自查**：开工先做开放 PR/issue 查重并把结论写进 PR 描述；收尾确认 `main` 主工作区干净、分支已推送且工作区干净、PR 已创建/更新并有本次提交的评论，且没有把本地 commit 误报成“已交付”。
+5. **不要无谓重建 HAP**：按 §6 判断改动性质。文档、协作规则、纯测试、pre-commit 仅改换行/空行/格式的提交通常不需要 HAP 构建；即使为保持 zip 字节一致重新同步了 `site-packages.zip`，只要无语义变化也不重建。HAP 构建只服务于真正的底层功能改动，不随每次提交重复执行。
+6. **一句话**：**没推送、没 PR、没评论 = 没做完。**
+
 ### 分支与 PR 协作规范
 
 1. **开工前先查重开放 PR / issue**：从 `main` 新建分支前，先运行 `python3 tooling/pr-overlap.py --repo zhubowen-bot/Guncat-Work-for-hmos --query "<问题关键词>" --path <预计改动的文件或目录>`（脚本缺省优先 `upstream` 远端、其次 `origin`；不传 `--path` 时自动取当前分支相对 `upstream/main` 或 `origin/main` 的改动文件；`--path .` 匹配整个仓库；`--all-open` 可列出全部开放 PR / issue；`--strict` 发现机械匹配或分页不完整时退出码为 2）。脚本只按关键词与改动文件做机械筛选，必须再通读开放 PR 列表并核对命中项的标题、正文与 diff，确认是否已有相同或相似修复。**发现重叠时不要重复开分支 / PR**：能在已有 PR 里补充就评论或等待；确需接续时基于已有 PR 的分支开发，并在新 PR 里写明来源与依赖；只有确认不重叠、或原 PR 已关闭 / 合并后，才独立开分支。PR 描述中写明查重结论（如“查重：无重叠”“承接 #25”）；查重失败、结果不完整或无法访问 GitHub 时要在汇报里说明，不能当作没有重叠。
@@ -324,8 +336,7 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
 [`tooling/ai-review.py`](tooling/ai-review.py)）。这是维护者明确要求并信任的流程，规则如下：
 
 - **AI 是最终审核标准**：固定使用 DeepSeek `deepseek-flash`（思考强度 `low`），API Key 存放在
-  仓库 Secret `DEEPSEEK_API_KEY`，禁止把 Key 写进仓库、日志或提示词。其它 Bot（CI Report、
-  CodeRabbit 等）的意见只作参考与辅助。
+  仓库 Secret `DEEPSEEK_API_KEY`，禁止把 Key 写进仓库、日志或提示词。其它 Bot（CI Report、Copilot 等）的意见只作参考与辅助。
 - **审核只读，但可自动修复维护类问题**：AI 只通过 GitHub API 读取 PR 元数据与 diff，不检出、
   不执行 PR 代码。自动修复仅限**白名单内的维护类问题**（`docs/**`、`test/**` 下的文档与纯
   文本 `.md` / `.txt`、以及根目录产品文档 `README.md` / `README_EN.md` / `CHANGELOG.md` /
@@ -344,13 +355,11 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   合并接口以 `merge` 方式合并 PR 并删除 head 分支；不使用 GitHub 原生 auto-merge，不等待人工
   批准，也不要求未解决线程清零。AI 判定通过后被自动合并属于预期行为，不需要再发起“手动审批”。
   **合并前提是 AI 判定所有阻塞问题已解决（不依赖 GitHub review thread 是否清零）、审核通过、
-  CI 成功且没有正在运行的 CodeRabbit / Copilot**：
+  CI 成功且没有正在运行的 Copilot**：
   检测到它们仍在审核且未提示额度不足时，本轮照常完成审核但**不合并**，不在同一次运行内
   同步等待；它们发表新评论或评审后由 `issue_comment` / `pull_request_review` /
   `pull_request_review_comment` 事件触发新一轮 AI 审核（包括机器人把占位评论编辑为正式
-  评审），重新评估并决定是否合并；CodeRabbit 占位评论在看不到已完成 check run 时视为仍在
-  工作。它们提示额度 / 资源不足时忽略；AI 自身与占位评论、未知机器人、非受信任用户的评论
-  不触发复审。工作流先由独立的 `triage` job 做来源预检，只有通过预检的事件才进入按 PR 串行
+  评审），重新评估并决定是否合并。Copilot 提示额度 / 资源不足时忽略；AI 自身、未知机器人、非受信任用户的评论不触发复审。工作流先由独立的 `triage` job 做来源预检，只有通过预检的事件才进入按 PR 串行
   的 `review` job 并发组（`cancel-in-progress: false`），避免无关事件占掉排队中的有效复审。
 - **空内容与解析失败会重试**：DeepSeek 偶发返回空内容、缺少 `choices`、超时或限流时会自动
   重试（单次超时 300 秒、最多 4 次，首次空内容后关闭思考模式重试），结论 JSON 解析失败也会

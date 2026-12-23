@@ -187,8 +187,6 @@ export class Constants {
   static readonly WORK_XLSX_IMPORT_MAX_BYTES: number = 20 * 1024 * 1024;
   // 技能文档单文件送回模型的字符上限
   static readonly WORK_SKILL_MAX_CHARS: number = 20000;
-  // PPT V3 全量 bundle(load_skill("ppt") 一次返回 SKILL.md + 全部 reference)的字符上限
-  static readonly WORK_SKILL_BUNDLE_MAX_CHARS: number = 60000;
   // download_file 单文件下载字节上限
   static readonly WORK_DOWNLOAD_MAX_BYTES: number = 20 * 1024 * 1024;
   // write_svg 的 SVG 源码字符上限
@@ -302,7 +300,7 @@ export class Constants {
   // run_python 工具(原生 CPython 3.12): 与 shell 共用工作区, 但跑在应用进程内的真解释器上
   static readonly WORK_PY_TOOL_NAME: string = 'run_python';
   // 运行库内容版本: 换 libpython / 标准库后要改这里, 触发重新释放
-  static readonly WORK_PY_RUNTIME_REV: string = '2026-10-29-xlsxwriter';
+  static readonly WORK_PY_RUNTIME_REV: string = '2026-12-23-office-studio';
   static readonly WORK_PY_MAX_CODE_BYTES: number = 128 * 1024;
   static readonly WORK_PY_DEFAULT_TIMEOUT_MS: number = 30000;
   static readonly WORK_PY_MAX_TIMEOUT_MS: number = 180000;

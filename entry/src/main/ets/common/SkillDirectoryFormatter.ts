@@ -14,7 +14,7 @@ export class SkillDirectoryFormatter {
       '1. **命中即加载**：任务命中任一技能（主 Skill 或格式分支）的领域/触发词时，**第一步必须是 load_skill**；未加载前禁止开始处理。\n' +
       '2. **不确定也先查**：无法确定是否命中时，先 list_skills 检查清单再判断；禁止凭“我本来就会”或“这很简单”跳过技能。\n' +
       '3. **主 Skill 优先**：命中的是主 Skill 覆盖领域时，先 load_skill("<主 Skill>")，再按其中 ROUTING.md 进入分支；不要直接猜分支。\n' +
-      '4. **技能正文优先**：技能正文 > 你的默认做法 > 通用知识；技能要求的前置提问、检索、全量加载、自检等步骤不可跳过。\n' +
+      '4. **技能正文优先**：技能正文 > 你的默认做法 > 通用知识；技能要求的前置提问、检索、按需加载的参考、自检等步骤不可跳过。\n' +
       '5. **未加载视为违规**：若最终产出属于技能覆盖范围却未加载技能，视为执行错误；发现后立即补加载并按技能重做。\n';
   }
 
@@ -32,9 +32,6 @@ export class SkillDirectoryFormatter {
       for (let f: number = 0; f < s.files.length; f++) {
         out += ', ' + s.files[f].file + '(' + s.files[f].desc + ')';
       }
-      if (s.id === 'ppt' || s.id === 'docx' || s.id === 'xlsx') {
-        out += '\n  注意: ' + s.id + ' 为全量必读技能，必须 load_skill("' + s.id + '") 一次加载 SKILL.md + 全部 reference，禁止按需挑读。';
-      }
       out += '\n';
     }
     return out;
@@ -49,7 +46,7 @@ export class SkillDirectoryFormatter {
     out += SkillDirectoryFormatter.skillPriorityRules();
     out += '下面列出全部可用技能及其触发条件。任务命中某技能的触发条件时，**必须先 load_skill 加载该技能再动手**，按其方法论执行；';
     out += '技能正文优先于你的默认做法，也优先于"直接搜索后凭通用知识作答"——技能规定要检索的信息缺口，再用搜索/读文件工具按技能的要求补足。';
-    out += '技能内的参考文件：若技能正文要求全量加载（如 ppt/docx/xlsx），必须一次 load_skill(name) 读取全部参考，不得挑读；未要求全量时按需加载。\n';
+    out += '技能内的参考文件按需加载：先 load_skill(name) 读 SKILL.md；正文要求深入或遇到对应问题时，再用 load_skill(name, file) 读取指定 reference。工具结果有长度上限，不要一次加载全部参考文件。\n';
     for (let i: number = 0; i < list.length; i++) {
       let s: SkillMeta = list[i];
       out += '\n- ' + s.id + ' — ' + s.name + '\n  触发: ' + s.description + '\n';

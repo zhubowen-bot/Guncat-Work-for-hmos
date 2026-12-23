@@ -177,7 +177,7 @@ jobs:
           python-version: "3.12"
 
       - name: 安装 Python 校验依赖
-        run: python -m pip install --upgrade pip python-docx openpyxl python-pptx Pillow
+        run: python -m pip install --upgrade pip python-docx openpyxl python-pptx Pillow lxml XlsxWriter numpy
 
       # gen/ 下的产物是被 git 跟踪的，checkout 出来就带着上一次提交的旧文件。
       # 先删掉待验证的产物，确保下面校验的一定是**本次构建**的结果，
@@ -226,6 +226,11 @@ jobs:
             test/docx-harness/gen/out_all.docx \
             test/xlsx-harness/gen/out_all.xlsx \
             test/pptx-harness/gen/out_all.pptx
+
+      - name: Office Studio 引擎回归（PPT / Word / Excel / 动效）
+        env:
+          PYTHONPATH: ${{ github.workspace }}/tooling/python/local-pkgs
+        run: python tests/office-studio/run_all.py --fast
 
       - name: 失败时保留生成物以便排查
         if: failure()
