@@ -354,8 +354,8 @@ export class ChatViewModel {
       this.context, Constants.LS_KEY_AIGC_MARK_ENABLED, false);
     AigcMark.setEnabled(this.aigcMarkEnabled);
     PythonService.writeAigcMarkConfig(this.context, this.aigcMarkEnabled);
+    // setOrCreate 在 key 不存在时创建、已存在时更新, 无需再调用一次 set
     AppStorage.setOrCreate<boolean>('aigcMarkEnabled', this.aigcMarkEnabled);
-    AppStorage.set<boolean>('aigcMarkEnabled', this.aigcMarkEnabled);
     // 本地内置联网搜索配置加载并注入运行时快照
     let searchCfgJson: string = await StorageManager.loadString(
       this.context, Constants.LS_KEY_LOCAL_SEARCH_CONFIG, '');
@@ -1639,7 +1639,6 @@ export class ChatViewModel {
     this.aigcMarkEnabled = enabled;
     AigcMark.setEnabled(enabled);
     AppStorage.setOrCreate<boolean>('aigcMarkEnabled', enabled);
-    AppStorage.set<boolean>('aigcMarkEnabled', enabled);
     this.notifyUIChange();
     if (this.context !== null) {
       PythonService.writeAigcMarkConfig(this.context, enabled);

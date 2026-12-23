@@ -19,6 +19,7 @@ if str(LOCAL_PKGS) not in sys.path:
     sys.path.insert(0, str(LOCAL_PKGS))
 
 from guncat_office import Deck, Doc, Workbook, core  # noqa: E402
+from guncat_office.docx import _qa_report_lines  # noqa: E402
 from guncat_office.ppt import inspect_pptx  # noqa: E402
 
 
@@ -112,6 +113,11 @@ class AigcSwitchTest(unittest.TestCase):
         self.assertIsNone(res_doc["aigc"]["produce_id"])
         self._assert_zip_clean(d / "off.docx", ("docProps/custom.xml",))
         self.assertTrue(list((d / "prev_docx").glob("page-*.png")))
+        # 评审回归: QA 报告未显式传 expected.aigc 时也必须跟随总开关, 不得默认写“含 AI生成”
+        qa_text = "\n".join(_qa_report_lines(
+            {"ok": True, "errors": [], "warnings": [], "stats": {"ir": {}, "readback": {}}, "checks": []}, None))
+        self.assertNotIn("与 AI生成", qa_text)
+        self.assertNotIn("AIGC 末尾声明", qa_text)
 
         # PowerPoint: 无可见 _aigc_footer、无 custom.xml、文档属性无 AI-generated
         deck = Deck(title="关闭标识测试", theme="swiss-paper", aigc=True)

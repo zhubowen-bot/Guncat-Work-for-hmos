@@ -19,6 +19,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { isAvailable as pyIsAvailable, runPython as pyRunNative, pyState as pyNativeState,
   PyRunResult } from 'libguncatpy.so';
 import { Constants } from '../common/Constants';
+import { AigcMark } from '../common/AigcMark';
 import { RawAsset } from './RawAsset';
 import { SpillStore } from './SpillStore';
 import { ToolExecResult, WorkFileService } from './WorkFileService';
@@ -116,6 +117,8 @@ export class PythonService {
       if (fileIo.accessSync(marker)) {
         let got: string = PythonService.readText(marker).trim();
         if (got === want) {
+          // 标记命中时也补写一次开关配置, 防止 filesDir/python 被外部重建后配置丢失
+          PythonService.writeAigcMarkConfig(context, AigcMark.isEnabled());
           return '';
         }
       }
@@ -190,6 +193,9 @@ export class PythonService {
       }
       // C 扩展不打进 rawfile: 它们作为应用原生库随安装释放到 lib 目录, 这里不再解压
       PythonService.writeText(marker, want);
+      // 运行库重新释放完成后必须重写 aigc_mark.conf: 即使释放流程清空过 runtimeDir,
+      // 本次会话的 run_python 也能读到当前设置(默认关闭时写 '0', 打开时写 '1')。
+      PythonService.writeAigcMarkConfig(context, AigcMark.isEnabled());
       return '';
     } catch (e) {
       return '释放 Python 运行库失败: ' + (e as Error).message;
