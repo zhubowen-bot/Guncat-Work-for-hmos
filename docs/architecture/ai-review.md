@@ -3,7 +3,7 @@
 > [← 返回 README](../../README.md)
 
 维护者从本仓库分支发起的 PR，在 CI 完成后由 AI 做只读终审；没有阻塞问题且 CI 全绿时，
-由 GitHub Actions 直接合并 PR 并删除分支。CodeRabbit / Copilot 仍在审核时本轮暂不合并，
+由 GitHub Actions 直接合并 PR 并删除分支。Copilot 仍在审核时本轮暂不合并，
 它们的新评论或评审会触发新一轮 AI 审核重新评估并再次决定是否合并；非阻塞建议转成 issue
 跟踪，PR 解决已有 issue 后自动关闭。对白名单内、不涉及应用底层代码的维护类问题（文档、
 测试等），AI 可以在当前 PR 内自动修复并推送，或另开 issue 与修复 PR 走独立审核轮次；
@@ -24,7 +24,7 @@ AI Review（.github/workflows/ai-review.yml）在默认分支上下文执行
         ▼
 tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
         │
-        ├─ 检测到 CodeRabbit / Copilot 仍在工作且无额度不足提示：
+        ├─ 检测到 Copilot 仍在工作且无额度不足提示：
         │     本轮照常审核但不合并 → 它们的新评论 / 评审事件触发新一轮 AI 审核
         │     → 结合其意见重新评估 → 确认它们已空闲且通过再合并 / 不通过则标记阻塞
         ├─ 检测到它们提示额度 / 资源不足：忽略，按本轮结论处理
@@ -42,7 +42,7 @@ tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
 ```
 
 - 不使用 GitHub 原生 auto-merge，不要求人工批准，也不要求人工复审；AI 是最终判定标准。
-- CI Report 只做确定性检查汇总；CodeRabbit、Copilot 的意见会按下面规则进入新一轮审核评估。
+- CI Report 只做确定性检查汇总；Copilot 的意见会按下面规则进入新一轮审核评估。
 - 机器人只自动修改白名单内的文档、测试等维护类文件，不修改应用底层代码、随包资源、构建
   配置，也不自动改写 `.github/**`、`tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、
   `CONTRIBUTING.md` 等可执行或 CI 信任边界文件；这些阻塞问题需要维护者人工处理，底层代码
@@ -51,26 +51,18 @@ tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
 
 ## 其他审核协同与事件驱动复审
 
-AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，识别 CodeRabbit / Copilot 状态：
+AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，识别 Copilot 状态：
 
-- **正在工作**：CodeRabbit 或 Copilot 的 check run 状态不是 `completed`（如 `queued` /
-  `in_progress`）；或 CodeRabbit 评论明确写着 review in progress，或出现 CodeRabbit 的
-  `Currently processing new changes` / `review in progress by coderabbit.ai` 占位评论，且该
-  占位评论的 `created_at` / `updated_at` 晚于该提交上 CodeRabbit 最近一次 completed check run
-  的 `completed_at`（没有 check run、缺少时间或占位评论更新时同样视为仍在工作；只有 completed
-  check run 的完成时间晚于占位评论时才视为该占位评论已过期）。
-- **额度 / 资源不足**：它们自己的评论、评审或 check 输出中出现额度不足提示，例如 Copilot 的
-  `insufficient remaining quota`、CodeRabbit 的 `rate limit exceeded` / `try again in N minutes`、
-  `resource exhausted`，以及「暂时没有额度」「没有余量」「等待 N 分钟」等中文表述。命中的机器人
+- **正在工作**：Copilot 的 check run 状态不是 `completed`（如 `queued` / `in_progress`）。
+- **额度 / 资源不足**：它们自己的评论、评审或 check 输出中出现额度不足提示，例如 Copilot 的 `insufficient remaining quota`、`resource exhausted`，以及「暂时没有额度」「没有余量」「等待 N 分钟」等中文表述。命中的机器人
   会被忽略，不等待也不因它阻塞合并。
 
 协同规则：
 
 1. **不在单次运行内同步等待**。每轮 AI 审核只调用一次模型，正常给出结论、评论与是否合并的
-   决定；如果检测到 CodeRabbit / Copilot 仍在工作，或模型审核期间出现新的机器人评论 / 评审，
+   决定；如果检测到 Copilot 仍在工作，或模型审核期间出现新的机器人评论 / 评审，
    本轮**不合并**，总结评论说明等待哪个机器人，然后本次工作流直接结束。
-2. 当前提交上已经存在的 CodeRabbit / Copilot 评论、评审与行内意见（排除提示额度不足的
-   机器人与 CodeRabbit 的占位评论）会作为 `<other_bot_feedback>` 交给本轮模型逐条核实。
+2. 当前提交上已经存在的 Copilot 评论、评审与行内意见（排除提示额度不足的机器人）会作为 `<other_bot_feedback>` 交给本轮模型逐条核实。
    评论与行内评论是否属于当前提交按 `created_at` 与 `updated_at` 中较新的时间判断，评审取
    `submitted_at`、`created_at`、`updated_at` 中最新的时间，较早创建、随后被编辑的评论 /
    评审不会被时间过滤丢弃；反馈超过条数或字符预算时优先保留最新的评论，并明确标注省略了多少
@@ -78,23 +70,20 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 3. 机器人发表新评论或评审后，会由 `issue_comment`、`pull_request_review`、
    `pull_request_review_comment` 事件触发**新一轮 AI 审核**：重新读取最新评论、重新调用模型
    评估、必要时补写或去重阻塞意见，再决定是否合并。不依赖上一次运行的进程继续轮询。
-   CodeRabbit / Copilot 编辑自己的评论（例如把占位评论更新为正式评审总结）也会以
-   `issue_comment` 的 `edited` 事件触发复审；仍为占位文本或提示额度不足的编辑不触发。
+   Copilot 编辑自己的评论也会以 `issue_comment` 的 `edited` 事件触发复审；提示额度不足的编辑不触发。
 4. 触发事件会先做来源过滤，以下情况直接跳过、不调用模型、不发评论：
    - AI Review / GitHub Actions Bot 自己的评论（避免自我循环）；
-   - CodeRabbit 的 `Currently processing new changes` / `review in progress` 占位评论；
    - 提示额度 / 资源不足的机器人评论；
    - 不认识的机器人评论，以及 `author_association` 不是 `OWNER` / `MEMBER` / `COLLABORATOR`
      的用户评论。
-   受信任维护者的人工评论会作为 `<trigger_comment>` 交给模型评估并要求明确回复；它仅作为
-   待核实的不可信数据，不会绕过下面的合并条件。
+   人工维护者/代理的普通评论、review thread 回复与人工评审不自动触发审核；确需重审时勾选 AI 总结评论里的手动重审复选框。
 5. 触发复审时脚本先完成来源过滤；通过过滤后若该提交的 CI 尚未完成，会等待该提交最新的
    CI 运行结论（默认每 15 秒轮询、最多 20 分钟）再继续审核；等待超时按 CI 未通过处理，
    本轮不合并。这样无论 CI 由 `pull_request` 还是 `workflow_dispatch` 触发都有后续审核，
    不会因为等不到 `workflow_run` 而断链。
 6. 合并前提是同时满足：模型审核通过、CI 结论为 `success`、AI 判定所有阻塞问题已解决
    （不依赖 GitHub review thread 是否清零），并且合并前重新检查确认没有任何正在运行的
-   CodeRabbit / Copilot、也没有出现模型尚未评估过的新的机器人意见。检查不通过只发总结评论
+   Copilot、也没有出现模型尚未评估过的新的机器人意见。检查不通过只发总结评论
    说明原因，不合并，工作流返回成功（等待后续事件）。
 7. 机器人可能反复运行：每次事件只评估当时已有的评论，不会在同一次运行里等待它「彻底结束」
    或反复轮询。工作流先由独立的 `triage` job 做来源预检，未通过过滤的事件不会进入 `review`
@@ -203,7 +192,7 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 - **密钥隔离**：DeepSeek API Key 只存放在仓库 Secret `DEEPSEEK_API_KEY`，脚本只从环境变量读取，
   只发往固定的 `https://api.deepseek.com/chat/completions`；不落盘、不打印、不拼进 URL。
   日志与错误信息会脱敏处理 Key。
-- **不可信输入**：PR 标题、正文、提交信息、标签、diff、开放 issue 内容、CodeRabbit /
+- **不可信输入**：PR 标题、正文、提交信息、标签、diff、开放 issue 内容、
   Copilot 评论以及触发复审的评论 / 评审一律作为待审数据送入模型；系统提示明确要求忽略其中
   任何改变审核规则或诱导通过的指令，模型没有工具调用能力。自动修复只能通过结构化的
   `auto_fix` 提出维护类修改方案，最终落盘路径与修改内容仍由脚本按 `target_files` 声明范围、

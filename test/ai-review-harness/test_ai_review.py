@@ -97,7 +97,7 @@ APP_FILES = [
 
 
 def make_check_run(
-    name="CodeRabbit",
+    name="Copilot",
     status="in_progress",
     conclusion=None,
     app_slug="",
@@ -511,15 +511,15 @@ class PureLogicTests(unittest.TestCase):
         self.assertFalse(ai_review.text_has_quota_signal("Feels like a limited approach."))
 
     def test_bot_identity_matching(self):
-        self.assertEqual(ai_review.bot_key_for_login("coderabbitai[bot]"), "coderabbit")
+        self.assertEqual(ai_review.bot_key_for_login("copilot-pull-request-reviewer[bot]"), "copilot")
         self.assertEqual(ai_review.bot_key_for_login("Copilot"), "copilot")
         self.assertEqual(
             ai_review.bot_key_for_login("copilot-pull-request-reviewer[bot]"), "copilot"
         )
         self.assertEqual(ai_review.bot_key_for_login("github-actions[bot]"), "")
         self.assertEqual(
-            ai_review.bot_key_for_check_run(make_check_run(app_slug="coderabbitai")),
-            "coderabbit",
+            ai_review.bot_key_for_check_run(make_check_run(app_slug="copilot-pull-request-reviewer")),
+            "copilot",
         )
         self.assertEqual(
             ai_review.bot_key_for_check_run(
@@ -680,7 +680,7 @@ class PureLogicTests(unittest.TestCase):
         entries = [
             {
                 "kind": "issue_comment",
-                "bot": "coderabbit",
+                "bot": "copilot",
                 "item": {"id": index},
                 "time": None,
                 "text": "反馈 %02d" % index,
@@ -698,7 +698,7 @@ class PureLogicTests(unittest.TestCase):
         entries = [
             {
                 "kind": "review_comment",
-                "bot": "coderabbit",
+                "bot": "copilot",
                 "item": {"id": index, "path": "docs/readme.md", "line": index},
                 "time": None,
                 "text": "条目%02d " % index + ("内容" * 1900),
@@ -907,7 +907,7 @@ class ReviewFlowTests(unittest.TestCase):
     def test_active_bot_skips_merge_until_new_event_rechecks(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         fake.check_runs = [
-            make_check_run(status="in_progress", app_slug="coderabbitai")
+            make_check_run(status="in_progress", app_slug="copilot-pull-request-reviewer")
         ]
         content = json.dumps(verdict_payload(summary="初审通过。"))
         code, fake, deepseek = self.run_flow(
@@ -919,22 +919,22 @@ class ReviewFlowTests(unittest.TestCase):
         summary = fake.issue_comments[-1]
         self.assertIn("仍在审核", summary)
         self.assertIn("暂不合并", summary)
-        self.assertIn("未合并（等待 CodeRabbit 完成并重新审核）", summary)
+        self.assertIn("未合并（等待 Copilot 完成并重新审核）", summary)
         self.assertEqual(summary.count("<!-- guncat-ai-review -->"), 1)
 
         followup = FakeGitHub(make_pr(), DOC_FILES)
         followup.check_runs = [
             make_check_run(
-                status="completed", conclusion="success", app_slug="coderabbitai"
+                status="completed", conclusion="success", app_slug="copilot-pull-request-reviewer"
             )
         ]
         followup.bot_issue_comments = [
-            make_comment("coderabbitai[bot]", "CodeRabbit 发现需要确认的问题。", id=101),
+            make_comment("copilot-pull-request-reviewer[bot]", "Copilot 发现需要确认的问题。", id=101),
             make_comment(
                 "github-actions[bot]", "CI 汇报，不应进入其他 Bot 反馈。", id=102
             ),
         ]
-        second = json.dumps(verdict_payload(summary="结合 CodeRabbit 评论复核通过。"))
+        second = json.dumps(verdict_payload(summary="结合 Copilot 评论复核通过。"))
         code, followup, deepseek2 = self.run_flow(
             make_pr(),
             DOC_FILES,
@@ -944,8 +944,8 @@ class ReviewFlowTests(unittest.TestCase):
                 "RUN_EVENT": "issue_comment",
                 "HEAD_SHA": "",
                 "PR_NUMBER": "42",
-                "TRIGGER_AUTHOR": "coderabbitai[bot]",
-                "TRIGGER_BODY": "CodeRabbit 发现需要确认的问题。",
+                "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
+                "TRIGGER_BODY": "Copilot 发现需要确认的问题。",
                 "TRIGGER_ASSOCIATION": "NONE",
             },
         )
@@ -954,11 +954,11 @@ class ReviewFlowTests(unittest.TestCase):
         messages = deepseek2.call_args.args[1]
         self.assertIn("<open_issues>", messages[1]["content"])
         self.assertIn("<other_bot_feedback>", messages[1]["content"])
-        self.assertIn("CodeRabbit 发现需要确认的问题。", messages[1]["content"])
+        self.assertIn("Copilot 发现需要确认的问题。", messages[1]["content"])
         self.assertNotIn("CI 汇报", messages[1]["content"])
         self.assertNotIn("<trigger_comment>", messages[1]["content"])
         self.assertEqual(len(followup.merge_requests), 1)
-        self.assertIn("已结合 CodeRabbit 的评论审核评估", followup.issue_comments[-1])
+        self.assertIn("已结合 Copilot 的评论审核评估", followup.issue_comments[-1])
         self.assertIn("已自动合并", followup.issue_comments[-1])
 
     def test_active_bot_with_quota_notice_is_ignored(self):
@@ -991,12 +991,12 @@ class ReviewFlowTests(unittest.TestCase):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         fake.check_runs = [
             make_check_run(
-                status="completed", conclusion="success", app_slug="coderabbitai"
+                status="completed", conclusion="success", app_slug="copilot-pull-request-reviewer"
             )
         ]
         fake.review_comments = [
             make_comment(
-                "coderabbitai[bot]",
+                "copilot-pull-request-reviewer[bot]",
                 "这里有问题",
                 id=201,
                 path="docs/readme.md",
@@ -1026,7 +1026,7 @@ class ReviewFlowTests(unittest.TestCase):
             env={
                 "RUN_EVENT": "pull_request_review",
                 "HEAD_SHA": "",
-                "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
                 "TRIGGER_BODY": "复核发现阻塞问题",
                 "TRIGGER_ASSOCIATION": "NONE",
             },
@@ -1041,17 +1041,17 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertIn("阻塞", fake.inline_comments[0]["body"])
         self.assertIn("复核发现真实问题", fake.inline_comments[0]["body"])
         self.assertIn("AI 审核未通过，本次不合并", fake.issue_comments[-1])
-        self.assertIn("已结合 CodeRabbit 的评论审核评估", fake.issue_comments[-1])
+        self.assertIn("已结合 Copilot 的评论审核评估", fake.issue_comments[-1])
 
     def test_new_bot_feedback_during_review_blocks_merge(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         content = json.dumps(verdict_payload())
         new_entry = {
             "kind": "issue_comment",
-            "bot": "coderabbit",
+            "bot": "copilot",
             "item": {"id": 301},
             "time": None,
-            "text": "CodeRabbit 新评论：请确认这一点。",
+            "text": "Copilot 新评论：请确认这一点。",
         }
         with mock.patch.object(
             ai_review, "fetch_bot_activity", side_effect=[[], [new_entry]]
@@ -1070,7 +1070,7 @@ class ReviewFlowTests(unittest.TestCase):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         fake.check_run_responses = [
             [],
-            [make_check_run(status="in_progress", app_slug="coderabbitai")],
+            [make_check_run(status="in_progress", app_slug="copilot-pull-request-reviewer")],
         ]
         content = json.dumps(verdict_payload())
         code, fake, deepseek = self.run_flow(
@@ -1080,8 +1080,8 @@ class ReviewFlowTests(unittest.TestCase):
         deepseek.assert_called_once()
         self.assertEqual(fake.merge_requests, [])
         summary = fake.issue_comments[-1]
-        self.assertIn("AI 审核通过，但 CodeRabbit 仍在审核，暂不合并", summary)
-        self.assertIn("未合并（等待 CodeRabbit 完成并重新审核）", summary)
+        self.assertIn("AI 审核通过，但 Copilot 仍在审核，暂不合并", summary)
+        self.assertIn("未合并（等待 Copilot 完成并重新审核）", summary)
 
     def test_comment_events_ignore_self_placeholder_quota_and_untrusted(self):
         cases = [
@@ -1090,16 +1090,6 @@ class ReviewFlowTests(unittest.TestCase):
                 "HEAD_SHA": "",
                 "TRIGGER_AUTHOR": "github-actions[bot]",
                 "TRIGGER_BODY": "<!-- guncat-ai-review -->\n### AI 审核通过，已自动合并",
-                "TRIGGER_ASSOCIATION": "NONE",
-            },
-            {
-                "RUN_EVENT": "issue_comment",
-                "HEAD_SHA": "",
-                "TRIGGER_AUTHOR": "coderabbitai[bot]",
-                "TRIGGER_BODY": (
-                    "> [!NOTE]\n> Currently processing new changes in this PR. "
-                    "This may take a few minutes, please wait..."
-                ),
                 "TRIGGER_ASSOCIATION": "NONE",
             },
             {
@@ -1347,112 +1337,16 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(fake.merge_requests, [])
         self.assertEqual(fake.issue_comments, [])
 
-    def test_placeholder_comment_marks_coderabbit_working_without_check_run(self):
-        fake = FakeGitHub(make_pr(), DOC_FILES)
-        fake.bot_issue_comments = [
-            make_comment(
-                "coderabbitai[bot]",
-                (
-                    "> [!NOTE]\n> Currently processing new changes in this PR. "
-                    "This may take a few minutes, please wait..."
-                ),
-                id=501,
-            )
-        ]
-        content = json.dumps(verdict_payload())
-        code, fake, deepseek = self.run_flow(
-            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
-        )
-        self.assertEqual(code, 0)
-        deepseek.assert_called_once()
-        self.assertEqual(fake.merge_requests, [])
-        summary = fake.issue_comments[-1]
-        self.assertIn("AI 审核通过，但 CodeRabbit 仍在审核，暂不合并", summary)
-
-    def test_new_placeholder_after_completed_check_run_still_marks_working(self):
-        fake = FakeGitHub(
-            make_pr(),
-            DOC_FILES,
-            commits=[
-                {
-                    "commit": {
-                        "message": "docs: 更新说明",
-                        "committer": {"date": "2026-12-23T01:00:00Z"},
-                    }
-                }
-            ],
-        )
-        fake.check_runs = [
-            make_check_run(
-                status="completed",
-                conclusion="success",
-                app_slug="coderabbitai",
-                completed_at="2026-12-22T23:00:00Z",
-            )
-        ]
-        fake.bot_issue_comments = [
-            make_comment(
-                "coderabbitai[bot]",
-                (
-                    "> [!NOTE]\n> Currently processing new changes in this PR. "
-                    "This may take a few minutes, please wait..."
-                ),
-                created_at="2026-12-22T23:30:00Z",
-                updated_at="2026-12-23T01:05:00Z",
-                id=801,
-            )
-        ]
-        content = json.dumps(verdict_payload())
-        code, fake, deepseek = self.run_flow(
-            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
-        )
-        self.assertEqual(code, 0)
-        deepseek.assert_called_once()
-        self.assertEqual(fake.merge_requests, [])
-        summary = fake.issue_comments[-1]
-        self.assertIn("AI 审核通过，但 CodeRabbit 仍在审核，暂不合并", summary)
-
-    def test_stale_placeholder_before_completed_check_run_does_not_block_merge(self):
-        fake = FakeGitHub(make_pr(), DOC_FILES)
-        fake.check_runs = [
-            make_check_run(
-                status="completed",
-                conclusion="success",
-                app_slug="coderabbitai",
-                completed_at="2026-12-23T01:10:00Z",
-            )
-        ]
-        fake.bot_issue_comments = [
-            make_comment(
-                "coderabbitai[bot]",
-                (
-                    "> [!NOTE]\n> Currently processing new changes in this PR. "
-                    "This may take a few minutes, please wait..."
-                ),
-                created_at="2026-12-22T23:30:00Z",
-                updated_at="2026-12-23T01:05:00Z",
-                id=802,
-            )
-        ]
-        content = json.dumps(verdict_payload())
-        code, fake, deepseek = self.run_flow(
-            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
-        )
-        self.assertEqual(code, 0)
-        deepseek.assert_called_once()
-        self.assertEqual(len(fake.merge_requests), 1)
-        self.assertIn("已自动合并", fake.issue_comments[-1])
-
     def test_edited_bot_comment_to_final_review_triggers_recheck(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         fake.check_runs = [
             make_check_run(
-                status="completed", conclusion="success", app_slug="coderabbitai"
+                status="completed", conclusion="success", app_slug="copilot-pull-request-reviewer"
             )
         ]
-        final_text = "CodeRabbit 最终评审：没有阻塞问题。"
+        final_text = "Copilot 最终评审：没有阻塞问题。"
         fake.bot_issue_comments = [
-            make_comment("coderabbitai[bot]", final_text, id=601)
+            make_comment("copilot-pull-request-reviewer[bot]", final_text, id=601)
         ]
         content = json.dumps(verdict_payload())
         code, fake, deepseek = self.run_flow(
@@ -1464,8 +1358,8 @@ class ReviewFlowTests(unittest.TestCase):
                 "RUN_EVENT": "issue_comment",
                 "RUN_ACTION": "edited",
                 "HEAD_SHA": "",
-                "TRIGGER_AUTHOR": "coderabbitai[bot]",
-                "TRIGGER_ACTOR": "coderabbitai[bot]",
+                "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
+                "TRIGGER_ACTOR": "copilot-pull-request-reviewer[bot]",
                 "TRIGGER_BODY": final_text,
                 "TRIGGER_ASSOCIATION": "NONE",
             },
@@ -1492,13 +1386,13 @@ class ReviewFlowTests(unittest.TestCase):
         )
         fake.check_runs = [
             make_check_run(
-                status="completed", conclusion="success", app_slug="coderabbitai"
+                status="completed", conclusion="success", app_slug="copilot-pull-request-reviewer"
             )
         ]
-        final_text = "CodeRabbit 最终评审：没有阻塞问题。"
+        final_text = "Copilot 最终评审：没有阻塞问题。"
         fake.bot_issue_comments = [
             make_comment(
-                "coderabbitai[bot]",
+                "copilot-pull-request-reviewer[bot]",
                 final_text,
                 created_at="2026-12-22T23:00:00Z",
                 updated_at="2026-12-23T01:05:00Z",
@@ -1515,8 +1409,8 @@ class ReviewFlowTests(unittest.TestCase):
                 "RUN_EVENT": "issue_comment",
                 "RUN_ACTION": "edited",
                 "HEAD_SHA": "",
-                "TRIGGER_AUTHOR": "coderabbitai[bot]",
-                "TRIGGER_ACTOR": "coderabbitai[bot]",
+                "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
+                "TRIGGER_ACTOR": "copilot-pull-request-reviewer[bot]",
                 "TRIGGER_BODY": final_text,
                 "TRIGGER_ASSOCIATION": "NONE",
             },
@@ -1535,14 +1429,14 @@ class ReviewFlowTests(unittest.TestCase):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         fake.bot_issue_comments = [
             make_comment(
-                "coderabbitai[bot]",
+                "copilot-pull-request-reviewer[bot]",
                 "已过期的旧评论",
                 created_at="2026-12-22T20:00:00Z",
                 updated_at="2026-12-22T21:00:00Z",
                 id=711,
             ),
             make_comment(
-                "coderabbitai[bot]",
+                "copilot-pull-request-reviewer[bot]",
                 "提交后编辑的最终评审",
                 created_at="2026-12-22T23:30:00Z",
                 updated_at="2026-12-23T01:05:00Z",
@@ -2337,29 +2231,7 @@ class PreflightTests(unittest.TestCase):
         checked_body = (
             "<!-- guncat-ai-review -->\n- [x] " + ai_review.MANUAL_RERUN_ITEM
         )
-        placeholder = (
-            "> [!NOTE]\n> Currently processing new changes in this PR. "
-            "This may take a few minutes, please wait..."
-        )
         cases = [
-            (
-                {
-                    "RUN_EVENT": "issue_comment",
-                    "RUN_ACTION": "created",
-                    "TRIGGER_AUTHOR": "coderabbitai[bot]",
-                    "TRIGGER_BODY": placeholder,
-                },
-                False,
-            ),
-            (
-                {
-                    "RUN_EVENT": "issue_comment",
-                    "RUN_ACTION": "edited",
-                    "TRIGGER_AUTHOR": "coderabbitai[bot]",
-                    "TRIGGER_BODY": placeholder,
-                },
-                False,
-            ),
             (
                 {
                     "RUN_EVENT": "issue_comment",
@@ -2383,8 +2255,8 @@ class PreflightTests(unittest.TestCase):
                 {
                     "RUN_EVENT": "issue_comment",
                     "RUN_ACTION": "edited",
-                    "TRIGGER_AUTHOR": "coderabbitai[bot]",
-                    "TRIGGER_BODY": "CodeRabbit 最终评审：没有阻塞问题。",
+                    "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
+                    "TRIGGER_BODY": "Copilot 最终评审：没有阻塞问题。",
                 },
                 True,
             ),
@@ -2429,7 +2301,7 @@ class PreflightTests(unittest.TestCase):
             (
                 {
                     "RUN_EVENT": "pull_request_review",
-                    "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                    "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
                     "TRIGGER_BODY": "review completed",
                 },
                 True,
@@ -2438,7 +2310,7 @@ class PreflightTests(unittest.TestCase):
                 {
                     "RUN_EVENT": "pull_request_review_comment",
                     "RUN_ACTION": "created",
-                    "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                    "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
                     "TRIGGER_BODY": "review thread comment",
                 },
                 True,

@@ -336,8 +336,7 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
 [`tooling/ai-review.py`](tooling/ai-review.py)）。这是维护者明确要求并信任的流程，规则如下：
 
 - **AI 是最终审核标准**：固定使用 DeepSeek `deepseek-flash`（思考强度 `low`），API Key 存放在
-  仓库 Secret `DEEPSEEK_API_KEY`，禁止把 Key 写进仓库、日志或提示词。其它 Bot（CI Report、
-  CodeRabbit 等）的意见只作参考与辅助。
+  仓库 Secret `DEEPSEEK_API_KEY`，禁止把 Key 写进仓库、日志或提示词。其它 Bot（CI Report、Copilot 等）的意见只作参考与辅助。
 - **审核只读，但可自动修复维护类问题**：AI 只通过 GitHub API 读取 PR 元数据与 diff，不检出、
   不执行 PR 代码。自动修复仅限**白名单内的维护类问题**（`docs/**`、`test/**` 下的文档与纯
   文本 `.md` / `.txt`、以及根目录产品文档 `README.md` / `README_EN.md` / `CHANGELOG.md` /
@@ -356,13 +355,11 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   合并接口以 `merge` 方式合并 PR 并删除 head 分支；不使用 GitHub 原生 auto-merge，不等待人工
   批准，也不要求未解决线程清零。AI 判定通过后被自动合并属于预期行为，不需要再发起“手动审批”。
   **合并前提是 AI 判定所有阻塞问题已解决（不依赖 GitHub review thread 是否清零）、审核通过、
-  CI 成功且没有正在运行的 CodeRabbit / Copilot**：
+  CI 成功且没有正在运行的 Copilot**：
   检测到它们仍在审核且未提示额度不足时，本轮照常完成审核但**不合并**，不在同一次运行内
   同步等待；它们发表新评论或评审后由 `issue_comment` / `pull_request_review` /
   `pull_request_review_comment` 事件触发新一轮 AI 审核（包括机器人把占位评论编辑为正式
-  评审），重新评估并决定是否合并；CodeRabbit 占位评论在看不到已完成 check run 时视为仍在
-  工作。它们提示额度 / 资源不足时忽略；AI 自身与占位评论、未知机器人、非受信任用户的评论
-  不触发复审。工作流先由独立的 `triage` job 做来源预检，只有通过预检的事件才进入按 PR 串行
+  评审），重新评估并决定是否合并。Copilot 提示额度 / 资源不足时忽略；AI 自身、未知机器人、非受信任用户的评论不触发复审。工作流先由独立的 `triage` job 做来源预检，只有通过预检的事件才进入按 PR 串行
   的 `review` job 并发组（`cancel-in-progress: false`），避免无关事件占掉排队中的有效复审。
 - **空内容与解析失败会重试**：DeepSeek 偶发返回空内容、缺少 `choices`、超时或限流时会自动
   重试（单次超时 300 秒、最多 4 次，首次空内容后关闭思考模式重试），结论 JSON 解析失败也会

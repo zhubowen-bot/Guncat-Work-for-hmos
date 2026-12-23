@@ -13,10 +13,10 @@ name: AI Review
 # - 审核只通过 GitHub API 读取代码，不检出、不执行 PR 代码；只有 AI 审核通过且 CI
 #   conclusion 为 success 时，脚本才调用 GitHub 合并接口（不使用原生 auto-merge，
 #   也不需要人工批准）；
-# - 检测到 CodeRabbit / Copilot 仍在审核时，本轮照常完成审核但不合并；它们的新评论
+# - 检测到 Copilot 仍在审核时，本轮照常完成审核但不合并；它的新评论
 #   或评审（issue_comment / pull_request_review / pull_request_review_comment）会触发
 #   新一轮 AI 审核重新评估并结合其意见，确认审核通过、问题已解决且没有正在运行的
-#   bot 后才合并；它们提示额度不足时忽略。**人工维护者/代理的普通 PR 评论、review
+#   Copilot 后才合并；它提示额度不足时忽略。**人工维护者/代理的普通 PR 评论、review
 #   thread 回复与评审不自动触发审核**（避免批量回复/总结评论把排队中的审核互相顶掉
 #   造成 Actions 风暴）；确需重审时勾选 AI 总结评论里的「手动重新审核」复选框。
 #   合并不在单次运行内同步等待 bot；
