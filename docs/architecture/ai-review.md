@@ -69,8 +69,9 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
    本轮**不合并**，总结评论说明等待哪个机器人，然后本次工作流直接结束。
 2. 当前提交上已经存在的 CodeRabbit / Copilot 评论、评审与行内意见（排除提示额度不足的
    机器人与 CodeRabbit 的占位评论）会作为 `<other_bot_feedback>` 交给本轮模型逐条核实。
-   评论是否属于当前提交按 `created_at` 与 `updated_at` 中较新的时间判断，较早创建、随后被
-   编辑的评论不会被时间过滤丢弃；反馈超过条数或字符预算时优先保留最新的评论，并明确标注
+   评论与行内评论是否属于当前提交按 `created_at` 与 `updated_at` 中较新的时间判断，评审
+   按 `submitted_at`（缺失时回退 `created_at` / `updated_at`）判断，较早创建、随后被编辑的
+   评论 / 评审不会被时间过滤丢弃；反馈超过条数或字符预算时优先保留最新的评论，并明确标注
    省略了多少条更早的反馈。
 3. 机器人发表新评论或评审后，会由 `issue_comment`、`pull_request_review`、
    `pull_request_review_comment` 事件触发**新一轮 AI 审核**：重新读取最新评论、重新调用模型
@@ -110,13 +111,16 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 审核发现的问题如果只涉及**项目维护类文件**（与应用底层代码无关），AI 可以在严格校验后
 自动修复，而不是只留评论：
 
-- **允许自动修改的路径白名单**：`docs/**`、`test/**`，以及仓库根目录的产品文档
-  （`README.md`、`README_EN.md`、`CHANGELOG.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、
-  `SECURITY.md`）。二进制文件、锁文件不在范围内。
+- **允许自动修改的路径白名单**：`docs/**`、`test/**` 下的文档与纯文本（`.md` / `.txt`，
+  例如 harness 的 README），以及仓库根目录的产品文档（`README.md`、`README_EN.md`、
+  `CHANGELOG.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、`SECURITY.md`）。二进制文件、锁文件
+  （`package-lock.json`、`yarn.lock`、`pnpm-lock.yaml`、`oh-package-lock.json5` 等）与生成物
+  目录（`test/*/gen/`、`test/*/check/`、`__pycache__` 等）不在范围内。
 - **绝不自动修改的可执行 / CI 信任边界**：`.github/**`（工作流、actions、模板）、
-  `tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、`CONTRIBUTING.md`。这些文件可能接触
-  Secrets、决定检查是否通过或影响后续自动化行为，被提示注入改写风险高；相关问题只保留
-  blocking 评论，由维护者人工处理。
+  `tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、`CONTRIBUTING.md`，以及 `test/**` 下会
+  被 CI 直接执行的测试脚本 / harness（`.py`、`.mjs`、`.js`、`.ts`、`.json`、`.sh`、`.ps1` 等
+  非文档文件）。这些文件可能接触 Secrets、决定检查是否通过或影响后续自动化行为，被提示注入
+  改写风险高；相关问题只保留 blocking 评论，由维护者人工处理。
 - **绝不自动修改的应用内容**：`entry/**`（包括 `entry/src/main/ets/**` 实质代码、`cpp`、
   `libs`、`resources` 下的随包资源与「玩转应用」页面）、`third_party/**`、`AppScope/**`
   以及所有构建配置（`module.json5`、`build-profile.json5`、`oh-package.json5`、
@@ -130,7 +134,9 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
    修改（`edits` 的 `old` → `new` 片段替换，或新建文件的完整 `content`）。修改由脚本确定性
    校验后应用：每个 `change.path` 必须同时属于审核模型声明的 `target_files`（新建文件也要
    显式列入）和维护类路径白名单、`old` 必须在文件中逐字唯一出现、`create` 只能用于不存在的
-   文件、不删除文件、单文件不超过 100000 字符、最多 5 个文件；任何一条不满足都会整体放弃
+   文件、不删除文件、单文件不超过 100000 字符、最多 5 个文件；读取目标文件时只有 404 视为
+   不存在，空文件按空字符串处理，目录、符号链接与 GitHub 未内联内容的大文件直接拒绝而不会
+   被当作不存在；任何一条不满足都会整体放弃
    自动修复并退回普通流程（阻塞评论 / 建议 issue），不会部分应用。修改已有文件时会按父提交
    Git tree 保留原文件 mode（如 `100755` 的可执行脚本不会被降为 `100644`），新建文件默认
    `100644`。

@@ -97,8 +97,9 @@ jobs:
     needs: triage
     if: ${{ needs.triage.outputs.proceed == 'true' }}
     runs-on: ubuntu-24.04
-    # 最坏情况：等待 CI 20 分钟 + 结论解析重试最多两轮模型调用 + 自动修复模型调用。
-    timeout-minutes: 90
+    # 最坏情况约 80 分钟：等待 CI 20 分钟 + 结论解析重试最多两轮模型调用（每轮 4×5 分钟）
+    # + 自动修复模型调用，预留缓冲避免进程被提前终止来不及发布总结评论。
+    timeout-minutes: 120
     # 只有通过来源预检的有效事件才进入并发组；运行中的审核不取消，排队中的旧运行由
     # 更新的事件替换，任何有效事件都会重新读取当前 head 与最新 bot 意见后重新评估。
     concurrency:

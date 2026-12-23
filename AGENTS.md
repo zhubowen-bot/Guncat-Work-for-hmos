@@ -327,12 +327,14 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   仓库 Secret `DEEPSEEK_API_KEY`，禁止把 Key 写进仓库、日志或提示词。其它 Bot（CI Report、
   CodeRabbit 等）的意见只作参考与辅助。
 - **审核只读，但可自动修复维护类问题**：AI 只通过 GitHub API 读取 PR 元数据与 diff，不检出、
-  不执行 PR 代码。自动修复仅限**白名单内的维护类问题**（`docs/**`、`test/**` 与根目录产品
-  文档 `README.md` / `README_EN.md` / `CHANGELOG.md` / `LICENSE` / `THIRD_PARTY_NOTICES.md` /
-  `SECURITY.md`）：优先直接在当前 PR 分支提交修复并触发新一轮 CI 与 AI 审核；发现与当前 PR
-  无关的较大维护问题时，会新建 issue 与修复 PR（`ai-fix/*` 分支）走独立审核合并轮次。
-  `.github/**`（工作流、actions、模板）、`tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、
-  `CONTRIBUTING.md` 等可执行 / CI 信任边界与协作流程文件绝不自动修改，只保留 blocking 意见。
+  不执行 PR 代码。自动修复仅限**白名单内的维护类问题**（`docs/**`、`test/**` 下的文档与纯
+  文本 `.md` / `.txt`、以及根目录产品文档 `README.md` / `README_EN.md` / `CHANGELOG.md` /
+  `LICENSE` / `THIRD_PARTY_NOTICES.md` / `SECURITY.md`）：优先直接在当前 PR 分支提交修复并
+  触发新一轮 CI 与 AI 审核；发现与当前 PR 无关的较大维护问题时，会新建 issue 与修复 PR
+  （`ai-fix/*` 分支）走独立审核合并轮次。`.github/**`（工作流、actions、模板）、`tooling/**`、
+  `tools/**`、`scripts/**`、`AGENTS.md`、`CONTRIBUTING.md`、`test/**` 下会被 CI 直接执行的
+  测试脚本 / harness（`.py`、`.mjs`、`.js`、`.ts` 等）、锁文件与生成物目录等可执行 / CI
+  信任边界绝不自动修改，只保留 blocking 意见。
   自动修改有路径白名单与精确片段校验，修复模型只能修改 `target_files` 中声明的文件、保留
   已有文件的可执行 mode，单 PR 最多自动修复 2 轮。
 - **底层代码绝不自动修改**：应用底层代码与随包资源（`entry/**`、`third_party/**`、

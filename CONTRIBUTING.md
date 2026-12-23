@@ -246,12 +246,13 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   仓库 Secret `DEEPSEEK_API_KEY`。
 - **不通过**：有阻塞问题时，AI 在对应 diff 行留下**未解决的评审意见（unresolved review
   comment）**，并发布一条总结评论，本次不合并。若阻塞只涉及白名单内的维护类文件
-  （`docs/**`、`test/**` 与根目录产品文档，与应用底层代码无关），AI 会优先直接在当前 PR
-  分支提交修复并触发新一轮 CI 与审核，而不是让你手动改；较大的、与当前 PR 无关的维护问题
-  会另开 issue 与修复 PR 走独立审核合并流程。应用底层代码、随包资源，以及 `.github/**`、
-  `tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、`CONTRIBUTING.md` 等可执行 / CI
-  信任边界文件绝不自动修改，这类问题仍需你（或本地编码代理）人工修改，底层代码还要在本地
-  完成 HAP 构建后重新推送。
+  （`docs/**`、`test/**` 下的 `.md` / `.txt` 文档与根目录产品文档，与应用底层代码无关），
+  AI 会优先直接在当前 PR 分支提交修复并触发新一轮 CI 与审核，而不是让你手动改；较大的、
+  与当前 PR 无关的维护问题会另开 issue 与修复 PR 走独立审核合并流程。应用底层代码、随包
+  资源，以及 `.github/**`、`tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、
+  `CONTRIBUTING.md`、`test/**` 下会被 CI 直接执行的测试脚本 / harness、锁文件与生成物等
+  可执行 / CI 信任边界文件绝不自动修改，这类问题仍需你（或本地编码代理）人工修改，底层代码
+  还要在本地完成 HAP 构建后重新推送。
 - **通过并合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub 合并接口以
   `merge` 方式合并 PR 并删除 head 分支，不使用 GitHub 原生 auto-merge，也不要求人工批准。
   AI 是最终判定标准；合并前提是审核通过、所有阻塞问题已由 AI 复核确认解决（不要求 GitHub

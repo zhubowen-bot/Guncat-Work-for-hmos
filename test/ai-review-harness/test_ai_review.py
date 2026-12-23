@@ -140,6 +140,7 @@ class FakeGitHub:
         self.issue_updates = []
         self.issue_thread_comments = []
         self.file_contents = {}
+        self.contents_responses = {}
         self.blobs = []
         self.trees = []
         self.git_commits = []
@@ -195,6 +196,11 @@ class FakeGitHub:
         if method == "GET" and "/contents/" in path:
             raw_path = path.split("/contents/", 1)[1].split("?", 1)[0]
             decoded = urllib.parse.unquote(raw_path)
+            if decoded in self.contents_responses:
+                response = self.contents_responses[decoded]
+                if isinstance(response, Exception):
+                    raise response
+                return response
             if decoded in self.file_contents:
                 content = base64.b64encode(
                     self.file_contents[decoded].encode("utf-8")
@@ -540,7 +546,8 @@ class PureLogicTests(unittest.TestCase):
     def test_is_auto_editable_path(self):
         for path in (
             "docs/readme.md",
-            "test/ai-review-harness/test_ai_review.py",
+            "test/usage-harness/README.md",
+            "test/fixtures/sample.txt",
             "README.md",
             "CHANGELOG.md",
         ):
@@ -553,6 +560,16 @@ class PureLogicTests(unittest.TestCase):
             "scripts/prepare-big-libs.sh",
             "AGENTS.md",
             "CONTRIBUTING.md",
+            "test/ai-review-harness/test_ai_review.py",
+            "test/guncat-harness/setup.mjs",
+            "test/usage-harness/usage-test.ts",
+            "test/guncat-harness/check/tsconfig.json",
+            "test/foo/package-lock.json",
+            "docs/yarn.lock",
+            "docs/package-lock.json",
+            "test/foo/gen/a.md",
+            "test/foo/check/a.txt",
+            "docs/__pycache__/a.md",
             "entry/src/main/ets/common/Foo.ets",
             "entry/src/main/resources/rawfile/玩转应用/index.html",
             "entry/libs/arm64-v8a/libfoo.so",
@@ -685,6 +702,34 @@ class PureLogicTests(unittest.TestCase):
         self.assertIn("条目10", formatted)
         self.assertNotIn("条目01", formatted)
         self.assertLess(formatted.index("条目08"), formatted.index("条目10"))
+
+    def test_fetch_repo_file_content_distinguishes_missing_empty_and_non_regular(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.contents_responses = {
+            "docs/empty.md": {"type": "file", "encoding": "base64", "content": ""},
+            "docs/dir": {"type": "dir", "encoding": "", "content": ""},
+            "docs/link.md": {"type": "symlink", "encoding": "", "content": ""},
+            "docs/large.md": {"type": "file", "encoding": "none", "content": ""},
+        }
+        self.assertEqual(
+            ai_review.fetch_repo_file_content(fake, "docs/empty.md", SHA), ""
+        )
+        self.assertIsNone(
+            ai_review.fetch_repo_file_content(fake, "docs/missing.md", SHA)
+        )
+        for path in ("docs/dir", "docs/link.md", "docs/large.md"):
+            with self.subTest(path=path):
+                with self.assertRaises(ai_review.ReviewError):
+                    ai_review.fetch_repo_file_content(fake, path, SHA)
+
+    def test_apply_fix_changes_rejects_create_over_existing_empty_file(self):
+        parsed = ai_review.parse_fix_content(
+            json.dumps(
+                {"changes": [{"path": "docs/a.md", "create": True, "content": "x"}]}
+            )
+        )
+        _, error = ai_review.apply_fix_changes(parsed["changes"], {"docs/a.md": ""})
+        self.assertIn("文件已存在", error)
 
 
 class ReviewFlowTests(unittest.TestCase):
@@ -1153,6 +1198,13 @@ class ReviewFlowTests(unittest.TestCase):
                 {
                     "TRIGGER_BODY": checked_body,
                     "TRIGGER_AUTHOR": "github-actions[bot]",
+                },
+                {},
+            ),
+            (
+                {
+                    "TRIGGER_BODY": checked_body,
+                    "TRIGGER_ACTOR": "zhubowen-bot",
                 },
                 {},
             ),
@@ -2194,7 +2246,7 @@ class WorkflowConfigTests(unittest.TestCase):
         self.assertIn("TRIGGER_ACTOR:", text)
         self.assertIn("RUN_ACTION:", text)
         self.assertIn("TRIGGER_AUTHOR:", text)
-        self.assertIn("timeout-minutes: 90", text)
+        self.assertIn("timeout-minutes: 120", text)
 
 
 class PreflightTests(unittest.TestCase):
@@ -2268,6 +2320,15 @@ class PreflightTests(unittest.TestCase):
                     "RUN_ACTION": "edited",
                     "TRIGGER_AUTHOR": "zhubowen-bot",
                     "TRIGGER_BODY": "普通评论编辑",
+                },
+                False,
+            ),
+            (
+                {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "edited",
+                    "TRIGGER_AUTHOR": "random-user",
+                    "TRIGGER_BODY": checked_body,
                 },
                 False,
             ),
