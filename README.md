@@ -1,6 +1,6 @@
 # Guncat Work（鸿蒙版）
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-5-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-6-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 > 中文 | [English](README_EN.md)
@@ -180,7 +180,7 @@ HAP 约 420 MiB（未签名；签名包约 429 MiB。精确字节数随构建与
 
 ### 验证
 
-- **一键本地检查（推荐）**：`bash scripts/check-all.sh`（`--fast` 跳过较慢/依赖环境的项，`--list` 查看 18 项清单）
+- **一键本地检查（推荐）**：`bash scripts/check-all.sh`（`--fast` 跳过较慢/依赖环境的项，`--list` 查看 19 项清单）
 - **IEC hexdump 属性对拍**：`bash third_party/bettersh/iec/tests/hexdump_fuzz/run.sh`（200 组随机输入 × `-C/-b/-c/-x/-d/-o` × `-n/-s/-v`，与系统 `hexdump` 逐字节比较；已接入 `check-all.sh`，没有系统 `hexdump` 时 SKIP）
 - **IEC nc 属性/边界**：`bash third_party/bettersh/iec/tests/nc_fuzz/run.sh`（10MB 双向、两个方向半关闭、并发、端口复用、SIGTERM、二进制安全）
 - **IEC diff 属性/边界**：`bash third_party/bettersh/iec/tests/diff_fuzz/run.sh`（100 对随机文件与 `git diff --no-index` 逐字节对拍，加选项/路径/权限/8MB）
@@ -291,6 +291,7 @@ Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/e
       <td align="center" valign="top" width="14.28%"><a href="https://allcontributors.org"><img src="https://avatars.githubusercontent.com/u/46410174?v=4&size=100" width="100px" height="100px" alt="All Contributors"/><br /><sub><b>All Contributors</b></sub></a><br /><a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/pulls?q=is%3Apr+reviewed-by%3Aall-contributors" title="Reviewed Pull Requests">👀</a> <a href="#tool-all-contributors" title="Tools">🔧</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://pre-commit.ci"><img src="https://avatars.githubusercontent.com/u/64617429?v=4&size=100" width="100px" height="100px" alt="pre-commit.ci"/><br /><sub><b>pre-commit.ci</b></sub></a><br /><a href="#infra-pre-commit-ci" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://gitgost.livrasand.com/"><img src="https://avatars.githubusercontent.com/u/317136056?v=4&size=100" width="100px" height="100px" alt="Anonymous user"/><br /><sub><b>Anonymous user</b></sub></a><br /><a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/commits?author=gitgost-sa2" title="Documentation">📖</a> <a href="#ideas-gitgost-sa2" title="Ideas, Planning, & Feedback">🤔</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/features/actions"><img src="https://avatars.githubusercontent.com/u/41898282?v=4&size=100" width="100px" height="100px" alt="GitHub Actions"/><br /><sub><b>GitHub Actions</b></sub></a><br /><a href="#infra-github-actions" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a> <a href="#tool-github-actions" title="Tools">🔧</a></td>
     </tr>
   </tbody>
 </table>
@@ -305,3 +306,11 @@ This project follows the [all-contributors](https://github.com/all-contributors/
 ### Infra: pre-commit-ci
 
 pre-commit.ci runs the [configured hooks](.pre-commit-config.yaml) on pull requests.
+
+### Infra: github-actions
+
+GitHub Actions 运行版本号一致性守护（[`tooling/version-check.py`](tooling/version-check.py)）：以 `AppScope/app.json5` 的 `versionName` 为基准核对 `Constants.APP_VERSION`、README 中英文徽章与当前版本行、玩转应用 `hero-sub`、`docs/guides/device-verification.md` 与 `CHANGELOG.md` 等同步点，并在 `v*` tag 触发时校验 tag 与版本号一致。同仓库 PR 上由 [Version Guard](.github/workflows/version-guard.yml) 工作流以 `github-actions[bot]` 身份在每次推送后发一条结果评论。
+
+### Tool: github-actions
+
+`tooling/version-check.py` 由 Version Guard bot 运行；本地可直接用 `python3 tooling/version-check.py --strict` 检查，`--tag vX.Y.Z` 可提前验证发版标签。需要偏离 `major*100+minor*10+patch` 公式的 versionCode 在 [`tooling/version-code-overrides.json`](tooling/version-code-overrides.json) 显式登记。

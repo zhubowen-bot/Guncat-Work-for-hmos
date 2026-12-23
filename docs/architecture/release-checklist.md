@@ -17,7 +17,8 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1
 1. `tooling/docs-check.py --strict` —— 文档相对链接/锚点检查（坏链 `exit 4`）；
 2. `tooling/python/check-sonames.py --strict` —— **随包 `.so` 依赖闭合**：soname 齐全、
    Python 扩展都带 `libpython3.12.so`、无 glibc 泄漏（失败 `exit 6`）；
-3. `tooling/license-check.py --strict` —— 随包组件是否都有许可声明（缺失 `exit 5`）。
+3. `tooling/license-check.py --strict` —— 随包组件是否都有许可声明（缺失 `exit 5`）；
+4. `tooling/version-check.py --strict` —— 版本号各同步点一致性（不一致 `exit 8`）。
 
 `-Full` 或 `-WithPythonStack` 才会在打包前额外跑 **24 项 Python 运行库自检**
 （`tooling/python/run-verify-stack.sh`，qemu 用户态约 10 分钟，失败 `exit 3`）。
@@ -27,7 +28,7 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1
 > 真机上才暴露 `libz.so.1` 缺失、扩展缺 `DT_NEEDED libpython` 这类问题。
 > 静态扫 soname 不需要设备，能在打包前拦住。
 >
-> 本机没有 WSL/rootfs 时，docs/soname/license 三项会跳过并提示；这不算通过，只是环境不具备。
+> 本机没有 WSL/rootfs 时，docs/soname/license/version 四项会跳过并提示；这不算通过，只是环境不具备。
 
 ## 2. Python 运行库
 
@@ -75,6 +76,10 @@ libs 里的 `.py`，所以 `.py` 必须在 extras 或 zip 里）。
 - `docs/guides/device-verification.md` 等文档中的当前版本引用；
 - 发布 HAP 必须签名；正式包与 Beta 包的 `bundleName` 以 `AppScope/app.json5` 为准。
 - 同步后用旧版本号全仓搜索一遍；历史发布说明与已发布版本的 changelog 小节保持原样。
+- 同步完跑 `python3 tooling/version-check.py --strict`（CI 与 `tools/build-check.ps1` 也会跑）；
+  发版 tag 必须是 `v<versionName>`，CI 在 push `v*` tag 时会校验。
+- versionCode 默认按 `major*100 + minor*10 + patch`；偏离公式时在
+  `tooling/version-code-overrides.json` 的 `overrides` 登记，本地与 CI 校验共用。
 - `docs/releases/` 与 `docs/ALIGNMENT_STATUS.md` 是三端发布材料，不在单仓库发版清单内；
   只有三端仓库都在上级目录且本次确实三端同步时才处理，规则见 `AGENTS.md` §3.1。
 

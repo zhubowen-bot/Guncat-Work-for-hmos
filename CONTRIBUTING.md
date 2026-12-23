@@ -58,12 +58,18 @@ bash scripts/check-all.sh --fast   # 跳过 soname / py_runner / IEC 命令集 /
 bash scripts/check-all.sh --list   # 只看检查项清单
 ```
 
-按顺序执行 18 项：纯逻辑单测（760 项）、服务层 `tsc`、界面文案可复制护栏、
-Markdown 相对链接、随包许可、共享库 soname、`py_runner` 宿主协议、
+按顺序执行 19 项：纯逻辑单测（760 项）、服务层 `tsc`、界面文案可复制护栏、
+Markdown 相对链接、随包许可、版本号一致性、共享库 soname、`py_runner` 宿主协议、
 IEC 命令集宿主测试、IEC hexdump 属性对拍（200 组随机输入）、IEC nc 属性/边界、
 IEC diff 属性/边界对拍、mksh 64 位算术回归、toybox applet 解析交叉验证、
 IEC 原生代码宿主回归、IEC exec 会话压测、存在时才跑的 `tools/check-iec-libs.py`、
 CA bundle 可用性（curl/python/git 真握手），以及 npm 解包宿主回归。
+
+- 版本号一致性对应 `tooling/version-check.py`：以 `AppScope/app.json5` 的 `versionName` 为基准，
+  核对 `Constants.APP_VERSION`、README 中英文的徽章 / 当前版本行 / 更新记录范围、玩转应用
+  `hero-sub` 与维护指南「本次修订」、真机验证文档的「应用版本」、`CHANGELOG.md` 顶部小节，
+  并校验 `versionCode`（默认公式，偏离时以 `tooling/version-code-overrides.json` 的显式覆盖为准）；
+  push tag `v*` 时额外要求 tag 与 `versionName` 一致。
 
 - IEC 原生代码宿主回归对应
   `third_party/bettersh/iec/scripts/test_iec_native_host.sh`：在宿主编出
