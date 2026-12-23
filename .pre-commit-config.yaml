@@ -1,0 +1,9 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: trailing-whitespace      # 自动删除行尾多余空格
+      - id: end-of-file-fixer        # 自动确保文件末尾有空行
+      - id: check-yaml               # 检查 YAML 语法有没有写错
+      - id: check-json               # 检查 JSON 语法
+      - id: check-added-large-files  # 防止不小心把超大文件推上仓库
