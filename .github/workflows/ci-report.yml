@@ -253,7 +253,10 @@ jobs:
           if detail_file and os.path.isfile(detail_file):
               try:
                   with open(detail_file, encoding="utf-8", errors="replace") as handle:
-                      detail = handle.read().strip()
+                      detail = handle.read(4000).strip()
+                      truncated = bool(handle.read(1))
+                  if truncated:
+                      detail += "\n……（明细过长，已截断）"
               except OSError as exc:
                   print("读取版本号检查明细失败: %s" % exc, file=sys.stderr)
           detail = (detail or "（无版本号检查输出）").replace("```", "'''")
