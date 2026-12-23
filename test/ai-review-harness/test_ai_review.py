@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import pathlib
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -18,6 +20,29 @@ assert SPEC and SPEC.loader
 ai_review = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = ai_review
 SPEC.loader.exec_module(ai_review)
+
+
+_step_summary_env = "GITHUB_STEP_SUMMARY"
+_saved_step_summary: str | None = None
+_step_summary_dir: tempfile.TemporaryDirectory[str] | None = None
+
+
+def setUpModule() -> None:
+    global _saved_step_summary, _step_summary_dir
+    _saved_step_summary = os.environ.get(_step_summary_env)
+    _step_summary_dir = tempfile.TemporaryDirectory()
+    os.environ[_step_summary_env] = str(
+        pathlib.Path(_step_summary_dir.name) / "step-summary.md"
+    )
+
+
+def tearDownModule() -> None:
+    if _saved_step_summary is None:
+        os.environ.pop(_step_summary_env, None)
+    else:
+        os.environ[_step_summary_env] = _saved_step_summary
+    if _step_summary_dir is not None:
+        _step_summary_dir.cleanup()
 
 
 REPO = "zhubowen-bot/Guncat-Work-for-hmos"
