@@ -85,6 +85,13 @@ port('common/LoopTurnInfoMapper.ts', 'LoopTurnInfoMapper.ts', []);
 port('common/WorkLoopStepInfoBuilder.ts', 'WorkLoopStepInfoBuilder.ts', []);
 port('common/SteerQueue.ts', 'SteerQueue.ts', []);
 port('model/ToolCallRecord.ts', 'ToolCallRecord.ts', []);
+port('model/Attachment.ts', 'Attachment.ts', []);
+port('model/Message.ts', 'Message.ts', [['@Observed', '']]);
+port('common/WorkArtifacts.ts', 'WorkArtifacts.ts', [
+  ["from '../model/Message'", "from './Message.ts'"],
+  ["from '../model/ToolCallRecord'", "from './ToolCallRecord.ts'"],
+  ["from './DiffUtil'", "from './DiffUtil.ts'"]
+]);
 port('service/ShellResultFormat.ts', 'ShellResultFormat.ts', []);
 port('service/IecParsing.ts', 'IecParsing.ts', []);
 port('common/Types.ts', 'Types.ts', [["from '../model/ToolCallRecord'", "from './ToolCallRecord.ts'"]]);

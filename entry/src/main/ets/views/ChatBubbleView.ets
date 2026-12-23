@@ -40,7 +40,7 @@ export class WorkStepFormat {
       let parsed: Object = JSON.parse(call.argsJson);
       if (typeof parsed === 'object' && parsed !== null && !(parsed instanceof Array)) {
         let rec: Record<string, Object> = parsed as Record<string, Object>;
-        let keys: string[] = ['path', 'from', 'to', 'query', 'url', 'pattern',
+        let keys: string[] = ['path', 'from', 'to', 'query', 'url', 'pattern', 'paths',
           'command', 'objective', 'description', 'message', 'question', 'content'];
         let parts: string[] = [];
         for (let i: number = 0; i < keys.length; i++) {
@@ -147,6 +147,8 @@ export class WorkStepFormat {
         return $r('sys.symbol.picture');
       case 'todo_write':
         return $r('sys.symbol.list_checkmark');
+      case 'select_artifacts':
+        return $r('sys.symbol.doc_text');
       case 'list_skills':
       case 'load_skill':
         return $r('sys.symbol.list_book');
@@ -230,6 +232,8 @@ export class WorkStepFormat {
         return 'Image';
       case 'todo_write':
         return 'Todo';
+      case 'select_artifacts':
+        return 'Artifacts';
       case 'bash':
         return 'Bash';
       case 'run_js':

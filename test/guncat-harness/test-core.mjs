@@ -3,6 +3,7 @@
 import { PathMatcher } from './gen/PathMatcher.ts';
 import { Constants } from './gen/Constants.ts';
 import { DiffUtil, FileDiff } from './gen/DiffUtil.ts';
+import { WorkArtifactUtil, SELECT_ARTIFACT_TOOL } from './gen/WorkArtifacts.ts';
 import { EditCore } from './gen/EditCore.ts';
 import { FileSearchCore, GrepOptions } from './gen/FileSearchCore.ts';
 import { ToolExecutionGuard } from './gen/ToolExecutionGuard.ts';
@@ -151,6 +152,94 @@ console.log('[DiffUtil]');
   // 插入 diff(对应 str_replace_editor insert)
   const d3 = DiffUtil.computeFileDiff('a\nc', 'a\nb\nc', 'x', 0);
   check('纯插入 adds=1 dels=0', d3.adds === 1 && d3.dels === 0);
+}
+
+// ===== WorkArtifacts: 模型显式选定产物 + 旧会话回退 =====
+console.log('[WorkArtifacts]');
+{
+  let callSeq = 0;
+  const mkCall = (name, argsObj, meta = '', isError = false) => {
+    const c = ToolCallRecord.of('c' + (++callSeq), name, JSON.stringify(argsObj));
+    c.durationMs = 10;
+    c.result = 'ok';
+    c.meta = meta;
+    c.isError = isError;
+    return c;
+  };
+  const msg = (...calls) => ({ role: 'assistant', toolCalls: calls });
+  const fileDiffMeta = (oldText, newText, path) => {
+    const d = DiffUtil.computeFileDiff(oldText, newText, path, 3);
+    return JSON.stringify(d.toJsonObject());
+  };
+
+  // 旧会话(无 select_artifacts 调用)回退到按写文件工具汇总
+  const writeA = mkCall('write_file', { path: 'a.txt', content: '1\n2' },
+    fileDiffMeta('1', '1\n2', 'a.txt'));
+  const fallback = WorkArtifactUtil.collect([msg(writeA)]);
+  check('无显式选择时回退旧汇总: 列出写文件工具产物',
+    fallback.files.length === 1 && fallback.files[0].path === 'a.txt' &&
+    fallback.files[0].hasDiff && fallback.totalAdds === 1);
+
+  // 模型显式选择: 只展示选中的最终交付物, 按选择顺序, 过滤中间文件
+  const writeDraft = mkCall('write_file', { path: 'draft/outline.json', content: '{}' });
+  const writeReport = mkCall('write_file', { path: './deliver/report.md', content: '# R' },
+    fileDiffMeta('', '# R', 'deliver/report.md'));
+  const writeMeta = mkCall('write_file', { path: 'deliver/report.docx', content: 'x' });
+  const select = mkCall(SELECT_ARTIFACT_TOOL,
+    { paths: '["deliver\\report.docx","deliver/report.md","assets/chart.png"]' });
+  select.meta = JSON.stringify({ artifacts: ['deliver/report.docx', 'deliver/report.md', 'assets/chart.png'] });
+  const picked = WorkArtifactUtil.collect([
+    msg(writeDraft, writeReport, writeMeta), msg(select)
+  ]);
+  check('显式选择按模型给定顺序输出且剔除非产物文件',
+    picked.files.length === 3 &&
+    picked.files[0].path === 'deliver/report.docx' &&
+    picked.files[1].path === 'deliver/report.md' &&
+    picked.files[2].path === 'assets/chart.png');
+  check('显式选择保留已有 diff 统计并兼容无 diff 产物',
+    picked.files[0].adds === 0 && !picked.files[0].hasDiff &&
+    picked.files[1].path === 'deliver/report.md' && picked.files[1].hasDiff &&
+    picked.files[2].path === 'assets/chart.png' && !picked.files[2].hasDiff &&
+    picked.totalAdds === 1);
+
+  // 最近一次成功的 select_artifacts 覆盖更早的选择; 失败调用不生效
+  const selectOld = mkCall(SELECT_ARTIFACT_TOOL, { paths: ['draft/outline.json'] });
+  const selectBad = mkCall(SELECT_ARTIFACT_TOOL, { paths: ['missing.docx'] }, '', true);
+  const selectNew = mkCall(SELECT_ARTIFACT_TOOL, { paths: ['deliver/report.md'] });
+  const latest = WorkArtifactUtil.collect([
+    msg(writeDraft, writeReport), msg(selectOld), msg(selectBad), msg(selectNew)
+  ]);
+  check('最新一次成功的显式选择生效, 失败调用被忽略',
+    latest.files.length === 1 && latest.files[0].path === 'deliver/report.md');
+
+  // 显式空清单 = 本次不展示产物卡片; meta 空数组优先于 args
+  const selectEmpty = mkCall(SELECT_ARTIFACT_TOOL, { paths: [] });
+  selectEmpty.meta = JSON.stringify({ artifacts: [] });
+  const none = WorkArtifactUtil.collect([msg(writeA), msg(selectEmpty)]);
+  check('显式空清单不展示任何产物', none.files.length === 0 &&
+    none.totalAdds === 0 && none.totalDels === 0);
+
+  // 参数解析: JSON 数组字符串 / 实际数组 / 换行文本 / 规范化与去重
+  check('parseSelectionArgs 解析 JSON 数组字符串并规范化路径',
+    JSON.stringify(WorkArtifactUtil.parseSelectionArgs(
+      JSON.stringify({ paths: '[" ./a/b.txt ", "a\\\\b.txt", "a/b.txt"]' }))) ===
+      JSON.stringify(['a/b.txt']));
+  check('parseSelectionArgs 支持实际数组',
+    JSON.stringify(WorkArtifactUtil.parseSelectionArgs(
+      JSON.stringify({ paths: ['x.docx', 'y.xlsx', 'x.docx'] }))) ===
+      JSON.stringify(['x.docx', 'y.xlsx']));
+  check('parseSelectionArgs 支持换行分隔文本',
+    JSON.stringify(WorkArtifactUtil.parseSelectionArgs(
+      JSON.stringify({ paths: 'a.docx\nb.pptx' }))) ===
+      JSON.stringify(['a.docx', 'b.pptx']));
+  check('parseSelectionArgs 区分缺失非法与空数组',
+    WorkArtifactUtil.parseSelectionArgs('{}') === null &&
+    WorkArtifactUtil.parseSelectionArgs(JSON.stringify({ paths: '[bad' })) === null &&
+    JSON.stringify(WorkArtifactUtil.parseSelectionArgs(JSON.stringify({ paths: '[]' }))) === '[]');
+  check('selectionFromCall 在 meta 缺失时回退解析 argsJson',
+    JSON.stringify(WorkArtifactUtil.selectionFromCall(
+      mkCall(SELECT_ARTIFACT_TOOL, { paths: './out/final.docx' }))) ===
+      JSON.stringify(['out/final.docx']));
 }
 
 // ===== EditCore =====
@@ -559,6 +648,10 @@ console.log('[PromptBuilder]');
   check('安全块', PromptBuilder.safety().indexOf('# 安全') !== -1);
   check('能力边界块', PromptBuilder.capability().indexOf('# 能力边界') !== -1);
   check('自检清单块', PromptBuilder.preDeliveryChecklist().indexOf('# 交付前自检清单') !== -1);
+  check('工作模式提示词要求模型在收口前自己选定产物卡片清单',
+    PromptBuilder.toolsDirectory().indexOf('select_artifacts(paths)') > 0 &&
+    PromptBuilder.workflow().indexOf('select_artifacts') > 0 &&
+    PromptBuilder.preDeliveryChecklist().indexOf('select_artifacts') > 0);
   const p = PromptBuilder.build('【技能】test-skill');
   check('组装包含技能块', p.indexOf('【技能】test-skill') !== -1);
   check('组装以开始指令结尾', p.trimEnd().endsWith('现在开始：收到任务后，先分析复杂度，再按上述流程执行。'));
@@ -2647,7 +2740,8 @@ console.log('[组件库与提示词]');
     'list_files', 'read_file', 'write_file', 'append_file', 'delete_file', 'create_dir', 'move_file',
     'search_files', 'write_csv', 'download_file', 'write_svg', 'write_docx', 'read_docx', 'edit_docx',
     'write_xlsx', 'read_xlsx', 'edit_xlsx', 'transform_file', 'write_pptx', 'read_ppt', 'edit_ppt',
-    'parse_document', 'search_pdf', 'pdf_to_images', 'view_image', 'todo_write', 'local_web_search',
+    'parse_document', 'search_pdf', 'pdf_to_images', 'view_image', 'todo_write', 'select_artifacts',
+    'local_web_search',
     'record_search', 'list_skills', 'load_skill',
     'glob', 'grep', 'edit', 'str_replace_editor', 'web_fetch', 'ask_user_question',
     'schedule_create', 'schedule_list', 'schedule_delete',
@@ -2658,8 +2752,8 @@ console.log('[组件库与提示词]');
   ];
   const allDefs = allToolNames.map((name) => ({ 'name': name }));
   const keptNames = ToolRegistry.filterInteractive(allDefs).map((d) => d['name']);
-  check('交互模式工具面裁剪: 工作模式 47 个工具只下发 27 个',
-    allToolNames.length === 47 && keptNames.length === 27);
+  check('交互模式工具面裁剪: 工作模式 48 个工具只下发 27 个',
+    allToolNames.length === 48 && keptNames.length === 27);
   check('交互模式工具面保留"读素材 / 算数字 / 查事实 / 出文件"四类',
     keptNames.indexOf('read_file') >= 0 && keptNames.indexOf('run_js') >= 0 &&
     keptNames.indexOf('web_fetch') >= 0 && keptNames.indexOf('write_docx') >= 0 &&
@@ -2672,7 +2766,7 @@ console.log('[组件库与提示词]');
     keptNames.indexOf('session_search') < 0 && keptNames.indexOf('ask_user_question') < 0 &&
     keptNames.indexOf('edit') < 0 && keptNames.indexOf('str_replace_editor') < 0 &&
     keptNames.indexOf('delete_file') < 0 && keptNames.indexOf('move_file') < 0 &&
-    keptNames.indexOf('record_search') < 0);
+    keptNames.indexOf('record_search') < 0 && keptNames.indexOf('select_artifacts') < 0);
   check('交互模式工具面裁剪保持原有顺序(请求前缀稳定, KV 缓存不失效)',
     ToolRegistry.filterInteractive(allDefs).map((d) => allToolNames.indexOf(d['name']))
       .every((v, i, arr) => i === 0 || arr[i - 1] < v));

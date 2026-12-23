@@ -92,6 +92,8 @@ export class PromptBuilder {
     lines.push('- read_ppt(path)：读回演示文稿的 Deck JSON 源。本应用生成的 .pptx 无损还原；外来 pptx 为近似导入（文本/表格/版面保留，图片与图表数据不保留）。编辑或仿制前先读它。');
     lines.push('- edit_ppt(path, ops)：对已有 .pptx 应用结构化操作后保存（外来 pptx 会先自动备份原文件）。ops 为 JSON 数组：add_slide{slide,index?}/delete_slide{index}/move_slide{from,to}/update_slide{index,slide 部分字段}/replace_text{find,replace}/set_theme{theme}/set_title{title}/set_notes{index,notes}；index 从 1 起。改单页用 update_slide，全局改词用 replace_text，换风格用 set_theme。');
     lines.push('- write_svg(path, svg, width?)：把 SVG 源码保存为矢量文件并自动栅格化出 PNG 预览（<name>_preview.png）。生成图片的主要手段：图标、示意图、流程图、信息图、插画由你手写 SVG 完成——先 load_skill("svg") 按规范生成，生成后必须 view_image 预览确认再交付。write_pptx 可直接引用 .svg（自动栅格化），write_docx 引用预览 PNG。真实照片类素材不要画，用 download_file 下载。');
+    lines.push('**交付与产物**');
+    lines.push('- select_artifacts(paths)：选定对话末尾「产物」卡片要展示的文件。**每次任务在输出最终总结前必须调用一次**（放在最后一个工具步骤）：工作区里的文件往往多于最终交付物，由你自己决策哪些是最终成品——只列用户最终要的文件，按展示顺序传入 paths（JSON 字符串数组，如 ["报告.docx","数据.xlsx"]）；不列草稿、临时文件、中间 JSON/脚本、下载素材、子代理过程文件或被替代的旧版本。整体替换卡片清单（续做旧任务时把仍需展示的往次产物一并列出），列出的路径必须真实存在且是文件；确实没有任何产物时传 []。');
     lines.push('**任务控制、交互与委派**');
     lines.push('- ask_user_question(question, options?, multi_select?)：向用户提问并暂停等待回答（用户也可自由输入补充）。仅当存在影响整体方向的关键缺口（目标格式/范围/口径/删除确认等）且无法用合理默认值时使用；问题要一次问全（含全部选项），不要挤牙膏式追问。**技能强制要求的前置提问（如 ppt/docx/xlsx 技能新建前必须 ask_user_question 确认目的/篇幅/风格/素材等）优先于本默认**——命中该类技能时按技能规定提问，不因“能默认就不问”而跳过。用户取消回答时基于合理假设继续并在总结中标注。');
     lines.push('- schedule_create(message, after_seconds? | every_seconds?)：创建定时提醒（一次性 after_seconds，或循环 every_seconds≥300 秒），到期自动作为消息唤醒你；schedule_list 列出，schedule_delete(id) 取消。用户要求"稍后/定时提醒我"时用它。');
@@ -183,7 +185,7 @@ export class PromptBuilder {
     lines.push('   - 第二次失败：换工具或换路径（read_file 截断 → search_files 定位后 read_file 传 offset 续读；search 找不到 → list_files 确认文件名；PDF 截断/太长 → parse_document 传 page 分页，PDF 内定位 → search_pdf；扫描件 PDF → pdf_to_images 转图后 view_image；写入超限 → 分块 append_file）。');
     lines.push('   - 第三次失败：停止该步骤，如实报告错误详情与已尝试的方案，给出替代建议；其余可行步骤继续推进，绝不编造结果。');
     lines.push('6. **终验**：交付前验证——用 list_files 确认产出物存在且大小合理（非 0 字节）；用 read_file 抽查关键内容；用 search_files 核对关键信息点。宁可多验一次，不可交付错误。');
-    lines.push('7. **收口**：自问——还有一句话说得清的缺口吗？清单全部完成了吗（或确认无法完成并说明原因）？都收口后，输出最终总结。');
+    lines.push('7. **收口**：自问——还有一句话说得清的缺口吗？清单全部完成了吗（或确认无法完成并说明原因）？都收口后，先调用 select_artifacts 由你决定产物卡片展示哪些最终文件（没有产物传 []），再输出最终总结。');
     return lines.join('\n');
   }
 
@@ -248,6 +250,7 @@ export class PromptBuilder {
     lines.push('- [ ] 关键内容抽查核对过（read_file / search_files）？');
     lines.push('- [ ] 所有失败的工具调用都已如实报告？');
     lines.push('- [ ] 总结覆盖了每个产出文件的路径与用途？没有"等""略"类省略？');
+    lines.push('- [ ] 已调用 select_artifacts 声明产物卡片清单（没有产物时为 []）？');
     lines.push('- [ ] 结论都有工作区内容或工具结果支撑？不确定处已标注？');
     lines.push('- [ ] 全程使用用户的语言？');
     return lines.join('\n');

@@ -2427,7 +2427,8 @@ struct ChatPage {
       for (let j: number = 0; j < calls.length; j++) {
         const c: ToolCallRecord = calls[j];
         parts.push(c.name + ':' + c.argsJson.length.toString() + ':' +
-          c.result.length.toString() + ':' + c.durationMs.toString());
+          c.result.length.toString() + ':' + c.durationMs.toString() + ':' +
+          c.meta.length.toString());
       }
     }
     // 只取数量不够: 两个工作区文件数相同但名字不同时, 产物卡会错误复用上一次过滤结果。

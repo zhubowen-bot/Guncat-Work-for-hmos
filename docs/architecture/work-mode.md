@@ -81,13 +81,14 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 
 每轮改动与验证记录在 `docs/ITERATION_LOG.md`；当前待办见 `docs/BACKLOG.md`；dsh 移植对照见 `docs/PORT_NOTES.md`。
 
-## 3. 工具系统（47 个）
+## 3. 工具系统（48 个）
 
 分发链：`ChatViewModel` → `WorkToolRunner.execute()`（.ets 入口）→ Office 生成/parse_document/PPT/transform_file 就地实现，其余委托 `WorkFileService.executeTool()`（.ts），6.1 新增工具由 `HarnessTools.dispatch()`（.ts）兜底。
 
 | 工具                                                      | 实现位置                                                                        | 说明                                                                                                                                                                                                 |
 | ------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `todo_write`                                            | WorkFileService.toolTodoWrite                                               | 任务清单写入 `.todo.json`，支持数组/内嵌 JSON 字符串两种传参                                                                                                                                                           |
+| `select_artifacts`                                      | WorkFileService.toolSelectArtifacts                                         | 模型在最终总结前显式选定产物卡片展示的最终文件：校验路径真实存在且为文件（最多 50 个），整体替换卡片清单，空数组表示不展示；产物汇总优先按该清单输出，旧会话无调用时回退按写文件工具汇总 |
 | `list_files`                                            | WorkFileService.toolList                                                    | 递归列目录，目录优先排序，含大小                                                                                                                                                                                   |
 | `read_file`                                             | WorkFileService.toolRead                                                    | 文本直读；`.docx/.xlsx/.pptx`→OfficeReader，`.pdf`→PdfTextExtractor                                                                                                                                      |
 | `write_file` / `append_file`                            | WorkFileService.toolWrite                                                   | 覆盖/追加写文本（512KB 上限，自动建父目录）                                                                                                                                                                          |

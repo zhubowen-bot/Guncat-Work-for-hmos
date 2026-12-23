@@ -21,6 +21,7 @@ import { ProjectInstructionCandidate, ProjectInstructions } from '../common/Proj
 import { AigcMark } from '../common/AigcMark';
 import { FileObservation } from '../common/FileObservation';
 import { OrphanSweep } from '../common/OrphanSweep';
+import { WorkArtifactUtil, SELECT_ARTIFACT_TOOL } from '../common/WorkArtifacts';
 import { LocalWebSearch, LocalSearchOutcome, LOCAL_SEARCH_TOOL_DESC_WORK, LOCAL_SEARCH_TOOL_DESC_WORK_FALLBACK,
   LOCAL_SEARCH_QUERY_PROP_DESC, LOCAL_SEARCH_TOOL_NAME, LOCAL_SEARCH_LEGACY_TOOL_NAME,
   isLocalSearchToolName } from './LocalWebSearch';
@@ -1385,6 +1386,9 @@ export class WorkFileService {
       // 直接传原始参数 JSON: todos 可能是数组或内嵌 JSON 字符串, strArg 无法取数组
       return WorkFileService.toolTodoWrite(context, convId, argsJson);
     }
+    if (name === SELECT_ARTIFACT_TOOL) {
+      return WorkFileService.toolSelectArtifacts(context, convId, argsJson);
+    }
     if (name === 'record_search') {
       let query: string = WorkFileService.strArg(args, 'query', '');
       let summary: string = WorkFileService.strArg(args, 'summary', '');
@@ -1694,6 +1698,56 @@ export class WorkFileService {
       return WorkFileService.fail('任务清单保存失败: ' + msg);
     }
     return WorkFileService.ok('任务清单已更新(' + records.length.toString() + ' 项):\n' + lines.join('\n'));
+  }
+
+  // select_artifacts: 校验模型选定的产物清单(必须是工作区真实存在的文件),
+  // 把规范化结果写入 meta 供产物卡片读取; 不改动工作区任何文件。
+  private static toolSelectArtifacts(context: common.UIAbilityContext, convId: string,
+    argsJson: string): ToolExecResult {
+    let paths: string[] | null = WorkArtifactUtil.parseSelectionArgs(argsJson);
+    if (paths === null) {
+      return WorkFileService.fail(
+        '缺少 paths 参数(JSON 字符串数组, 如 ["报告.docx","数据.xlsx"]; 没有产物传 [])');
+    }
+    if (paths.length > 50) {
+      return WorkFileService.fail('产物卡片最多列出 50 个文件, 请只保留最终交付物');
+    }
+    let root: string = WorkFileService.workspaceRoot(context, convId);
+    WorkFileService.ensureDir(root);
+    let valid: string[] = [];
+    let missing: string[] = [];
+    for (let i: number = 0; i < paths.length; i++) {
+      let rel: string = paths[i];
+      let abs: string | null = WorkFileService.resolveSafe(root, rel);
+      let isFile: boolean = false;
+      if (abs !== null && abs !== root) {
+        try {
+          isFile = fileIo.accessSync(abs) && !fileIo.statSync(abs).isDirectory();
+        } catch (e) {
+          isFile = false;
+        }
+      }
+      if (!isFile) {
+        missing.push(rel);
+        continue;
+      }
+      if (valid.indexOf(rel) < 0) {
+        valid.push(rel);
+      }
+    }
+    if (missing.length > 0) {
+      return WorkFileService.fail('以下路径不存在或不是文件: ' + missing.join('、') +
+        '。请先用 list_files 或 glob 确认最终产物路径; 只列最终交付给用户的文件。');
+    }
+    let result: ToolExecResult = WorkFileService.ok('');
+    if (valid.length === 0) {
+      result = WorkFileService.ok('产物卡片清单已清空: 本次没有需要在产物卡片展示的文件。');
+    } else {
+      result = WorkFileService.ok('产物卡片已选定 ' + valid.length.toString() + ' 个文件: ' +
+        valid.join('、') + '。最终总结请按这些文件说明交付物。');
+    }
+    result.meta = JSON.stringify({ 'artifacts': valid });
+    return result;
   }
 
   // 读取当前任务清单(注入系统提示; 无清单返回空串)
@@ -2450,6 +2504,10 @@ export class WorkFileService {
       '创建/更新当前任务的任务清单。复杂任务开始时先建立清单, 每完成一项立即更新状态; 简单任务(1-2步)不必建清单。todos 为 JSON 数组, status 取 pending/in_progress/completed。',
       WorkFileService.props1('todos', WorkFileService.strProp('任务清单 JSON 数组, 如 [{"content":"解析数据","status":"in_progress"},{"content":"生成报告","status":"pending"}]')),
       ['todos']));
+    defs.push(WorkFileService.makeTool(SELECT_ARTIFACT_TOOL,
+      '选定对话末尾「产物」卡片要展示的文件。**每次任务在输出最终总结前必须调用一次**(放在最后一个工具步骤): 根据工作区中真实存在的文件, 自己判断哪些是最终交付物, 按展示顺序传入 paths。只列用户最终要的成品, 不列草稿、临时文件、中间 JSON/脚本、自检报告、下载素材、子代理过程文件或被替代的旧版本; 整体替换卡片清单(续做旧任务时, 仍需展示的往次产物请一并列出), 没有产物时传 []。列出的路径必须真实存在且是文件。',
+      WorkFileService.props1('paths', WorkFileService.strProp('产物卡片要展示的文件相对路径, JSON 字符串数组, 如 ["报告.docx","数据.xlsx"]; 没有产物传 []')),
+      ['paths']));
     defs.push(WorkFileService.makeTool(LOCAL_SEARCH_TOOL_NAME,
       webSearchEnabled ? LOCAL_SEARCH_TOOL_DESC_WORK_FALLBACK : LOCAL_SEARCH_TOOL_DESC_WORK,
       WorkFileService.props1('query', WorkFileService.strProp(LOCAL_SEARCH_QUERY_PROP_DESC)),

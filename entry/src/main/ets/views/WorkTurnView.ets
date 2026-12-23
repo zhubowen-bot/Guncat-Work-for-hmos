@@ -1078,7 +1078,12 @@ export struct WorkTurnView {
     try {
       let parsed: Object = JSON.parse(call.meta);
       if (typeof parsed === 'object' && parsed !== null) {
-        return FileDiff.fromJson(parsed as Record<string, Object>);
+        let rec: Record<string, Object> = parsed as Record<string, Object>;
+        // 仅 diff meta 具备 hunks 数组; 其它结构化 meta(如 select_artifacts 的
+        // 产物清单)不走 diff 卡片, 回退通用 IO 卡片。
+        if (rec['hunks'] instanceof Array) {
+          return FileDiff.fromJson(rec);
+        }
       }
     } catch (e) {
       return null;
