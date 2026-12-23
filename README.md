@@ -309,8 +309,8 @@ pre-commit.ci runs the [configured hooks](.pre-commit-config.yaml) on pull reque
 
 ### Infra: github-actions
 
-GitHub Actions 在 [CI 工作流](.github/workflows/ci.yml) 里运行全部检查：纯逻辑单测与服务层 `tsc`、用量账本回归、交互界面文案可复制护栏、文档相对链接与随包许可、IEC 随包 `.so` 静态一致性、`py_runner` 宿主协议测试、三个 Office 生成器离线验证与 AI 生成标识检查，以及版本号一致性守护（[`tooling/version-check.py`](tooling/version-check.py)：以 `AppScope/app.json5` 的 `versionName` 为基准核对 `Constants.APP_VERSION`、README 中英文徽章与当前版本行、玩转应用 `hero-sub`、`docs/guides/device-verification.md` 与 `CHANGELOG.md` 等同步点，并在 `v*` tag 触发时校验 tag 与版本号一致）。同仓库 PR 上，CI 的 `CI 检查汇报（Bot）` job 会在所有检查结束后以 `github-actions[bot]` 身份在每次推送后发一条评论，逐项汇总上述全部检查的结果（含版本号同步点明细）。
+GitHub Actions 在 [CI 工作流](.github/workflows/ci.yml) 里运行全部检查：纯逻辑单测与服务层 `tsc`、用量账本回归、交互界面文案可复制护栏、文档相对链接与随包许可、IEC 随包 `.so` 静态一致性、`py_runner` 宿主协议测试、三个 Office 生成器离线验证与 AI 生成标识检查，以及版本号一致性守护（[`tooling/version-check.py`](tooling/version-check.py)：以 `AppScope/app.json5` 的 `versionName` 为基准核对 `Constants.APP_VERSION`、README 中英文徽章与当前版本行、玩转应用 `hero-sub`、`docs/guides/device-verification.md` 与 `CHANGELOG.md` 等同步点，并在 `v*` tag 触发时校验 tag 与版本号一致）。同仓库 PR 上，独立的 [`CI Report` 工作流](.github/workflows/ci-report.yml) 会在 CI 结束后（`workflow_run`，运行默认分支上的受信任脚本）以 `github-actions[bot]` 身份在每次推送后发一条评论，逐项汇总上述全部检查的结果（含版本号同步点明细）。
 
 ### Tool: github-actions
 
-Bot 汇报由 CI 工作流 `report` job 的内联脚本生成并发布（该 job 不检出、不执行 PR 代码，避免把写权限令牌暴露给 PR 可控脚本）；本地可直接用 `python3 tooling/version-check.py --strict` 检查版本号，`--tag vX.Y.Z` 可提前验证发版标签。需要偏离 `major*100+minor*10+patch` 公式的 versionCode 在 [`tooling/version-code-overrides.json`](tooling/version-code-overrides.json) 显式登记。
+Bot 汇报由独立的 [`CI Report` 工作流](.github/workflows/ci-report.yml) 通过 `workflow_run` 在默认分支上下文生成并发布：它不检出、不执行任何 PR 代码，写权限令牌不会暴露给 PR 可控的工作流或脚本；本地可直接用 `python3 tooling/version-check.py --strict` 检查版本号，`--tag vX.Y.Z` 可提前验证发版标签。需要偏离 `major*100+minor*10+patch` 公式的 versionCode 在 [`tooling/version-code-overrides.json`](tooling/version-code-overrides.json) 显式登记。
