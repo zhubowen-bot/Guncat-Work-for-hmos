@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
 import os
@@ -10,6 +11,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from unittest import mock
 
 
@@ -135,6 +137,18 @@ class FakeGitHub:
         self.created_issues = []
         self.issue_updates = []
         self.issue_thread_comments = []
+        self.file_contents = {}
+        self.blobs = []
+        self.trees = []
+        self.git_commits = []
+        self.created_refs = []
+        self.updated_refs = []
+        self.dispatches = []
+        self.ai_review_dispatches = []
+        self.created_pulls = []
+        self.existing_refs = {}
+        self.main_sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        self.ci_runs = None
         self._pr_reads = 0
         self.merge_error = None
 
@@ -144,6 +158,74 @@ class FakeGitHub:
         if method == "GET" and path.startswith("/repos/%s/pulls/" % REPO) and path.count("/") == 5:
             self._pr_reads += 1
             return pr
+        if method == "GET" and path == "/repos/%s" % REPO:
+            return {"default_branch": "main"}
+        if method == "GET" and path == "/repos/%s/commits/%s/pulls" % (REPO, SHA):
+            return [{"number": 42, "head": {"sha": SHA}}]
+        if method == "GET" and path.startswith("/repos/%s/git/commits/" % REPO):
+            return {"tree": {"sha": "base-tree-sha"}}
+        if method == "GET" and path.startswith("/repos/%s/git/ref/heads/" % REPO):
+            branch = path.split("/git/ref/heads/", 1)[1]
+            if branch in self.existing_refs:
+                return {"object": {"sha": self.existing_refs[branch]}}
+            if branch == "main":
+                return {"object": {"sha": self.main_sha}}
+            raise ai_review.GitHubError(404, "Not Found")
+        if method == "GET" and "/contents/" in path:
+            raw_path = path.split("/contents/", 1)[1].split("?", 1)[0]
+            decoded = urllib.parse.unquote(raw_path)
+            if decoded in self.file_contents:
+                content = base64.b64encode(
+                    self.file_contents[decoded].encode("utf-8")
+                ).decode("ascii")
+                return {"type": "file", "encoding": "base64", "content": content}
+            raise ai_review.GitHubError(404, "Not Found")
+        if method == "POST" and path == "/repos/%s/git/blobs" % REPO:
+            self.blobs.append(body)
+            return {"sha": "blob-%d" % len(self.blobs)}
+        if method == "POST" and path == "/repos/%s/git/trees" % REPO:
+            self.trees.append(body)
+            return {"sha": "new-tree-sha"}
+        if method == "POST" and path == "/repos/%s/git/commits" % REPO:
+            self.git_commits.append(body)
+            return {"sha": "c" * 39 + str(len(self.git_commits))}
+        if method == "POST" and path == "/repos/%s/git/refs" % REPO:
+            self.created_refs.append(body)
+            branch = str(body.get("ref") or "").replace("refs/heads/", "", 1)
+            self.existing_refs[branch] = str(body.get("sha") or "")
+            return {"ref": body.get("ref"), "object": {"sha": body.get("sha")}}
+        if method == "PATCH" and path.startswith("/repos/%s/git/refs/heads/" % REPO):
+            self.updated_refs.append((path, body))
+            return {"ref": path, "object": {"sha": body.get("sha")}}
+        if method == "POST" and path.endswith("/actions/workflows/ci.yml/dispatches"):
+            self.dispatches.append(body)
+            return None
+        if method == "POST" and path.endswith("/actions/workflows/ai-review.yml/dispatches"):
+            self.ai_review_dispatches.append(body)
+            return None
+        if method == "GET" and "/actions/workflows/ci.yml/runs" in path:
+            if self.ci_runs is not None:
+                return {"workflow_runs": self.ci_runs}
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
+            sha = (query.get("head_sha") or [SHA])[0]
+            return {
+                "workflow_runs": [
+                    {
+                        "head_sha": sha,
+                        "status": "completed",
+                        "conclusion": "success",
+                        "html_url": "https://example.invalid/ci/1",
+                        "created_at": "2026-12-23T00:00:00Z",
+                    }
+                ]
+            }
+        if method == "POST" and path == "/repos/%s/pulls" % REPO:
+            self.created_pulls.append(body)
+            number = 500 + len(self.created_pulls)
+            return {
+                "number": number,
+                "html_url": "https://github.com/%s/pull/%s" % (REPO, number),
+            }
         if method == "GET" and "/commits/" in path and "/check-runs" in path:
             if self.check_run_responses:
                 if len(self.check_run_responses) > 1:
@@ -433,6 +515,117 @@ class PureLogicTests(unittest.TestCase):
             prepared = ai_review.prepare_files(many + [app])
         self.assertEqual(prepared[0]["path"], "entry/src/main/ets/a.ets")
         self.assertTrue(any(item["patch_omitted"] for item in prepared))
+
+    def test_is_auto_editable_path(self):
+        for path in (
+            "docs/readme.md",
+            ".github/workflows/ci.yml",
+            "tooling/ai-review.py",
+            "test/ai-review-harness/test_ai_review.py",
+            "tools/build-check.ps1",
+            "scripts/prepare-big-libs.sh",
+            "AGENTS.md",
+            "README.md",
+            "CHANGELOG.md",
+        ):
+            self.assertTrue(ai_review.is_auto_editable_path(path), path)
+        for path in (
+            "entry/src/main/ets/common/Foo.ets",
+            "entry/src/main/resources/rawfile/玩转应用/index.html",
+            "entry/libs/arm64-v8a/libfoo.so",
+            "third_party/better.sh/iec/file.cpp",
+            "AppScope/app.json5",
+            "build-profile.json5",
+            "docs/../entry/src/main/ets/Foo.ets",
+            "docs/icon.png",
+            "/etc/passwd",
+            "",
+        ):
+            self.assertFalse(ai_review.is_auto_editable_path(path), path)
+
+    def test_parse_verdict_auto_fix(self):
+        parsed = ai_review.parse_verdict(
+            json.dumps(
+                verdict_payload(
+                    auto_fix={
+                        "mode": "same_pr",
+                        "title": "修正文档",
+                        "instructions": "把 A 改成 B",
+                        "target_files": ["docs/readme.md", "docs/readme.md"],
+                    }
+                )
+            ),
+            {"docs/readme.md"},
+        )
+        self.assertEqual(parsed["auto_fix"]["mode"], "same_pr")
+        self.assertEqual(parsed["auto_fix"]["target_files"], ["docs/readme.md"])
+        bad_mode = ai_review.parse_verdict(
+            json.dumps(verdict_payload(auto_fix={"mode": "weird", "instructions": "x"})),
+            set(),
+        )
+        self.assertIsNone(bad_mode["auto_fix"])
+        missing_instructions = ai_review.parse_verdict(
+            json.dumps(verdict_payload(auto_fix={"mode": "same_pr"})), set()
+        )
+        self.assertIsNone(missing_instructions["auto_fix"])
+
+    def test_apply_fix_changes(self):
+        parsed = ai_review.parse_fix_content(
+            json.dumps(
+                {
+                    "summary": "修正并新增",
+                    "changes": [
+                        {"path": "docs/a.md", "edits": [{"old": "A", "new": "B"}]},
+                        {"path": "docs/new.md", "create": True, "content": "hello"},
+                    ],
+                }
+            )
+        )
+        applied, error = ai_review.apply_fix_changes(
+            parsed["changes"], {"docs/a.md": "A text", "docs/new.md": None}
+        )
+        self.assertEqual(error, "")
+        self.assertEqual(applied[0]["content"], "B text")
+        self.assertEqual(applied[1]["action"], "create")
+
+        duplicate_old = ai_review.parse_fix_content(
+            json.dumps(
+                {
+                    "changes": [
+                        {"path": "docs/a.md", "edits": [{"old": "A", "new": "B"}]}
+                    ]
+                }
+            )
+        )
+        _, error = ai_review.apply_fix_changes(
+            duplicate_old["changes"], {"docs/a.md": "A A"}
+        )
+        self.assertIn("恰好 1 次", error)
+
+        app_core = ai_review.parse_fix_content(
+            json.dumps(
+                {
+                    "changes": [
+                        {
+                            "path": "entry/src/main/ets/common/Foo.ets",
+                            "edits": [{"old": "A", "new": "B"}],
+                        }
+                    ]
+                }
+            )
+        )
+        _, error = ai_review.apply_fix_changes(
+            app_core["changes"], {"entry/src/main/ets/common/Foo.ets": "A"}
+        )
+        self.assertIn("不在维护类可编辑范围内", error)
+
+        overwrite = ai_review.parse_fix_content(
+            json.dumps(
+                {"changes": [{"path": "docs/a.md", "create": True, "content": "x"}]}
+            )
+        )
+        _, error = ai_review.apply_fix_changes(overwrite["changes"], {"docs/a.md": "A"})
+        self.assertIn("文件已存在", error)
 
 
 class ReviewFlowTests(unittest.TestCase):
@@ -830,6 +1023,358 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(fake.issue_updates, [])
         self.assertEqual(fake.issue_thread_comments, [])
+
+    def test_maintenance_blocking_issue_auto_fixed_in_same_pr(self):
+        verdict = verdict_payload(
+            approved=False,
+            summary="文档有笔误。",
+            issues=[
+                {
+                    "severity": "blocking",
+                    "path": "docs/readme.md",
+                    "line": 2,
+                    "title": "说明文字笔误",
+                    "body": "把 new line 改成 fixed line。",
+                }
+            ],
+            auto_fix={
+                "mode": "same_pr",
+                "title": "docs: 修正文档笔误",
+                "instructions": "把 docs/readme.md 里的 new line 改成 fixed line",
+                "target_files": ["docs/readme.md"],
+            },
+        )
+        fix_payload = {
+            "summary": "修正文档笔误",
+            "changes": [
+                {
+                    "path": "docs/readme.md",
+                    "edits": [{"old": "new line", "new": "fixed line"}],
+                }
+            ],
+        }
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.file_contents = {"docs/readme.md": " line\nnew line"}
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            None,
+            fake=fake,
+            side_effect=[
+                (json.dumps(verdict), {}, "stop"),
+                (json.dumps(fix_payload), {}, "stop"),
+            ],
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 2)
+        self.assertEqual(len(fake.updated_refs), 1)
+        path, body = fake.updated_refs[0]
+        self.assertEqual(path, "/repos/%s/git/refs/heads/feat/demo" % REPO)
+        self.assertFalse(body["force"])
+        self.assertEqual(fake.git_commits[0]["parents"], [SHA])
+        self.assertIn("Guncat-AI-Auto-Fix: true", fake.git_commits[0]["message"])
+        self.assertEqual(fake.dispatches, [{"ref": "feat/demo"}])
+        self.assertEqual(
+            fake.ai_review_dispatches,
+            [
+                {
+                    "ref": "main",
+                    "inputs": {
+                        "pr_number": "42",
+                        "head_sha": "c" * 39 + "1",
+                    },
+                }
+            ],
+        )
+        self.assertEqual(fake.merge_requests, [])
+        self.assertEqual(fake.inline_comments, [])
+        self.assertEqual(fake.created_issues, [])
+        self.assertIn("已自动修复维护类问题", fake.issue_comments[-1])
+        self.assertIn("本轮未合并", fake.issue_comments[-1])
+        self.assertIn("已触发新一轮 CI 与 AI 审核", fake.issue_comments[-1])
+
+    def test_app_core_blocking_never_auto_fixed(self):
+        content = json.dumps(
+            verdict_payload(
+                approved=False,
+                requires_hap_build=True,
+                summary="底层代码有逻辑问题。",
+                issues=[
+                    {
+                        "severity": "blocking",
+                        "path": "entry/src/main/ets/common/Foo.ets",
+                        "line": 11,
+                        "title": "逻辑错误",
+                        "body": "需要修改并重新构建。",
+                    }
+                ],
+                auto_fix={
+                    "mode": "same_pr",
+                    "title": "改底层代码",
+                    "instructions": "改掉逻辑错误",
+                    "target_files": ["entry/src/main/ets/common/Foo.ets"],
+                },
+            )
+        )
+        fake = FakeGitHub(make_pr(), APP_FILES)
+        code, fake, deepseek = self.run_flow(
+            make_pr(), APP_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 1)
+        self.assertEqual(fake.updated_refs, [])
+        self.assertEqual(fake.dispatches, [])
+        self.assertEqual(fake.merge_requests, [])
+        self.assertTrue(len(fake.inline_comments) >= 1)
+        self.assertIn("自动修复未生效", fake.issue_comments[-1])
+
+    def test_auto_fix_rejects_app_core_edit_from_fix_model(self):
+        verdict = verdict_payload(
+            approved=False,
+            summary="文档有笔误。",
+            issues=[
+                {
+                    "severity": "blocking",
+                    "path": "docs/readme.md",
+                    "line": 2,
+                    "title": "笔误",
+                    "body": "修正笔误。",
+                }
+            ],
+            auto_fix={
+                "mode": "same_pr",
+                "title": "修正笔误",
+                "instructions": "只改 docs/readme.md",
+                "target_files": ["docs/readme.md"],
+            },
+        )
+        fix_payload = {
+            "summary": "越界修改",
+            "changes": [
+                {
+                    "path": "entry/src/main/ets/common/Foo.ets",
+                    "edits": [{"old": "const a = 1;", "new": "const a = 2;"}],
+                }
+            ],
+        }
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.file_contents = {"docs/readme.md": "new line"}
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            None,
+            fake=fake,
+            side_effect=[
+                (json.dumps(verdict), {}, "stop"),
+                (json.dumps(fix_payload), {}, "stop"),
+            ],
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.updated_refs, [])
+        self.assertEqual(fake.dispatches, [])
+        self.assertEqual(fake.merge_requests, [])
+        self.assertIn("自动修复未生效", fake.issue_comments[-1])
+        self.assertIn("不在维护类可编辑范围内", fake.issue_comments[-1])
+
+    def test_large_unrelated_maintenance_issue_creates_issue_and_pr(self):
+        verdict = verdict_payload(
+            summary="当前 PR 无阻塞，另发现过期维护文档。",
+            auto_fix={
+                "mode": "new_pr",
+                "title": "更新过期维护文档",
+                "instructions": "把 docs/old.md 里的 old 改成 new",
+                "issue_title": "docs/old.md 已过期",
+                "issue_body": "说明过期内容与修复方案。",
+                "pr_title": "docs: 更新过期维护文档",
+                "target_files": ["docs/old.md"],
+            },
+        )
+        fix_payload = {
+            "summary": "更新过期维护文档",
+            "changes": [
+                {
+                    "path": "docs/old.md",
+                    "edits": [{"old": "old", "new": "new"}],
+                }
+            ],
+        }
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.file_contents = {"docs/old.md": "old content"}
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            None,
+            fake=fake,
+            side_effect=[
+                (json.dumps(verdict), {}, "stop"),
+                (json.dumps(fix_payload), {}, "stop"),
+            ],
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 2)
+        self.assertEqual(len(fake.created_issues), 1)
+        issue_payload = fake.created_issues[0]
+        self.assertTrue(issue_payload["title"].startswith("[AI 自动修复]"))
+        self.assertIn("<!-- guncat-ai-fix:", issue_payload["body"])
+        self.assertEqual(len(fake.created_refs), 1)
+        branch_ref = fake.created_refs[0]["ref"]
+        self.assertTrue(branch_ref.startswith("refs/heads/ai-fix/"))
+        self.assertEqual(len(fake.created_pulls), 1)
+        pr_payload = fake.created_pulls[0]
+        self.assertEqual(pr_payload["head"], branch_ref.replace("refs/heads/", ""))
+        self.assertEqual(pr_payload["base"], "main")
+        self.assertIn("Closes #900", pr_payload["body"])
+        self.assertIn("<!-- guncat-ai-fix-pr:", pr_payload["body"])
+        self.assertEqual(fake.dispatches, [{"ref": pr_payload["head"]}])
+        self.assertEqual(
+            fake.ai_review_dispatches,
+            [
+                {
+                    "ref": "main",
+                    "inputs": {
+                        "pr_number": "501",
+                        "head_sha": "c" * 39 + "1",
+                    },
+                }
+            ],
+        )
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertIn("自动修复：已创建 issue", fake.issue_comments[-1])
+
+    def test_auto_fix_skips_after_round_limit(self):
+        verdict = verdict_payload(
+            approved=False,
+            summary="文档有笔误。",
+            issues=[
+                {
+                    "severity": "blocking",
+                    "path": "docs/readme.md",
+                    "line": 2,
+                    "title": "笔误",
+                    "body": "修正笔误。",
+                }
+            ],
+            auto_fix={
+                "mode": "same_pr",
+                "title": "修正笔误",
+                "instructions": "把 new line 改成 fixed line",
+                "target_files": ["docs/readme.md"],
+            },
+        )
+        commits = [
+            {"commit": {"message": "fix\n\nGuncat-AI-Auto-Fix: true"}},
+            {"commit": {"message": "fix 2\n\nGuncat-AI-Auto-Fix: true"}},
+        ]
+        fake = FakeGitHub(make_pr(), DOC_FILES, commits=commits)
+        fake.file_contents = {"docs/readme.md": "new line"}
+        code, fake, deepseek = self.run_flow(
+            make_pr(), DOC_FILES, (json.dumps(verdict), {}, "stop"), fake=fake, commits=commits
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 1)
+        self.assertEqual(fake.updated_refs, [])
+        self.assertEqual(fake.dispatches, [])
+        self.assertIn("自动修复未生效", fake.issue_comments[-1])
+        self.assertIn("上限", fake.issue_comments[-1])
+
+    def test_workflow_dispatch_ci_run_reviews_pr_without_pr_number(self):
+        content = json.dumps(verdict_payload())
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={"RUN_EVENT": "workflow_dispatch", "PR_NUMBER": ""},
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertIn("已自动合并", fake.issue_comments[-1])
+
+    def test_workflow_dispatch_review_waits_for_ci_and_respects_failure(self):
+        content = json.dumps(verdict_payload())
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.ci_runs = [
+            {
+                "head_sha": SHA,
+                "status": "completed",
+                "conclusion": "failure",
+                "html_url": "https://example.invalid/ci/9",
+                "created_at": "2026-12-23T00:00:00Z",
+            }
+        ]
+        code, fake, _ = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "workflow_dispatch",
+                "PR_NUMBER": "42",
+                "CI_WAIT_TIMEOUT_SECONDS": "0",
+                "CI_POLL_INTERVAL_SECONDS": "0",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.merge_requests, [])
+        self.assertIn("CI 未通过", fake.issue_comments[-1])
+
+    def test_workflow_dispatch_review_times_out_when_ci_missing(self):
+        content = json.dumps(verdict_payload())
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.ci_runs = []
+        code, fake, _ = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "workflow_dispatch",
+                "PR_NUMBER": "42",
+                "CI_WAIT_TIMEOUT_SECONDS": "0",
+                "CI_POLL_INTERVAL_SECONDS": "0",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.merge_requests, [])
+        self.assertIn("未通过（timeout）", fake.issue_comments[-1])
+
+    def test_ai_fix_pr_bot_author_with_marker_is_trusted(self):
+        content = json.dumps(verdict_payload())
+        bot_pr = make_pr(
+            user={"login": "github-actions[bot]"},
+            author_association="NONE",
+            body="<!-- guncat-ai-fix-pr:0123456789ab -->\n自动修复 PR",
+        )
+        fake = FakeGitHub(bot_pr, DOC_FILES)
+        code, fake, deepseek = self.run_flow(
+            bot_pr,
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(len(fake.merge_requests), 1)
+
+    def test_bot_pr_without_ai_fix_marker_is_skipped(self):
+        content = json.dumps(verdict_payload())
+        bot_pr = make_pr(
+            user={"login": "github-actions[bot]"},
+            author_association="NONE",
+            body="普通 PR",
+        )
+        fake = FakeGitHub(bot_pr, DOC_FILES)
+        code, fake, deepseek = self.run_flow(
+            bot_pr,
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_not_called()
+        self.assertEqual(fake.merge_requests, [])
 
 
 if __name__ == "__main__":

@@ -8,13 +8,21 @@ name: AI Review
 # - 只通过 GitHub API 读取 PR 元数据与 diff，DeepSeek API Key 只来自仓库
 #   Secret（DEEPSEEK_API_KEY），只发往固定的 https://api.deepseek.com；
 # - 只处理作者为 OWNER / MEMBER / COLLABORATOR 且 head 仓库为本仓库的 PR；
-#   外部 fork PR 直接跳过，不调用模型、不发评论、不合并；
-# - 审核只读代码、只发评论与总结，不修改任何文件；只有 AI 审核通过且 CI
+#   外部 fork PR 直接跳过，不调用模型、不发评论、不合并；Guncat AI Review 自己
+#   创建的维护类修复 PR（带专用标记、作者 github-actions[bot]）同样受信任；
+# - 审核只通过 GitHub API 读取代码，不检出、不执行 PR 代码；只有 AI 审核通过且 CI
 #   conclusion 为 success 时，脚本才调用 GitHub 合并接口（不使用原生 auto-merge，
 #   也不需要人工批准）；
 # - 检测到 CodeRabbit / Copilot 仍在审核且未提示额度不足时，会等待其完成并把评论
 #   并入二次复核；它们提示额度不足时忽略。非阻塞建议会另开 issue 跟踪，PR 合并后
 #   自动关闭被本次 PR 解决的 issue（因此需要 checks: read 与 issues: write 权限）；
+# - 不涉及应用底层代码的维护类问题（文档、CI、脚本、测试等）可由 AI 自动修复：
+#   优先直接在当前 PR 分支提交修复并触发新一轮 CI 审核；较大的独立问题会新建
+#   issue 与修复 PR。应用底层代码、随包资源与构建配置绝不自动修改；
+# - 由于 GITHUB_TOKEN 推送的提交不会触发 pull_request 工作流、其 workflow_dispatch
+#   运行的完成也不会级联到 workflow_run，脚本修复后会显式 dispatch ci.yml 与本工作流
+#   （带 pr_number / head_sha 输入）；本工作流在该入口自行等待对应提交的 CI 结果后再
+#   审核与合并，因此申请 actions: write 权限；
 # - 命中路径不依赖 PR 分支里的工作流：本 PR 对脚本/工作流的修改在合入默认分支后
 #   才对后续审核生效。
 
@@ -22,20 +30,31 @@ on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "要审核的 PR 编号（由自动修复流程填写）"
+        required: true
+        type: string
+      head_sha:
+        description: "要审核的 PR 提交 SHA"
+        required: true
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: ai-review-${{ github.event.workflow_run.head_repository.id }}-${{ github.event.workflow_run.head_branch }}
+  group: ai-review-${{ github.event_name }}-${{ github.event.workflow_run.head_repository.id || 'dispatch' }}-${{ github.event.workflow_run.head_branch || inputs.pr_number }}
   cancel-in-progress: true
 
 jobs:
   review:
     name: AI 审核与自动合并
-    if: ${{ github.event.workflow_run.event == 'pull_request' }}
+    if: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request') || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
+      actions: write
       checks: read
       contents: write
       issues: write
@@ -59,8 +78,8 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          RUN_EVENT: ${{ github.event.workflow_run.event }}
-          PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          RUN_EVENT: ${{ github.event_name == 'workflow_dispatch' && 'workflow_dispatch' || github.event.workflow_run.event }}
+          PR_NUMBER: ${{ github.event_name == 'workflow_dispatch' && inputs.pr_number || github.event.workflow_run.pull_requests[0].number }}
+          HEAD_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.head_sha || github.event.workflow_run.head_sha }}
+          HEAD_REPO: ${{ github.event_name == 'workflow_dispatch' && github.repository || github.event.workflow_run.head_repository.full_name }}
         run: python3 tooling/ai-review.py
