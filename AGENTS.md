@@ -327,12 +327,14 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   仓库 Secret `DEEPSEEK_API_KEY`，禁止把 Key 写进仓库、日志或提示词。其它 Bot（CI Report、
   CodeRabbit 等）的意见只作参考与辅助。
 - **审核只读，但可自动修复维护类问题**：AI 只通过 GitHub API 读取 PR 元数据与 diff，不检出、
-  不执行 PR 代码。对不涉及应用底层代码的**维护类问题**（文档、`.github/**` 工作流与模板、
-  `tooling/**`、`test/**`、`tools/**`、`scripts/**` 与根目录文档），AI 可以自动修复：优先
-  直接在当前 PR 分支提交修复并触发新一轮 CI 与 AI 审核；发现与当前 PR 无关的较大维护问题时，
-  会新建 issue 与修复 PR（`ai-fix/*` 分支）走独立审核合并轮次。自动修改有路径白名单与精确
-  片段校验，修复模型只能修改 `target_files` 中声明的文件并保留已有文件的可执行 mode，
-  单 PR 最多自动修复 2 轮。
+  不执行 PR 代码。自动修复仅限**白名单内的维护类问题**（`docs/**`、`test/**` 与根目录产品
+  文档 `README.md` / `README_EN.md` / `CHANGELOG.md` / `LICENSE` / `THIRD_PARTY_NOTICES.md` /
+  `SECURITY.md`）：优先直接在当前 PR 分支提交修复并触发新一轮 CI 与 AI 审核；发现与当前 PR
+  无关的较大维护问题时，会新建 issue 与修复 PR（`ai-fix/*` 分支）走独立审核合并轮次。
+  `.github/**`（工作流、actions、模板）、`tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、
+  `CONTRIBUTING.md` 等可执行 / CI 信任边界与协作流程文件绝不自动修改，只保留 blocking 意见。
+  自动修改有路径白名单与精确片段校验，修复模型只能修改 `target_files` 中声明的文件、保留
+  已有文件的可执行 mode，单 PR 最多自动修复 2 轮。
 - **底层代码绝不自动修改**：应用底层代码与随包资源（`entry/**`、`third_party/**`、
   `AppScope/**`、构建配置等）的阻塞问题不会自动修复，仍在对应 diff 行留下未解决的评审意见
   并发布总结评论，不合并；由本地代理在本地改完、完成本地构建后再推送，等待新一轮 AI 审核。
@@ -342,8 +344,11 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   **合并前提是所有问题已解决、审核通过、CI 成功且没有正在运行的 CodeRabbit / Copilot**：
   检测到它们仍在审核且未提示额度不足时，本轮照常完成审核但**不合并**，不在同一次运行内
   同步等待；它们发表新评论或评审后由 `issue_comment` / `pull_request_review` /
-  `pull_request_review_comment` 事件触发新一轮 AI 审核，重新评估并决定是否合并。它们提示
-  额度 / 资源不足时忽略；AI 自身与占位评论、未知机器人、非受信任用户的评论不触发复审。
+  `pull_request_review_comment` 事件触发新一轮 AI 审核（包括机器人把占位评论编辑为正式
+  评审），重新评估并决定是否合并；CodeRabbit 占位评论在看不到已完成 check run 时视为仍在
+  工作。它们提示额度 / 资源不足时忽略；AI 自身与占位评论、未知机器人、非受信任用户的评论
+  不触发复审。工作流先由独立的 `triage` job 做来源预检，只有通过预检的事件才进入按 PR 串行
+  的 `review` job 并发组（`cancel-in-progress: false`），避免无关事件占掉排队中的有效复审。
 - **空内容与解析失败会重试**：DeepSeek 偶发返回空内容、缺少 `choices`、超时或限流时会自动
   重试（单次超时 300 秒、最多 4 次，首次空内容后关闭思考模式重试），结论 JSON 解析失败也会
   追加纠正提示再试一次；不会把偶发空内容直接当成审核不通过卡住。重试全部失败才发布异常说明

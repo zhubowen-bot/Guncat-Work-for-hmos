@@ -5,9 +5,10 @@
 维护者从本仓库分支发起的 PR，在 CI 完成后由 AI 做只读终审；没有阻塞问题且 CI 全绿时，
 由 GitHub Actions 直接合并 PR 并删除分支。CodeRabbit / Copilot 仍在审核时本轮暂不合并，
 它们的新评论或评审会触发新一轮 AI 审核重新评估并再次决定是否合并；非阻塞建议转成 issue
-跟踪，PR 解决已有 issue 后自动关闭。对不涉及应用底层代码的维护类问题（文档、CI、脚本、
+跟踪，PR 解决已有 issue 后自动关闭。对白名单内、不涉及应用底层代码的维护类问题（文档、
 测试等），AI 可以在当前 PR 内自动修复并推送，或另开 issue 与修复 PR 走独立审核轮次；
-应用底层代码、随包资源与构建配置绝不自动修改。本文说明这套流程的边界、判定规则与运维方式。
+应用底层代码、随包资源、构建配置以及可执行 / CI 信任边界路径绝不自动修改。本文说明这套
+流程的边界、判定规则与运维方式。
 
 ## 流程
 
@@ -29,7 +30,7 @@ tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
         ├─ 检测到它们提示额度 / 资源不足：忽略，按本轮结论处理
         ├─ 有阻塞问题：在对应 diff 行写未解决评审意见 → 发总结评论 → 不合并
         ├─ 非阻塞建议：自动创建 GitHub issue 跟踪（按指纹去重）
-        ├─ 维护类问题（文档 / CI / 脚本 / 测试等）：
+        ├─ 白名单内的维护类问题（文档 / 测试等）：
         │     same_pr：读取目标文件 → 精确修改校验 → 推送到当前 PR 分支
         │               → dispatch CI 与 AI 审核（新审核运行等待 CI 结论）→ 本轮不合并
         │     new_pr ：创建 issue → 新建 ai-fix 分支与修复 PR → dispatch CI 与 AI 审核
@@ -42,9 +43,10 @@ tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
 
 - 不使用 GitHub 原生 auto-merge，不要求人工批准，也不要求人工复审；AI 是最终判定标准。
 - CI Report 只做确定性检查汇总；CodeRabbit、Copilot 的意见会按下面规则进入新一轮审核评估。
-- 机器人只自动修改项目维护类文件（路径白名单），不修改应用底层代码、随包资源与构建配置；
-  底层代码的阻塞问题需要维护者在本地改完、完成本地构建后重新推送，新一轮 CI 完成后会自动
-  再次审核。
+- 机器人只自动修改白名单内的文档、测试等维护类文件，不修改应用底层代码、随包资源、构建
+  配置，也不自动改写 `.github/**`、`tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、
+  `CONTRIBUTING.md` 等可执行或 CI 信任边界文件；这些阻塞问题需要维护者人工处理，底层代码
+  还需要在本地改完、完成本地构建后重新推送，新一轮 CI 完成后会自动再次审核。
 - 外部贡献者与 fork PR 不进入自动审核与合并，仍由维护者人工处理。
 
 ## 其他审核协同与事件驱动复审
@@ -52,7 +54,9 @@ tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
 AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，识别 CodeRabbit / Copilot 状态：
 
 - **正在工作**：CodeRabbit 或 Copilot 的 check run 状态不是 `completed`（如 `queued` /
-  `in_progress`），或 CodeRabbit 评论明确写着 review in progress。
+  `in_progress`），或 CodeRabbit 评论明确写着 review in progress，或出现 CodeRabbit 的
+  `Currently processing new changes` / `review in progress by coderabbit.ai` 占位评论且
+  尚未看到已完成的 check run。
 - **额度 / 资源不足**：它们自己的评论、评审或 check 输出中出现额度不足提示，例如 Copilot 的
   `insufficient remaining quota`、CodeRabbit 的 `rate limit exceeded` / `try again in N minutes`、
   `resource exhausted`，以及「暂时没有额度」「没有余量」「等待 N 分钟」等中文表述。命中的机器人
@@ -68,6 +72,8 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 3. 机器人发表新评论或评审后，会由 `issue_comment`、`pull_request_review`、
    `pull_request_review_comment` 事件触发**新一轮 AI 审核**：重新读取最新评论、重新调用模型
    评估、必要时补写或去重阻塞意见，再决定是否合并。不依赖上一次运行的进程继续轮询。
+   CodeRabbit / Copilot 编辑自己的评论（例如把占位评论更新为正式评审总结）也会以
+   `issue_comment` 的 `edited` 事件触发复审；仍为占位文本或提示额度不足的编辑不触发。
 4. 触发事件会先做来源过滤，以下情况直接跳过、不调用模型、不发评论：
    - AI Review / GitHub Actions Bot 自己的评论（避免自我循环）；
    - CodeRabbit 的 `Currently processing new changes` / `review in progress` 占位评论；
@@ -84,10 +90,11 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
    重新检查确认没有任何正在运行的 CodeRabbit / Copilot、也没有出现模型尚未评估过的新的
    机器人意见。检查不通过只发总结评论说明原因，不合并，工作流返回成功（等待后续事件）。
 7. 机器人可能反复运行：每次事件只评估当时已有的评论，不会在同一次运行里等待它「彻底结束」
-   或反复轮询；同一 PR 的审核运行由 concurrency 串行化，但**不取消正在运行的审核**
-   （`cancel-in-progress: false`），避免任意外部评论或评论编辑在来源过滤之前打断正常审核；
-   排队中的旧运行会被最新事件替换，过期结果仍由脚本内的 `HEAD_SHA` 校验与合并前重读 PR
-   head 丢弃。
+   或反复轮询。工作流先由独立的 `triage` job 做来源预检，未通过过滤的事件不会进入 `review`
+   job 的并发组，因此不会顶掉排队中的有效审核（例如自动修复后显式 dispatch 的复审）。
+   通过预检的同一 PR 审核运行由 job 级 concurrency 串行化，`cancel-in-progress: false`
+   保证运行中的审核不被打断；排队中的旧运行会被更新的有效事件替换，任何有效事件都会重新
+   读取当前 head 与最新 bot 意见，过期结果由 `HEAD_SHA` 校验与合并前重读 PR head 丢弃。
 8. **手动重审按钮**：每条 AI 总结评论顶部都带一个任务列表复选框
    `- [ ] 手动重新审核（勾选此框即可让 AI 重新审核当前提交）`。有仓库写权限的用户勾选后，
    GitHub 会以 `issue_comment` 的 `edited` 事件触发新一轮审核：脚本识别勾选标记，用事件
@@ -99,14 +106,17 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 审核发现的问题如果只涉及**项目维护类文件**（与应用底层代码无关），AI 可以在严格校验后
 自动修复，而不是只留评论：
 
-- **允许自动修改的路径白名单**：`.github/**`（工作流、模板等）、`docs/**`、`tooling/**`、
-  `test/**`、`tools/**`、`scripts/**`，以及仓库根目录的文本文件（`README.md`、`README_EN.md`、
-  `AGENTS.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、
+- **允许自动修改的路径白名单**：`docs/**`、`test/**`，以及仓库根目录的产品文档
+  （`README.md`、`README_EN.md`、`CHANGELOG.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、
   `SECURITY.md`）。二进制文件、锁文件不在范围内。
-- **绝不自动修改**：`entry/**`（包括 `entry/src/main/ets/**` 实质代码、`cpp`、`libs`、
-  `resources` 下的随包资源与「玩转应用」页面）、`third_party/**`、`AppScope/**` 以及所有
-  构建配置（`module.json5`、`build-profile.json5`、`oh-package.json5`、`hvigorfile.ts` 等）。
-  这类 blocking 问题只会留在 PR 上，由维护者在本地修改并运行 HAP 构建。
+- **绝不自动修改的可执行 / CI 信任边界**：`.github/**`（工作流、actions、模板）、
+  `tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、`CONTRIBUTING.md`。这些文件可能接触
+  Secrets、决定检查是否通过或影响后续自动化行为，被提示注入改写风险高；相关问题只保留
+  blocking 评论，由维护者人工处理。
+- **绝不自动修改的应用内容**：`entry/**`（包括 `entry/src/main/ets/**` 实质代码、`cpp`、
+  `libs`、`resources` 下的随包资源与「玩转应用」页面）、`third_party/**`、`AppScope/**`
+  以及所有构建配置（`module.json5`、`build-profile.json5`、`oh-package.json5`、
+  `hvigorfile.ts` 等）。这类 blocking 问题只会留在 PR 上，由维护者在本地修改并运行 HAP 构建。
 
 工作方式分两步：
 
@@ -165,9 +175,10 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 
 ## 安全边界
 
-- **受信任上下文**：工作流通过 `workflow_run` 触发，且只在默认分支存在本工作流时运行；
-  检出的是默认分支的 `tooling/ai-review.py`，不检出、不执行 PR 代码，PR 对脚本或工作流的
-  修改在合入 `main` 之前不会影响审核逻辑。
+- **受信任上下文**：工作流通过 `workflow_run`、`workflow_dispatch` 或 PR 评论 / 评审事件
+  触发，且只在默认分支存在本工作流时运行；`triage` 与 `review` job 都检出默认分支的
+  `tooling/ai-review.py`，不检出、不执行 PR 代码，PR 对脚本或工作流的修改在合入 `main`
+  之前不会影响审核逻辑。
 - **最小权限**：工作流顶层 `permissions: {}`，审核 job 只申请 `contents: write`（合并、删分支、
   推送维护类修复提交与分支）、`pull-requests: write`（评审 / 评论 / 创建修复 PR）、
   `checks: read`（读取其他审核状态）、`issues: write`（建议建 issue、关闭已解决 issue、创建
@@ -222,9 +233,11 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 
 - 每次向 PR 分支推送会触发一次 CI；CI 完成后通过 `workflow_run` 自动触发一轮 AI 审核。
 - 机器人或受信任维护者在 PR 上发表评论 / 评审 / 行内评论时，由 `issue_comment`、
-  `pull_request_review`、`pull_request_review_comment` 事件触发新一轮 AI 审核（CI 已完成
-  当前提交才执行）；评论触发不做任何同步等待。`issue_comment` 同时监听 `edited`，但只有
-  受信任用户勾选 AI 总结评论里的「手动重新审核」复选框才会触发。
+  `pull_request_review`、`pull_request_review_comment` 事件触发新一轮 AI 审核：事件先经过
+  `triage` job 的来源预检，通过后进入 `review` job，等待该提交最新 CI 结论（通常立即返回，
+  未完成时最多等待 20 分钟）再审核；不等待其他 bot。`issue_comment` 同时监听 `edited`，
+  已知机器人把占位评论编辑为正式评审 / 评论，以及受信任用户勾选 AI 总结评论里的「手动
+  重新审核」复选框都会触发，其他无关编辑直接过滤。
 - 自动修复推送的提交由 `workflow_dispatch` 显式触发 `ci.yml` 与 `ai-review.yml`（携带
   `pr_number` / `head_sha` 输入）；被 dispatch 的 AI 审核在默认分支上下文运行，轮询对应
   提交的 CI 结论后再审核与合并，不依赖 `workflow_run` 级联。手动在 Actions 页面运行
@@ -239,9 +252,10 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
   JSON 结论留足预算，也避免异常长输出；不会出现仅 8192 tokens 被思考过程一次耗尽的情况。
 - 想对同一提交重新审核，可勾选 AI 总结评论里的「手动重新审核」复选框、在 Actions 页面
   手动运行 `ai-review.yml`（只填 PR 编号）、重跑该 PR 的 CI 运行，或推送一个空提交。
-- 同一 PR 的审核运行通过 concurrency 串行化，`cancel-in-progress: false` 保证运行中的审核
-  不会被新评论 / 编辑事件打断，排队中的旧运行会被最新事件替换；过期结果由 `HEAD_SHA` 校验
-  与合并前重读 PR head 丢弃。
+- 未通过 `triage` 预检的事件不会进入 `review` job，也就不会占用或替换并发队列；通过预检的
+  同一 PR 审核运行由 job 级 concurrency 串行化，`cancel-in-progress: false` 保证运行中的
+  审核不被打断，排队中的旧运行会被更新的有效事件替换；过期结果由 `HEAD_SHA` 校验与合并前
+  重读 PR head 丢弃。
 - 合并后不经过人工操作；如 AI 漏判导致问题，维护者按普通 PR 或直接 revert 处理。
 
 ## 文件与配置

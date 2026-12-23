@@ -245,11 +245,13 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   不执行 PR 代码。模型固定为 DeepSeek `deepseek-flash`（思考强度 `low`），API Key 存放在
   仓库 Secret `DEEPSEEK_API_KEY`。
 - **不通过**：有阻塞问题时，AI 在对应 diff 行留下**未解决的评审意见（unresolved review
-  comment）**，并发布一条总结评论，本次不合并。若阻塞只涉及项目维护类文件（文档、CI /
-  工作流、脚本、测试等，与应用底层代码无关），AI 会优先直接在当前 PR 分支提交修复并触发新
-  一轮 CI 与审核，而不是让你手动改；较大的、与当前 PR 无关的维护问题会另开 issue 与修复
-  PR 走独立审核合并流程。应用底层代码与随包资源绝不自动修改，这类问题仍需你（或本地编码
-  代理）在本地改完并完成 HAP 构建后重新推送。
+  comment）**，并发布一条总结评论，本次不合并。若阻塞只涉及白名单内的维护类文件
+  （`docs/**`、`test/**` 与根目录产品文档，与应用底层代码无关），AI 会优先直接在当前 PR
+  分支提交修复并触发新一轮 CI 与审核，而不是让你手动改；较大的、与当前 PR 无关的维护问题
+  会另开 issue 与修复 PR 走独立审核合并流程。应用底层代码、随包资源，以及 `.github/**`、
+  `tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、`CONTRIBUTING.md` 等可执行 / CI
+  信任边界文件绝不自动修改，这类问题仍需你（或本地编码代理）人工修改，底层代码还要在本地
+  完成 HAP 构建后重新推送。
 - **通过并合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub 合并接口以
   `merge` 方式合并 PR 并删除 head 分支，不使用 GitHub 原生 auto-merge，也不要求人工批准。
   AI 是最终判定标准；合并前提是审核通过、所有问题已解决、CI 成功且没有正在运行的
@@ -258,8 +260,9 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   时，AI 本轮照常审核但暂不合并并在总结评论说明；它们发表新评论或评审后，由 `issue_comment`
   / `pull_request_review` / `pull_request_review_comment` 事件触发新一轮 AI 审核，结合其意见
   重新评估，通过且确认它们已空闲才合并，不通过会标记阻塞并跳过合并。若它们提示额度 / 资源
-  不足（如 `insufficient remaining quota`、`rate limit exceeded`），则忽略它们。AI 自身与
-  占位评论、未知机器人、非受信任用户的评论不会触发复审。
+  不足（如 `insufficient remaining quota`、`rate limit exceeded`），则忽略它们。机器人把
+  占位评论编辑为正式评审也会触发复审；AI 自身与占位评论、未知机器人、非受信任用户的评论
+  不会触发复审。
 - **模型偶发异常会重试**：DeepSeek 返回空内容、缺少 `choices`、超时、限流或输出不是合法审核
   JSON 时会自动重试（必要时关闭思考模式），不会把偶发空内容直接当成审核不通过。
 - **手动重审**：每条 AI 审核总结评论顶部都有「手动重新审核」复选框，勾选即可触发新一轮审核；

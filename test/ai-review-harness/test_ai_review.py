@@ -540,17 +540,19 @@ class PureLogicTests(unittest.TestCase):
     def test_is_auto_editable_path(self):
         for path in (
             "docs/readme.md",
-            ".github/workflows/ci.yml",
-            "tooling/ai-review.py",
             "test/ai-review-harness/test_ai_review.py",
-            "tools/build-check.ps1",
-            "scripts/prepare-big-libs.sh",
-            "AGENTS.md",
             "README.md",
             "CHANGELOG.md",
         ):
             self.assertTrue(ai_review.is_auto_editable_path(path), path)
         for path in (
+            ".github/workflows/ci.yml",
+            ".github/workflows/ai-review.yml",
+            "tooling/ai-review.py",
+            "tools/build-check.ps1",
+            "scripts/prepare-big-libs.sh",
+            "AGENTS.md",
+            "CONTRIBUTING.md",
             "entry/src/main/ets/common/Foo.ets",
             "entry/src/main/resources/rawfile/玩转应用/index.html",
             "entry/libs/arm64-v8a/libfoo.so",
@@ -1076,7 +1078,8 @@ class ReviewFlowTests(unittest.TestCase):
                 "RUN_EVENT": "issue_comment",
                 "RUN_ACTION": "edited",
                 "HEAD_SHA": "",
-                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_AUTHOR": "github-actions[bot]",
+                "TRIGGER_ACTOR": "zhubowen-bot",
                 "TRIGGER_BODY": checked_body,
                 "TRIGGER_ASSOCIATION": "NONE",
             },
@@ -1246,6 +1249,62 @@ class ReviewFlowTests(unittest.TestCase):
         deepseek.assert_not_called()
         self.assertEqual(fake.merge_requests, [])
         self.assertEqual(fake.issue_comments, [])
+
+    def test_placeholder_comment_marks_coderabbit_working_without_check_run(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.bot_issue_comments = [
+            make_comment(
+                "coderabbitai[bot]",
+                (
+                    "> [!NOTE]\n> Currently processing new changes in this PR. "
+                    "This may take a few minutes, please wait..."
+                ),
+                id=501,
+            )
+        ]
+        content = json.dumps(verdict_payload())
+        code, fake, deepseek = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(fake.merge_requests, [])
+        summary = fake.issue_comments[-1]
+        self.assertIn("AI 审核通过，但 CodeRabbit 仍在审核，暂不合并", summary)
+
+    def test_edited_bot_comment_to_final_review_triggers_recheck(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.check_runs = [
+            make_check_run(
+                status="completed", conclusion="success", app_slug="coderabbitai"
+            )
+        ]
+        final_text = "CodeRabbit 最终评审：没有阻塞问题。"
+        fake.bot_issue_comments = [
+            make_comment("coderabbitai[bot]", final_text, id=601)
+        ]
+        content = json.dumps(verdict_payload())
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "edited",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                "TRIGGER_ACTOR": "coderabbitai[bot]",
+                "TRIGGER_BODY": final_text,
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        messages = deepseek.call_args.args[1]
+        self.assertIn(final_text, messages[1]["content"])
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertIn("已自动合并", fake.issue_comments[-1])
 
     def test_inline_comments_are_deduplicated_on_rereview(self):
         issue = {
@@ -1560,28 +1619,28 @@ class ReviewFlowTests(unittest.TestCase):
     def test_auto_fix_preserves_executable_mode_and_new_file_default(self):
         verdict = verdict_payload(
             approved=False,
-            summary="脚本需要修正。",
+            summary="文档需要修正。",
             issues=[
                 {
                     "severity": "blocking",
-                    "path": "scripts/check-all.sh",
-                    "line": 1,
-                    "title": "脚本内容错误",
+                    "path": "docs/readme.md",
+                    "line": 2,
+                    "title": "文档内容错误",
                     "body": "把 old 改成 new。",
                 }
             ],
             auto_fix={
                 "mode": "same_pr",
-                "title": "chore: 修正维护脚本",
-                "instructions": "修改 scripts/check-all.sh 并新增 docs/new.md",
-                "target_files": ["scripts/check-all.sh", "docs/new.md"],
+                "title": "docs: 修正维护文档",
+                "instructions": "修改 docs/readme.md 并新增 docs/new.md",
+                "target_files": ["docs/readme.md", "docs/new.md"],
             },
         )
         fix_payload = {
-            "summary": "修正脚本并新增文档",
+            "summary": "修正文档并新增文档",
             "changes": [
                 {
-                    "path": "scripts/check-all.sh",
+                    "path": "docs/readme.md",
                     "edits": [{"old": "echo old", "new": "echo new"}],
                 },
                 {
@@ -1593,7 +1652,7 @@ class ReviewFlowTests(unittest.TestCase):
         }
         files = [
             {
-                "filename": "scripts/check-all.sh",
+                "filename": "docs/readme.md",
                 "status": "modified",
                 "additions": 1,
                 "deletions": 1,
@@ -1602,20 +1661,20 @@ class ReviewFlowTests(unittest.TestCase):
         ]
         fake = FakeGitHub(make_pr(), files)
         fake.file_contents = {
-            "scripts/check-all.sh": "#!/usr/bin/env bash\necho old\n"
+            "docs/readme.md": "echo old\n"
         }
         fake.tree_contents = {
             "base-tree-sha": [
                 {
-                    "path": "scripts",
+                    "path": "docs",
                     "mode": "040000",
                     "type": "tree",
-                    "sha": "tree-scripts",
+                    "sha": "tree-docs",
                 }
             ],
-            "tree-scripts": [
+            "tree-docs": [
                 {
-                    "path": "check-all.sh",
+                    "path": "readme.md",
                     "mode": "100755",
                     "type": "blob",
                     "sha": "blob-old",
@@ -1636,7 +1695,7 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(deepseek.call_count, 2)
         self.assertEqual(len(fake.updated_refs), 1)
         entries = {entry["path"]: entry for entry in fake.trees[-1]["tree"]}
-        self.assertEqual(entries["scripts/check-all.sh"]["mode"], "100755")
+        self.assertEqual(entries["docs/readme.md"]["mode"], "100755")
         self.assertEqual(entries["docs/new.md"]["mode"], "100644")
 
     def test_auto_fix_rejects_undeclared_extra_file(self):
@@ -1663,9 +1722,9 @@ class ReviewFlowTests(unittest.TestCase):
             "summary": "越出声明范围",
             "changes": [
                 {
-                    "path": "tooling/other-tool.py",
+                    "path": "docs/other.md",
                     "create": True,
-                    "content": "# sneaky\n",
+                    "content": "# 未声明的文件\n",
                 }
             ],
         }
@@ -1689,6 +1748,48 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(fake.merge_requests, [])
         self.assertIn("自动修复未生效", fake.issue_comments[-1])
         self.assertIn("未声明的目标文件", fake.issue_comments[-1])
+
+    def test_auto_fix_never_targets_workflow_or_tooling(self):
+        for target in (
+            ".github/workflows/ai-review.yml",
+            "tooling/ai-review.py",
+            "scripts/check-all.sh",
+            "tools/build-check.ps1",
+            "AGENTS.md",
+            "CONTRIBUTING.md",
+        ):
+            with self.subTest(target=target):
+                verdict = verdict_payload(
+                    approved=False,
+                    summary="维护流程文件需要修改。",
+                    issues=[
+                        {
+                            "severity": "blocking",
+                            "path": "docs/readme.md",
+                            "line": 2,
+                            "title": "需要人工处理",
+                            "body": "由维护者处理。",
+                        }
+                    ],
+                    auto_fix={
+                        "mode": "same_pr",
+                        "title": "修改受保护文件",
+                        "instructions": "修改 %s" % target,
+                        "target_files": [target],
+                    },
+                )
+                fake = FakeGitHub(make_pr(), DOC_FILES)
+                fake.file_contents = {target: "old content"}
+                code, fake, deepseek = self.run_flow(
+                    make_pr(), DOC_FILES, (json.dumps(verdict), {}, "stop"), fake=fake
+                )
+                self.assertEqual(code, 0)
+                deepseek.assert_called_once()
+                self.assertEqual(fake.updated_refs, [])
+                self.assertEqual(fake.dispatches, [])
+                self.assertEqual(fake.ai_review_dispatches, [])
+                self.assertIn("自动修复未生效", fake.issue_comments[-1])
+                self.assertIn("不在维护类可编辑范围内", fake.issue_comments[-1])
 
     def test_ci_lookup_ignores_old_success_when_newest_run_pending(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
@@ -1969,13 +2070,131 @@ class WorkflowConfigTests(unittest.TestCase):
         )
         self.assertIn("cancel-in-progress: false", text)
         self.assertNotIn("cancel-in-progress: true", text)
+        self.assertNotRegex(text, r"(?m)^concurrency:")
         self.assertRegex(
             text, r"issue_comment:\s*\n\s*types:\s*\[created,\s*edited\]"
         )
         self.assertIn("pull_request_review:", text)
         self.assertIn("pull_request_review_comment:", text)
+        self.assertIn("triage:", text)
+        self.assertIn("needs: triage", text)
+        self.assertIn("--preflight", text)
+        self.assertIn("TRIGGER_ACTOR:", text)
         self.assertIn("RUN_ACTION:", text)
         self.assertIn("TRIGGER_AUTHOR:", text)
+
+
+class PreflightTests(unittest.TestCase):
+    def test_preflight_filters_events_before_review_concurrency(self):
+        checked_body = (
+            "<!-- guncat-ai-review -->\n- [x] " + ai_review.MANUAL_RERUN_ITEM
+        )
+        placeholder = (
+            "> [!NOTE]\n> Currently processing new changes in this PR. "
+            "This may take a few minutes, please wait..."
+        )
+        cases = [
+            (
+                {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "created",
+                    "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                    "TRIGGER_BODY": placeholder,
+                },
+                False,
+            ),
+            (
+                {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "edited",
+                    "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                    "TRIGGER_BODY": placeholder,
+                },
+                False,
+            ),
+            (
+                {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "created",
+                    "TRIGGER_AUTHOR": "random-user",
+                    "TRIGGER_BODY": "hello",
+                    "TRIGGER_ASSOCIATION": "NONE",
+                },
+                False,
+            ),
+            (
+                {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "created",
+                    "TRIGGER_AUTHOR": "github-actions[bot]",
+                    "TRIGGER_BODY": "<!-- guncat-ai-review --> summary",
+                },
+                False,
+            ),
+            (
+                {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "edited",
+                    "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                    "TRIGGER_BODY": "CodeRabbit 最终评审：没有阻塞问题。",
+                },
+                True,
+            ),
+            (
+                {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "edited",
+                    "TRIGGER_AUTHOR": "github-actions[bot]",
+                    "TRIGGER_BODY": checked_body,
+                },
+                True,
+            ),
+            (
+                {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "edited",
+                    "TRIGGER_AUTHOR": "zhubowen-bot",
+                    "TRIGGER_BODY": "普通评论编辑",
+                },
+                False,
+            ),
+            (
+                {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "created",
+                    "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
+                    "TRIGGER_BODY": (
+                        "Copilot was unable to review because of insufficient remaining quota."
+                    ),
+                },
+                False,
+            ),
+            (
+                {
+                    "RUN_EVENT": "pull_request_review",
+                    "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                    "TRIGGER_BODY": "review completed",
+                },
+                True,
+            ),
+            (
+                {
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": "created",
+                    "TRIGGER_AUTHOR": "zhubowen-bot",
+                    "TRIGGER_BODY": "请确认",
+                    "TRIGGER_ASSOCIATION": "OWNER",
+                },
+                True,
+            ),
+            ({"RUN_EVENT": "workflow_dispatch"}, True),
+            ({"RUN_EVENT": "pull_request"}, True),
+            ({"RUN_EVENT": "push"}, False),
+        ]
+        for env, expected in cases:
+            with self.subTest(env=env):
+                allowed, _reason = ai_review.preflight_trigger_allowed(env)
+                self.assertEqual(allowed, expected)
 
 
 class FakeHttpResponse:
