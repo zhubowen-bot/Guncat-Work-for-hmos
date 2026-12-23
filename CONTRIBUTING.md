@@ -6,6 +6,15 @@
 
 欢迎提交 Issue 和 Pull Request。
 
+> 不想公开个人身份时，可以通过 [gitGost](https://github.com/livrasand/gitGost) 匿名提交 PR：
+>
+> ```bash
+> git remote add gost https://gitgost.livrasand.com/v1/gh/zhubowen-bot/Guncat-Work-for-hmos
+> git push gost <你的分支>:main
+> ```
+>
+> PR 会以 `@gitgost-anonymous` 身份创建，正文取自最后一次提交的说明；验证门槛与普通 PR 相同。
+
 ---
 
 ## 环境要求
