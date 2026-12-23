@@ -264,8 +264,9 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 4. **一会话/一任务对应一分支一 PR**：同一任务内允许多次 `commit`；收到机器人审核意见或小幅修改时，**必须在原 PR 对应的分支上继续 push**，严禁关闭重开 PR 或另起新 PR。
 5. **动手前先查 PR 状态与 `main` 是否落地**：开始任务、继续修改或判断改动是否生效前，先确认相关 PR 的状态（GitHub 页面或 API 的 `state`/`merged`，如 `gh pr view <n> --json state,mergedAt`），并 `git fetch origin --prune` 后核对 `origin/main` 是否已包含对应的合并提交——PR 可能刚合并而本地 `main` 尚未同步，或合并没有进入当前 `main`。PR 仍为 `open` 时在原分支继续 push；已 `merged` 时不要再往旧分支 push（不会进入 `main`），应同步最新 `main` 后在该基础上新开分支与新 PR。
 6. **推送后复查 PR 上既有的 Bot 审核意见**：每次 `git push` 更新 PR 后，都要拉取该 PR 已有的评审与评论（reviews / 行内 review comments / issue comments，可用 `gh pr view <n> --comments` 或 GitHub API），重点查看 CodeRabbit、Copilot、Version Guard 等 bot 在先前提交上留下的意见与未解决线程，逐条判断是否需要修缮：需要修的在原分支继续提交并在对应线程回复说明；不修或判定为误报的要写明理由。不能只看最新一次推送产生的新评论，也不能等用户提醒才检查。
-7. **单向同步上游**：若 PR 期间 `main` 有新提交，只能在该任务分支上执行 `git fetch origin && git rebase origin/main`（必要时 `git push --force-with-lease`）对齐；**严禁**在 GitHub 开反向 PR 把 `main` 合进功能分支（避免产生多余合并提交）。
-8. **每任务独立 `git worktree`**：每个 AI 会话/任务都必须用 `git worktree` 分配独立的目录与分支（目录如 `.tmp/worktrees/<topic>`，分支名体现任务/会话标识：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`）；**新建 worktree 只用于没有待续 PR 的新任务**，已有开放 PR 的后续修改（含评审修复）进入其原有 worktree 与分支继续 push，不再另建目录或分支。AI 只在各自的 worktree 目录里改代码、提交、推送分支、开 PR，主工作目录保持 `main` 不受影响；需要对齐上游时也在该 worktree 内 rebase；PR 合并后在主目录用 `git worktree remove` 清理。
+7. **推送后在 PR 发表评论说明改动**：每次 `git push` 更新 PR 后，除回复具体评审线程外，还要在 PR 下发表一条评论（`gh pr comment <n> --body "..."` 或 `POST /repos/{repo}/issues/{n}/comments`），简要说明本次提交改了什么、对应 commit SHA、验证结果，以及既有 Bot 意见的处理情况（已修 / 不修及理由），让评审者与维护者不必翻 diff 就能了解进展；评论用中文，避免只写“已修复”之类无法核对的内容。每次推送都要发，不因改动小而省略。
+8. **单向同步上游**：若 PR 期间 `main` 有新提交，只能在该任务分支上执行 `git fetch origin && git rebase origin/main`（必要时 `git push --force-with-lease`）对齐；**严禁**在 GitHub 开反向 PR 把 `main` 合进功能分支（避免产生多余合并提交）。
+9. **每任务独立 `git worktree`**：每个 AI 会话/任务都必须用 `git worktree` 分配独立的目录与分支（目录如 `.tmp/worktrees/<topic>`，分支名体现任务/会话标识：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`）；**新建 worktree 只用于没有待续 PR 的新任务**，已有开放 PR 的后续修改（含评审修复）进入其原有 worktree 与分支继续 push，不再另建目录或分支。AI 只在各自的 worktree 目录里改代码、提交、推送分支、开 PR，主工作目录保持 `main` 不受影响；需要对齐上游时也在该 worktree 内 rebase；PR 合并后在主目录用 `git worktree remove` 清理。
 
 ### 规则
 
