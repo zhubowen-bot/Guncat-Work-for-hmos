@@ -54,9 +54,11 @@ tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
 AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，识别 CodeRabbit / Copilot 状态：
 
 - **正在工作**：CodeRabbit 或 Copilot 的 check run 状态不是 `completed`（如 `queued` /
-  `in_progress`），或 CodeRabbit 评论明确写着 review in progress，或出现 CodeRabbit 的
-  `Currently processing new changes` / `review in progress by coderabbit.ai` 占位评论且
-  尚未看到已完成的 check run。
+  `in_progress`）；或 CodeRabbit 评论明确写着 review in progress，或出现 CodeRabbit 的
+  `Currently processing new changes` / `review in progress by coderabbit.ai` 占位评论，且该
+  占位评论的 `created_at` / `updated_at` 晚于该提交上 CodeRabbit 最近一次 completed check run
+  的 `completed_at`（没有 check run、缺少时间或占位评论更新时同样视为仍在工作；只有 completed
+  check run 的完成时间晚于占位评论时才视为该占位评论已过期）。
 - **额度 / 资源不足**：它们自己的评论、评审或 check 输出中出现额度不足提示，例如 Copilot 的
   `insufficient remaining quota`、CodeRabbit 的 `rate limit exceeded` / `try again in N minutes`、
   `resource exhausted`，以及「暂时没有额度」「没有余量」「等待 N 分钟」等中文表述。命中的机器人
@@ -69,10 +71,10 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
    本轮**不合并**，总结评论说明等待哪个机器人，然后本次工作流直接结束。
 2. 当前提交上已经存在的 CodeRabbit / Copilot 评论、评审与行内意见（排除提示额度不足的
    机器人与 CodeRabbit 的占位评论）会作为 `<other_bot_feedback>` 交给本轮模型逐条核实。
-   评论与行内评论是否属于当前提交按 `created_at` 与 `updated_at` 中较新的时间判断，评审
-   按 `submitted_at`（缺失时回退 `created_at` / `updated_at`）判断，较早创建、随后被编辑的
-   评论 / 评审不会被时间过滤丢弃；反馈超过条数或字符预算时优先保留最新的评论，并明确标注
-   省略了多少条更早的反馈。
+   评论与行内评论是否属于当前提交按 `created_at` 与 `updated_at` 中较新的时间判断，评审取
+   `submitted_at`、`created_at`、`updated_at` 中最新的时间，较早创建、随后被编辑的评论 /
+   评审不会被时间过滤丢弃；反馈超过条数或字符预算时优先保留最新的评论，并明确标注省略了多少
+   条更早的反馈。
 3. 机器人发表新评论或评审后，会由 `issue_comment`、`pull_request_review`、
    `pull_request_review_comment` 事件触发**新一轮 AI 审核**：重新读取最新评论、重新调用模型
    评估、必要时补写或去重阻塞意见，再决定是否合并。不依赖上一次运行的进程继续轮询。
@@ -157,6 +159,9 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
   `ai-fix/<指纹>` 分支、提交修复并创建修复 PR（正文带 `<!-- guncat-ai-fix-pr:<指纹> -->`
   标记与 `Closes #<issue>`），同样显式 dispatch CI 与 AI 审核进入独立审核合并轮次。
   当前 PR 不因此阻塞，仍按原结论决定是否合并。若同名修复分支已存在则跳过重复创建。
+  `new_pr` 依赖仓库 Actions 设置允许 GitHub Actions 创建 PR（Settings → Actions → General →
+  Allow GitHub Actions to create and approve pull requests）；未开启时创建修复 PR 会返回 403
+  并放弃本次自动修复，之前已创建的 issue 或 `ai-fix/<指纹>` 分支需要维护者手动清理。
 
 防循环与失败处理：
 

@@ -96,14 +96,23 @@ APP_FILES = [
 ]
 
 
-def make_check_run(name="CodeRabbit", status="in_progress", conclusion=None, app_slug=""):
-    return {
+def make_check_run(
+    name="CodeRabbit",
+    status="in_progress",
+    conclusion=None,
+    app_slug="",
+    completed_at=None,
+):
+    data = {
         "name": name,
         "status": status,
         "conclusion": conclusion,
         "app": {"slug": app_slug},
         "output": {},
     }
+    if completed_at is not None:
+        data["completed_at"] = completed_at
+    return data
 
 
 def make_comment(login, body, created_at="2026-12-23T00:00:00Z", **extra):
@@ -1359,6 +1368,80 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(fake.merge_requests, [])
         summary = fake.issue_comments[-1]
         self.assertIn("AI 审核通过，但 CodeRabbit 仍在审核，暂不合并", summary)
+
+    def test_new_placeholder_after_completed_check_run_still_marks_working(self):
+        fake = FakeGitHub(
+            make_pr(),
+            DOC_FILES,
+            commits=[
+                {
+                    "commit": {
+                        "message": "docs: 更新说明",
+                        "committer": {"date": "2026-12-23T01:00:00Z"},
+                    }
+                }
+            ],
+        )
+        fake.check_runs = [
+            make_check_run(
+                status="completed",
+                conclusion="success",
+                app_slug="coderabbitai",
+                completed_at="2026-12-22T23:00:00Z",
+            )
+        ]
+        fake.bot_issue_comments = [
+            make_comment(
+                "coderabbitai[bot]",
+                (
+                    "> [!NOTE]\n> Currently processing new changes in this PR. "
+                    "This may take a few minutes, please wait..."
+                ),
+                created_at="2026-12-22T23:30:00Z",
+                updated_at="2026-12-23T01:05:00Z",
+                id=801,
+            )
+        ]
+        content = json.dumps(verdict_payload())
+        code, fake, deepseek = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(fake.merge_requests, [])
+        summary = fake.issue_comments[-1]
+        self.assertIn("AI 审核通过，但 CodeRabbit 仍在审核，暂不合并", summary)
+
+    def test_stale_placeholder_before_completed_check_run_does_not_block_merge(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.check_runs = [
+            make_check_run(
+                status="completed",
+                conclusion="success",
+                app_slug="coderabbitai",
+                completed_at="2026-12-23T01:10:00Z",
+            )
+        ]
+        fake.bot_issue_comments = [
+            make_comment(
+                "coderabbitai[bot]",
+                (
+                    "> [!NOTE]\n> Currently processing new changes in this PR. "
+                    "This may take a few minutes, please wait..."
+                ),
+                created_at="2026-12-22T23:30:00Z",
+                updated_at="2026-12-23T01:05:00Z",
+                id=802,
+            )
+        ]
+        content = json.dumps(verdict_payload())
+        code, fake, deepseek = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertIn("已自动合并", fake.issue_comments[-1])
 
     def test_edited_bot_comment_to_final_review_triggers_recheck(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)

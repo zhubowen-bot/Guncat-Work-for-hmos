@@ -221,6 +221,12 @@ SKIP_PATCH_SUFFIXES = (
     ".woff",
     ".woff2",
     ".pdf",
+    ".doc",
+    ".docx",
+    ".xls",
+    ".xlsx",
+    ".ppt",
+    ".pptx",
     ".pyc",
     ".class",
 )
@@ -1564,6 +1570,7 @@ def analyze_other_bots(
     repo = client.repo
     working: set[str] = set()
     checked: set[str] = set()
+    completed_at_by_bot: dict[str, datetime] = {}
     quota_exhausted: set[str] = set()
     payload = client.request(
         "GET", "/repos/%s/commits/%s/check-runs?per_page=100" % (repo, head_sha)
@@ -1580,6 +1587,12 @@ def analyze_other_bots(
             status = str(run.get("status") or "").strip().lower()
             if status and status != "completed":
                 working.add(key)
+            else:
+                completed_at = activity_timestamp(run, "completed_at")
+                if completed_at is not None:
+                    previous = completed_at_by_bot.get(key)
+                    if previous is None or completed_at > previous:
+                        completed_at_by_bot[key] = completed_at
             output = run.get("output") or {}
             run_text = " ".join(
                 str(output.get(name) or "") for name in ("title", "summary", "text")
@@ -1592,15 +1605,19 @@ def analyze_other_bots(
         text = entry["text"]
         if text_has_quota_signal(text):
             quota_exhausted.add(key)
-        elif (
-            key == "coderabbit"
-            and key not in checked
-            and (
-                text_has_review_in_progress(text)
-                or REVIEW_PLACEHOLDER_RE.search(text)
-            )
+        elif key == "coderabbit" and (
+            text_has_review_in_progress(text)
+            or REVIEW_PLACEHOLDER_RE.search(text)
         ):
-            working.add(key)
+            placeholder_time = entry.get("time")
+            completed_at = completed_at_by_bot.get(key)
+            if (
+                key not in checked
+                or completed_at is None
+                or placeholder_time is None
+                or placeholder_time > completed_at
+            ):
+                working.add(key)
     working -= quota_exhausted
     return {
         "working": sorted(working),
