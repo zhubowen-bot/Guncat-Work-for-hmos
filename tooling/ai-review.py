@@ -1823,6 +1823,7 @@ def run_auto_fix(
     commit_messages: list[str],
     open_issues: list[dict[str, Any]],
     run_url: str,
+    ai_fix_pr: bool = False,
 ) -> dict[str, Any] | None:
     auto_fix = final.get("auto_fix")
     if not isinstance(auto_fix, dict):
@@ -1870,6 +1871,8 @@ def run_auto_fix(
         base_sha = current_sha
         result["branch"] = head_ref
     elif mode == "new_pr":
+        if ai_fix_pr:
+            return fail("AI 修复 PR 不再派生新的修复 PR，避免链式循环")
         branch = "%s%s" % (AUTO_FIX_BRANCH_PREFIX, auto_fix_fingerprint(auto_fix))
         try:
             existing_ref = client.request(
@@ -2876,6 +2879,7 @@ def run_review(env: dict[str, str]) -> int:
             commit_messages=commit_messages,
             open_issues=open_issues,
             run_url=run_url,
+            ai_fix_pr=ai_fix_pr,
         )
         if auto_fix_result:
             if auto_fix_result.get("ok"):

@@ -1358,6 +1358,40 @@ class ReviewFlowTests(unittest.TestCase):
         deepseek.assert_called_once()
         self.assertEqual(len(fake.merge_requests), 1)
 
+    def test_ai_fix_pr_does_not_spawn_new_pr_auto_fix(self):
+        verdict = verdict_payload(
+            summary="发现一个较大的维护类新问题。",
+            auto_fix={
+                "mode": "new_pr",
+                "title": "更新过期维护文档",
+                "instructions": "把 old 改成 new",
+                "issue_title": "docs/old.md 已过期",
+                "issue_body": "说明过期内容与修复方案。",
+                "target_files": ["docs/old.md"],
+            },
+        )
+        bot_pr = make_pr(
+            user={"login": "github-actions[bot]"},
+            author_association="NONE",
+            body="<!-- guncat-ai-fix-pr:0123456789ab -->\n自动修复 PR",
+        )
+        fake = FakeGitHub(bot_pr, DOC_FILES)
+        fake.file_contents = {"docs/old.md": "old content"}
+        code, fake, deepseek = self.run_flow(
+            bot_pr,
+            DOC_FILES,
+            (json.dumps(verdict), {}, "stop"),
+            fake=fake,
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(fake.created_issues, [])
+        self.assertEqual(fake.created_pulls, [])
+        self.assertEqual(fake.created_refs, [])
+        self.assertEqual(fake.dispatches, [])
+        self.assertIn("自动修复未生效", fake.issue_comments[-1])
+        self.assertIn("避免链式循环", fake.issue_comments[-1])
+
     def test_bot_pr_without_ai_fix_marker_is_skipped(self):
         content = json.dumps(verdict_payload())
         bot_pr = make_pr(
