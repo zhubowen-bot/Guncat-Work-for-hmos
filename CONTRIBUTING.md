@@ -252,10 +252,16 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   代理）在本地改完并完成 HAP 构建后重新推送。
 - **通过并合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub 合并接口以
   `merge` 方式合并 PR 并删除 head 分支，不使用 GitHub 原生 auto-merge，也不要求人工批准。
-  AI 是最终判定标准；CodeRabbit、Copilot 的意见会参与等待与二次复核。
-- **协同 CodeRabbit / Copilot**：检测到它们仍在审核且未提示额度不足时，AI 先完成首轮审核但
-  暂不合并，轮询等它们结束后把评论并入二次复核；二次复核不通过会标记阻塞并跳过合并。若它们
-  提示额度 / 资源不足（如 `insufficient remaining quota`、`rate limit exceeded`），则忽略它们。
+  AI 是最终判定标准；合并前提是审核通过、所有问题已解决、CI 成功且没有正在运行的
+  CodeRabbit / Copilot。
+- **协同 CodeRabbit / Copilot（事件驱动，不轮询等待）**：检测到它们仍在审核且未提示额度不足
+  时，AI 本轮照常审核但暂不合并并在总结评论说明；它们发表新评论或评审后，由 `issue_comment`
+  / `pull_request_review` / `pull_request_review_comment` 事件触发新一轮 AI 审核，结合其意见
+  重新评估，通过且确认它们已空闲才合并，不通过会标记阻塞并跳过合并。若它们提示额度 / 资源
+  不足（如 `insufficient remaining quota`、`rate limit exceeded`），则忽略它们。AI 自身与
+  占位评论、未知机器人、非受信任用户的评论不会触发复审。
+- **模型偶发异常会重试**：DeepSeek 返回空内容、缺少 `choices`、超时、限流或输出不是合法审核
+  JSON 时会自动重试（必要时关闭思考模式），不会把偶发空内容直接当成审核不通过。
 - **建议转 issue**：非阻塞 `suggestion` 会由 AI 自动新建 GitHub issue 跟踪（相同指纹不重复）；
   审核时也会读取开放 issue，PR 合并后自动关闭被本次 PR 解决的 issue。自动修复成功的同 PR
   轮次不会重复建建议 issue，由新一轮审核重新给出结论。

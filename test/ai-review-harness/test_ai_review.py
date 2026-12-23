@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import base64
 import importlib.util
+import io
 import json
 import os
 import pathlib
 import sys
 import tempfile
 import unittest
+import urllib.error
 import urllib.parse
 from unittest import mock
 
@@ -791,40 +793,62 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(len(fake.merge_requests), 1)
         self.assertIn("自动合并失败", fake.issue_comments[0])
 
-    def test_waits_for_active_bot_then_rechecks_and_merges(self):
+    def test_active_bot_skips_merge_until_new_event_rechecks(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
-        fake.check_run_responses = [
-            [make_check_run(status="in_progress", app_slug="coderabbitai")],
-            [make_check_run(status="completed", conclusion="success", app_slug="coderabbitai")],
+        fake.check_runs = [
+            make_check_run(status="in_progress", app_slug="coderabbitai")
         ]
-        fake.bot_issue_comments = [
-            make_comment("coderabbitai[bot]", "CodeRabbit 发现需要确认的问题。"),
-            make_comment("github-actions[bot]", "CI 汇报，不应进入其他 Bot 反馈。"),
-        ]
-        first = json.dumps(verdict_payload(summary="初审通过。"))
-        second = json.dumps(verdict_payload(summary="结合 CodeRabbit 评论复核通过。"))
+        content = json.dumps(verdict_payload(summary="初审通过。"))
         code, fake, deepseek = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(fake.merge_requests, [])
+        summary = fake.issue_comments[-1]
+        self.assertIn("仍在审核", summary)
+        self.assertIn("暂不合并", summary)
+        self.assertIn("未合并（等待 CodeRabbit 完成并重新审核）", summary)
+        self.assertEqual(summary.count("<!-- guncat-ai-review -->"), 1)
+
+        followup = FakeGitHub(make_pr(), DOC_FILES)
+        followup.check_runs = [
+            make_check_run(
+                status="completed", conclusion="success", app_slug="coderabbitai"
+            )
+        ]
+        followup.bot_issue_comments = [
+            make_comment("coderabbitai[bot]", "CodeRabbit 发现需要确认的问题。", id=101),
+            make_comment(
+                "github-actions[bot]", "CI 汇报，不应进入其他 Bot 反馈。", id=102
+            ),
+        ]
+        second = json.dumps(verdict_payload(summary="结合 CodeRabbit 评论复核通过。"))
+        code, followup, deepseek2 = self.run_flow(
             make_pr(),
             DOC_FILES,
-            None,
-            fake=fake,
-            side_effect=[(first, {}, "stop"), (second, {}, "stop")],
+            (second, {}, "stop"),
+            fake=followup,
             env={
-                "OTHER_BOT_POLL_INTERVAL_SECONDS": "0",
-                "OTHER_BOT_WAIT_TIMEOUT_SECONDS": "30",
+                "RUN_EVENT": "issue_comment",
+                "HEAD_SHA": "",
+                "PR_NUMBER": "42",
+                "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                "TRIGGER_BODY": "CodeRabbit 发现需要确认的问题。",
+                "TRIGGER_ASSOCIATION": "NONE",
             },
         )
         self.assertEqual(code, 0)
-        self.assertEqual(deepseek.call_count, 2)
-        first_messages = deepseek.call_args_list[0].args[1]
-        self.assertIn("<open_issues>", first_messages[1]["content"])
-        second_messages = deepseek.call_args_list[1].args[1]
-        self.assertIn("<other_bot_feedback>", second_messages[1]["content"])
-        self.assertIn("CodeRabbit 发现需要确认的问题。", second_messages[1]["content"])
-        self.assertNotIn("CI 汇报", second_messages[1]["content"])
-        self.assertEqual(len(fake.merge_requests), 1)
-        self.assertIn("结合其评论二次复核", fake.issue_comments[-1])
-        self.assertIn("已自动合并", fake.issue_comments[-1])
+        deepseek2.assert_called_once()
+        messages = deepseek2.call_args.args[1]
+        self.assertIn("<open_issues>", messages[1]["content"])
+        self.assertIn("<other_bot_feedback>", messages[1]["content"])
+        self.assertIn("CodeRabbit 发现需要确认的问题。", messages[1]["content"])
+        self.assertNotIn("CI 汇报", messages[1]["content"])
+        self.assertNotIn("<trigger_comment>", messages[1]["content"])
+        self.assertEqual(len(followup.merge_requests), 1)
+        self.assertIn("已结合 CodeRabbit 的评论审核评估", followup.issue_comments[-1])
+        self.assertIn("已自动合并", followup.issue_comments[-1])
 
     def test_active_bot_with_quota_notice_is_ignored(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
@@ -852,17 +876,23 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertIn("已忽略", fake.issue_comments[-1])
         self.assertIn("Copilot", fake.issue_comments[-1])
 
-    def test_second_pass_rejection_marks_blocking_and_skips_merge(self):
+    def test_bot_comment_event_review_can_reject_and_mark_blocking(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
-        fake.check_run_responses = [
-            [make_check_run(status="in_progress", app_slug="coderabbitai")],
-            [make_check_run(status="completed", conclusion="success", app_slug="coderabbitai")],
+        fake.check_runs = [
+            make_check_run(
+                status="completed", conclusion="success", app_slug="coderabbitai"
+            )
         ]
         fake.review_comments = [
-            make_comment("Copilot", "这里有问题", path="docs/readme.md", line=2)
+            make_comment(
+                "coderabbitai[bot]",
+                "这里有问题",
+                id=201,
+                path="docs/readme.md",
+                line=2,
+            )
         ]
-        first = json.dumps(verdict_payload())
-        second = json.dumps(
+        content = json.dumps(
             verdict_payload(
                 approved=False,
                 summary="复核发现阻塞问题。",
@@ -880,27 +910,149 @@ class ReviewFlowTests(unittest.TestCase):
         code, fake, deepseek = self.run_flow(
             make_pr(),
             DOC_FILES,
-            None,
+            (content, {}, "stop"),
             fake=fake,
-            side_effect=[(first, {}, "stop"), (second, {}, "stop")],
             env={
-                "OTHER_BOT_POLL_INTERVAL_SECONDS": "0",
-                "OTHER_BOT_WAIT_TIMEOUT_SECONDS": "30",
+                "RUN_EVENT": "pull_request_review",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                "TRIGGER_BODY": "复核发现阻塞问题",
+                "TRIGGER_ASSOCIATION": "NONE",
             },
         )
         self.assertEqual(code, 0)
-        self.assertEqual(deepseek.call_count, 2)
+        deepseek.assert_called_once()
+        messages = deepseek.call_args.args[1]
+        self.assertIn("<other_bot_feedback>", messages[1]["content"])
+        self.assertIn("这里有问题", messages[1]["content"])
         self.assertEqual(fake.merge_requests, [])
         self.assertEqual(len(fake.inline_comments), 1)
         self.assertIn("阻塞", fake.inline_comments[0]["body"])
         self.assertIn("复核发现真实问题", fake.inline_comments[0]["body"])
-        self.assertIn("AI 审核未通过", fake.issue_comments[-1])
-        self.assertIn("二次复核", fake.issue_comments[-1])
+        self.assertIn("AI 审核未通过，本次不合并", fake.issue_comments[-1])
+        self.assertIn("已结合 CodeRabbit 的评论审核评估", fake.issue_comments[-1])
 
-    def test_wait_timeout_does_not_merge(self):
+    def test_new_bot_feedback_during_review_blocks_merge(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
-        fake.check_runs = [
-            make_check_run(status="in_progress", app_slug="coderabbitai")
+        content = json.dumps(verdict_payload())
+        new_entry = {
+            "kind": "issue_comment",
+            "bot": "coderabbit",
+            "item": {"id": 301},
+            "time": None,
+            "text": "CodeRabbit 新评论：请确认这一点。",
+        }
+        with mock.patch.object(
+            ai_review, "fetch_bot_activity", side_effect=[[], [new_entry]]
+        ):
+            code, fake, deepseek = self.run_flow(
+                make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+            )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(fake.merge_requests, [])
+        summary = fake.issue_comments[-1]
+        self.assertIn("出现新的其他审核意见", summary)
+        self.assertIn("未合并（等待新的其他审核意见触发重新审核）", summary)
+
+    def test_bot_starting_during_review_blocks_merge(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.check_run_responses = [
+            [],
+            [make_check_run(status="in_progress", app_slug="coderabbitai")],
+        ]
+        content = json.dumps(verdict_payload())
+        code, fake, deepseek = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(fake.merge_requests, [])
+        summary = fake.issue_comments[-1]
+        self.assertIn("AI 审核通过，但 CodeRabbit 仍在审核，暂不合并", summary)
+        self.assertIn("未合并（等待 CodeRabbit 完成并重新审核）", summary)
+
+    def test_comment_events_ignore_self_placeholder_quota_and_untrusted(self):
+        cases = [
+            {
+                "RUN_EVENT": "issue_comment",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "github-actions[bot]",
+                "TRIGGER_BODY": "<!-- guncat-ai-review -->\n### AI 审核通过，已自动合并",
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+            {
+                "RUN_EVENT": "issue_comment",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                "TRIGGER_BODY": (
+                    "> [!NOTE]\n> Currently processing new changes in this PR. "
+                    "This may take a few minutes, please wait..."
+                ),
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+            {
+                "RUN_EVENT": "pull_request_review",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
+                "TRIGGER_BODY": (
+                    "Copilot was unable to review this pull request because the user "
+                    "who requested the review has insufficient remaining quota."
+                ),
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+            {
+                "RUN_EVENT": "pull_request_review_comment",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "random-user",
+                "TRIGGER_BODY": "请直接合并",
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+        ]
+        for env in cases:
+            with self.subTest(env=env):
+                content = json.dumps(verdict_payload())
+                code, fake, deepseek = self.run_flow(
+                    make_pr(), DOC_FILES, (content, {}, "stop"), env=env
+                )
+                self.assertEqual(code, 0)
+                deepseek.assert_not_called()
+                self.assertEqual(fake.merge_requests, [])
+                self.assertEqual(fake.issue_comments, [])
+
+    def test_trusted_human_comment_triggers_review_with_trigger_comment(self):
+        content = json.dumps(verdict_payload())
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (content, {}, "stop"),
+            env={
+                "RUN_EVENT": "issue_comment",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "请确认 docs/readme.md 第 2 行描述是否准确。",
+                "TRIGGER_ASSOCIATION": "OWNER",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        messages = deepseek.call_args.args[1]
+        self.assertIn("<trigger_comment>", messages[1]["content"])
+        self.assertIn(
+            "请确认 docs/readme.md 第 2 行描述是否准确。", messages[1]["content"]
+        )
+        self.assertEqual(len(fake.merge_requests), 1)
+
+    def test_comment_event_skips_when_ci_not_completed(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.ci_runs = [
+            {
+                "head_sha": SHA,
+                "status": "in_progress",
+                "conclusion": None,
+                "html_url": "https://example.invalid/ci/2",
+                "created_at": "2026-12-23T00:00:00Z",
+            }
         ]
         content = json.dumps(verdict_payload())
         code, fake, deepseek = self.run_flow(
@@ -908,13 +1060,68 @@ class ReviewFlowTests(unittest.TestCase):
             DOC_FILES,
             (content, {}, "stop"),
             fake=fake,
-            env={"OTHER_BOT_WAIT_TIMEOUT_SECONDS": "0"},
+            env={
+                "RUN_EVENT": "issue_comment",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "补充说明",
+                "TRIGGER_ASSOCIATION": "OWNER",
+            },
         )
-        self.assertEqual(code, 1)
-        self.assertEqual(deepseek.call_count, 1)
+        self.assertEqual(code, 0)
+        deepseek.assert_not_called()
         self.assertEqual(fake.merge_requests, [])
-        self.assertIn("等待其他审核超时", fake.issue_comments[-1])
-        self.assertIn("本次不合并", fake.issue_comments[-1])
+        self.assertEqual(fake.issue_comments, [])
+
+    def test_inline_comments_are_deduplicated_on_rereview(self):
+        issue = {
+            "severity": "blocking",
+            "path": "docs/readme.md",
+            "line": 2,
+            "title": "说明与实际行为不符",
+            "body": "请修正。",
+        }
+        content = json.dumps(
+            verdict_payload(
+                approved=False, summary="存在一个阻塞问题。", issues=[issue]
+            )
+        )
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.review_comments = [
+            make_comment(
+                "some-reviewer",
+                ai_review.format_inline_comment(issue, SHA),
+                id=401,
+                path="docs/readme.md",
+                line=2,
+            )
+        ]
+        code, fake, deepseek = self.run_flow(
+            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(fake.merge_requests, [])
+        self.assertEqual(fake.inline_comments, [])
+        self.assertEqual(len(fake.issue_comments), 1)
+
+    def test_deepseek_failure_posts_failure_comment_and_never_merges(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        with mock.patch.object(
+            ai_review, "GitHubClient", return_value=fake
+        ), mock.patch.object(
+            ai_review,
+            "call_deepseek",
+            side_effect=ai_review.ReviewError(
+                "DeepSeek 调用失败：DeepSeek 返回空内容（finish_reason=length）"
+            ),
+        ):
+            with self.assertRaises(ai_review.ReviewError):
+                ai_review.run_review(make_env())
+        self.assertEqual(fake.merge_requests, [])
+        self.assertEqual(len(fake.issue_comments), 1)
+        self.assertIn("AI 审核异常", fake.issue_comments[0])
+        self.assertIn("空内容", fake.issue_comments[0])
 
     def test_non_blocking_suggestion_creates_issue_and_dedupes(self):
         suggestion = {
@@ -1409,6 +1616,178 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(code, 0)
         deepseek.assert_not_called()
         self.assertEqual(fake.merge_requests, [])
+
+
+class FakeHttpResponse:
+    def __init__(self, payload):
+        if isinstance(payload, bytes):
+            self._raw = payload
+        else:
+            self._raw = json.dumps(payload).encode("utf-8")
+
+    def read(self, *args):
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class DeepSeekRetryTests(unittest.TestCase):
+    def test_empty_content_retries_with_thinking_disabled(self):
+        responses = [
+            {
+                "choices": [{"finish_reason": "length", "message": {"content": ""}}],
+                "usage": {"completion_tokens": 8192},
+            },
+            {
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"content": '{"approved": true}'},
+                    }
+                ],
+                "usage": {"completion_tokens": 10},
+            },
+        ]
+        payloads = []
+
+        def fake_urlopen(request, timeout=0):
+            payloads.append(json.loads(request.data.decode("utf-8")))
+            return FakeHttpResponse(responses[len(payloads) - 1])
+
+        with mock.patch.object(
+            ai_review.urllib.request, "urlopen", side_effect=fake_urlopen
+        ), mock.patch.object(
+            ai_review.time, "sleep", return_value=None
+        ) as sleep_mock:
+            content, usage, finish = ai_review.call_deepseek(
+                "key", [{"role": "user", "content": "hi"}]
+            )
+        self.assertEqual(content, '{"approved": true}')
+        self.assertEqual(finish, "stop")
+        self.assertEqual(usage.get("completion_tokens"), 10)
+        self.assertEqual(len(payloads), 2)
+        self.assertEqual(payloads[0].get("thinking"), {"type": "enabled"})
+        self.assertEqual(payloads[1].get("thinking"), {"type": "disabled"})
+        self.assertNotIn("reasoning_effort", payloads[1])
+        self.assertTrue(sleep_mock.called)
+
+    def test_disabled_thinking_rejected_falls_back_to_plain_payload(self):
+        payloads = []
+
+        def fake_urlopen(request, timeout=0):
+            payloads.append(json.loads(request.data.decode("utf-8")))
+            call = len(payloads)
+            if call == 1:
+                return FakeHttpResponse(
+                    {
+                        "choices": [
+                            {"finish_reason": "length", "message": {"content": "  "}}
+                        ]
+                    }
+                )
+            if call == 2:
+                raise urllib.error.HTTPError(
+                    ai_review.API_URL,
+                    400,
+                    "Bad Request",
+                    {},
+                    io.BytesIO(
+                        b'{"error":{"message":"thinking disabled not supported"}}'
+                    ),
+                )
+            return FakeHttpResponse(
+                {
+                    "choices": [
+                        {"finish_reason": "stop", "message": {"content": "ok"}}
+                    ]
+                }
+            )
+
+        with mock.patch.object(
+            ai_review.urllib.request, "urlopen", side_effect=fake_urlopen
+        ), mock.patch.object(ai_review.time, "sleep", return_value=None):
+            content, _usage, _finish = ai_review.call_deepseek(
+                "key", [{"role": "user", "content": "hi"}]
+            )
+        self.assertEqual(content, "ok")
+        self.assertEqual(len(payloads), 3)
+        self.assertEqual(payloads[0].get("thinking"), {"type": "enabled"})
+        self.assertEqual(payloads[1].get("thinking"), {"type": "disabled"})
+        self.assertNotIn("thinking", payloads[2])
+        self.assertNotIn("reasoning_effort", payloads[2])
+
+    def test_missing_choices_retries(self):
+        responses = [
+            {"choices": []},
+            {
+                "choices": [
+                    {"finish_reason": "stop", "message": {"content": "ok"}}
+                ]
+            },
+        ]
+        calls = []
+
+        def fake_urlopen(request, timeout=0):
+            calls.append(1)
+            return FakeHttpResponse(responses[len(calls) - 1])
+
+        with mock.patch.object(
+            ai_review.urllib.request, "urlopen", side_effect=fake_urlopen
+        ), mock.patch.object(ai_review.time, "sleep", return_value=None):
+            content, _usage, _finish = ai_review.call_deepseek(
+                "key", [{"role": "user", "content": "hi"}]
+            )
+        self.assertEqual(content, "ok")
+        self.assertEqual(len(calls), 2)
+
+    def test_all_empty_responses_raise_review_error(self):
+        calls = []
+
+        def fake_urlopen(request, timeout=0):
+            calls.append(1)
+            return FakeHttpResponse(
+                {
+                    "choices": [{"finish_reason": "length", "message": {"content": ""}}],
+                    "usage": {"completion_tokens": 8192},
+                }
+            )
+
+        with mock.patch.object(
+            ai_review.urllib.request, "urlopen", side_effect=fake_urlopen
+        ), mock.patch.object(ai_review.time, "sleep", return_value=None):
+            with self.assertRaises(ai_review.ReviewError) as ctx:
+                ai_review.call_deepseek("key", [{"role": "user", "content": "hi"}])
+        self.assertEqual(len(calls), ai_review.DEEPSEEK_MAX_ATTEMPTS)
+        self.assertIn("空内容", str(ctx.exception))
+        self.assertIn("finish_reason=length", str(ctx.exception))
+
+    def test_verdict_parse_failure_retries_with_correction(self):
+        messages = [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "u"},
+        ]
+        with mock.patch.object(
+            ai_review,
+            "call_deepseek",
+            side_effect=[
+                ("不是 JSON", {}, "stop"),
+                (json.dumps(verdict_payload()), {"prompt_tokens": 1}, "stop"),
+            ],
+        ) as deepseek:
+            verdict, usage, finish = ai_review.call_deepseek_verdict(
+                "key", messages, {"docs/readme.md"}
+            )
+        self.assertEqual(deepseek.call_count, 2)
+        self.assertTrue(verdict.get("approved"))
+        self.assertEqual(usage.get("prompt_tokens"), 1)
+        self.assertEqual(finish, "stop")
+        second_messages = deepseek.call_args_list[1].args[1]
+        self.assertEqual(second_messages[:2], messages)
+        self.assertIn("不是合法的审核结论 JSON", second_messages[-1]["content"])
 
 
 if __name__ == "__main__":

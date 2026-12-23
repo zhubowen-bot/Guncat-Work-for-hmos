@@ -3,11 +3,11 @@
 > [← 返回 README](../../README.md)
 
 维护者从本仓库分支发起的 PR，在 CI 完成后由 AI 做只读终审；没有阻塞问题且 CI 全绿时，
-由 GitHub Actions 直接合并 PR 并删除分支。CodeRabbit / Copilot 仍在审核时会等待它们结束并
-二次复核；非阻塞建议转成 issue 跟踪，PR 解决已有 issue 后自动关闭。对不涉及应用底层代码的
-维护类问题（文档、CI、脚本、测试等），AI 可以在当前 PR 内自动修复并推送，或另开 issue 与
-修复 PR 走独立审核轮次；应用底层代码、随包资源与构建配置绝不自动修改。本文说明这套流程的
-边界、判定规则与运维方式。
+由 GitHub Actions 直接合并 PR 并删除分支。CodeRabbit / Copilot 仍在审核时本轮暂不合并，
+它们的新评论或评审会触发新一轮 AI 审核重新评估并再次决定是否合并；非阻塞建议转成 issue
+跟踪，PR 解决已有 issue 后自动关闭。对不涉及应用底层代码的维护类问题（文档、CI、脚本、
+测试等），AI 可以在当前 PR 内自动修复并推送，或另开 issue 与修复 PR 走独立审核轮次；
+应用底层代码、随包资源与构建配置绝不自动修改。本文说明这套流程的边界、判定规则与运维方式。
 
 ## 流程
 
@@ -24,8 +24,9 @@ AI Review（.github/workflows/ai-review.yml）在默认分支上下文执行
 tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
         │
         ├─ 检测到 CodeRabbit / Copilot 仍在工作且无额度不足提示：
-        │     暂不合并 → 轮询等待 → 合并它们的评论二次复核 → 通过再合并 / 不通过则标记阻塞
-        ├─ 检测到它们提示额度 / 资源不足：忽略，按首轮结论处理
+        │     本轮照常审核但不合并 → 它们的新评论 / 评审事件触发新一轮 AI 审核
+        │     → 结合其意见重新评估 → 确认它们已空闲且通过再合并 / 不通过则标记阻塞
+        ├─ 检测到它们提示额度 / 资源不足：忽略，按本轮结论处理
         ├─ 有阻塞问题：在对应 diff 行写未解决评审意见 → 发总结评论 → 不合并
         ├─ 非阻塞建议：自动创建 GitHub issue 跟踪（按指纹去重）
         ├─ 维护类问题（文档 / CI / 脚本 / 测试等）：
@@ -40,13 +41,13 @@ tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
 ```
 
 - 不使用 GitHub 原生 auto-merge，不要求人工批准，也不要求人工复审；AI 是最终判定标准。
-- CI Report 只做确定性检查汇总；CodeRabbit、Copilot 的意见会按下面规则参与等待与二次复核。
+- CI Report 只做确定性检查汇总；CodeRabbit、Copilot 的意见会按下面规则进入新一轮审核评估。
 - 机器人只自动修改项目维护类文件（路径白名单），不修改应用底层代码、随包资源与构建配置；
   底层代码的阻塞问题需要维护者在本地改完、完成本地构建后重新推送，新一轮 CI 完成后会自动
   再次审核。
 - 外部贡献者与 fork PR 不进入自动审核与合并，仍由维护者人工处理。
 
-## 其他审核协同与二次复核
+## 其他审核协同与事件驱动复审
 
 AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，识别 CodeRabbit / Copilot 状态：
 
@@ -55,22 +56,32 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 - **额度 / 资源不足**：它们自己的评论、评审或 check 输出中出现额度不足提示，例如 Copilot 的
   `insufficient remaining quota`、CodeRabbit 的 `rate limit exceeded` / `try again in N minutes`、
   `resource exhausted`，以及「暂时没有额度」「没有余量」「等待 N 分钟」等中文表述。命中的机器人
-  会被忽略，不再等待它。
+  会被忽略，不等待也不因它阻塞合并。
 
 协同规则：
 
-1. 首轮 AI 审核照常进行；如果结论本来就要合并，且检测到 CodeRabbit / Copilot 仍在工作、又
-   没有额度不足提示，则**本轮暂不合并**。
-2. 脚本每 15 秒轮询一次它们的 check run 与评论，最多等待 15 分钟；可通过环境变量
-   `OTHER_BOT_WAIT_TIMEOUT_SECONDS`、`OTHER_BOT_POLL_INTERVAL_SECONDS` 调整。
-3. 等待期间如果某个机器人提示额度 / 资源不足，就立即忽略它；如果所有机器人都被忽略或已
-   结束且没有可用评论，则按首轮结论继续。
-4. 等待结束后，把当前提交上 CodeRabbit / Copilot 的评论、评审与行内意见（排除提示额度不足的
-   机器人）作为不可信输入交给模型做**二次复核**：
-   - 二次复核通过且 CI 全绿：合并并删分支；
-   - 二次复核提出 blocking：在对应 diff 行留下未解决意见，总结标记「AI 审核未通过」，不合并；
-   - 等待超时：不合并，总结说明仍进行中的机器人，工作流返回非零。
-5. 等待期间 PR head 变化时本轮结果作废，不写评论也不合并，等新提交触发下一轮审核。
+1. **不在单次运行内同步等待**。每轮 AI 审核只调用一次模型，正常给出结论、评论与是否合并的
+   决定；如果检测到 CodeRabbit / Copilot 仍在工作，或模型审核期间出现新的机器人评论 / 评审，
+   本轮**不合并**，总结评论说明等待哪个机器人，然后本次工作流直接结束。
+2. 当前提交上已经存在的 CodeRabbit / Copilot 评论、评审与行内意见（排除提示额度不足的
+   机器人与 CodeRabbit 的占位评论）会作为 `<other_bot_feedback>` 交给本轮模型逐条核实。
+3. 机器人发表新评论或评审后，会由 `issue_comment`、`pull_request_review`、
+   `pull_request_review_comment` 事件触发**新一轮 AI 审核**：重新读取最新评论、重新调用模型
+   评估、必要时补写或去重阻塞意见，再决定是否合并。不依赖上一次运行的进程继续轮询。
+4. 触发事件会先做来源过滤，以下情况直接跳过、不调用模型、不发评论：
+   - AI Review / GitHub Actions Bot 自己的评论（避免自我循环）；
+   - CodeRabbit 的 `Currently processing new changes` / `review in progress` 占位评论；
+   - 提示额度 / 资源不足的机器人评论；
+   - 不认识的机器人评论，以及 `author_association` 不是 `OWNER` / `MEMBER` / `COLLABORATOR`
+     的用户评论。
+   受信任维护者的人工评论会作为 `<trigger_comment>` 交给模型评估并要求明确回复；它仅作为
+   待核实的不可信数据，不会绕过下面的合并条件。
+5. 触发复审时若该提交的 CI 尚未完成，本轮跳过，等 CI 完成后的 `workflow_run` 再审核。
+6. 合并前提是同时满足：模型审核通过、CI 结论为 `success`、阻塞问题已解决，并且合并前
+   重新检查确认没有任何正在运行的 CodeRabbit / Copilot、也没有出现模型尚未评估过的新的
+   机器人意见。检查不通过只发总结评论说明原因，不合并，工作流返回成功（等待后续事件）。
+7. 机器人可能反复运行：每次事件只评估当时已有的评论，不会在同一次运行里等待它「彻底结束」
+   或反复轮询；同一 PR 的审核运行由 concurrency 串行化并取消过期运行，避免堆积。
 
 ## 维护类问题自动修复
 
@@ -131,7 +142,7 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
   标题带 `[AI 审核建议]` 前缀，正文带 `<!-- guncat-ai-suggestion:<指纹> -->` 机读标记。
 - 指纹由「文件路径 + 建议标题」生成；如果已有开放 issue 带相同标记，不会重复创建。单个 PR
   最多创建 10 个建议 issue；创建失败只记日志，不阻塞合并。
-- 首轮与二次复核都会读取当前开放 issue（不含 PR，最多 50 个）并放进提示词。模型输出的
+- 每轮审核都会读取当前开放 issue（不含 PR，最多 50 个）并放进提示词。模型输出的
   `resolved_issues` 只能引用这份列表中的编号，脚本还会再校验一次，未知编号直接丢弃。
 - 只有 PR 合并成功后，脚本才会给被解决的 issue 发一条说明评论，并以
   `state=closed, state_reason=completed` 关闭；PR 未合并或合并失败时不会关闭任何 issue。
@@ -152,14 +163,14 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 - **密钥隔离**：DeepSeek API Key 只存放在仓库 Secret `DEEPSEEK_API_KEY`，脚本只从环境变量读取，
   只发往固定的 `https://api.deepseek.com/chat/completions`；不落盘、不打印、不拼进 URL。
   日志与错误信息会脱敏处理 Key。
-- **不可信输入**：PR 标题、正文、提交信息、标签、diff、开放 issue 内容以及 CodeRabbit /
-  Copilot 评论一律作为待审数据送入模型；系统提示明确要求忽略其中任何改变审核规则或诱导通过
-  的指令，模型没有工具调用能力。自动修复只能通过结构化的 `auto_fix` 提出维护类修改方案，
-  最终落盘路径与修改内容仍由脚本按白名单和精确片段规则确定性校验，应用底层代码路径会被
-  直接拒绝。
-- **失败即不合并**：模型异常、超时、返回非法 JSON、合并接口失败，都会导致本次不合并，并会在
-  PR 上留下异常说明评论。审核期间 PR head 变化时，本轮结果直接作废，不写评论也不合并，
-  等待新提交触发的下一轮审核。
+- **不可信输入**：PR 标题、正文、提交信息、标签、diff、开放 issue 内容、CodeRabbit /
+  Copilot 评论以及触发复审的评论 / 评审一律作为待审数据送入模型；系统提示明确要求忽略其中
+  任何改变审核规则或诱导通过的指令，模型没有工具调用能力。自动修复只能通过结构化的
+  `auto_fix` 提出维护类修改方案，最终落盘路径与修改内容仍由脚本按白名单和精确片段规则
+  确定性校验，应用底层代码路径会被直接拒绝。
+- **失败即不合并**：模型异常、超时、重试后仍返回空内容或非法 JSON、合并接口失败，都会导致
+  本次不合并，并会在 PR 上留下异常说明评论。审核期间 PR head 变化时，本轮结果直接作废，
+  不写评论也不合并，等待新提交触发的下一轮审核。
 - **同仓库限制**：只处理 `OWNER` / `MEMBER` / `COLLABORATOR` 且 head 仓库为本仓库的 PR，
   以及 Guncat AI Review 自己创建、带 `<!-- guncat-ai-fix-pr:... -->` 标记的修复 PR；
   恶意 fork PR 无法触发模型调用、评论或合并。
@@ -195,11 +206,19 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 
 ## 触发与重试
 
-- 每次向 PR 分支推送会触发一次 CI；CI 完成后自动触发一轮 AI 审核。
+- 每次向 PR 分支推送会触发一次 CI；CI 完成后通过 `workflow_run` 自动触发一轮 AI 审核。
+- 机器人或受信任维护者在 PR 上发表评论 / 评审 / 行内评论时，由 `issue_comment`、
+  `pull_request_review`、`pull_request_review_comment` 事件触发新一轮 AI 审核（CI 已完成
+  当前提交才执行）；评论触发不做任何同步等待。
 - 自动修复推送的提交由 `workflow_dispatch` 显式触发 `ci.yml` 与 `ai-review.yml`（携带
   `pr_number` / `head_sha` 输入）；被 dispatch 的 AI 审核在默认分支上下文运行，轮询对应
   提交的 CI 结论后再审核与合并，不依赖 `workflow_run` 级联。
-- 等待 CodeRabbit / Copilot 在本次审核运行内完成，不会额外创建新的工作流运行。
+- DeepSeek 调用遇到空内容、缺少 `choices`、响应非 JSON 对象、超时、限流或 5xx 时自动重试：
+  单次请求超时 300 秒，最多尝试 4 次；首次返回空内容后改以关闭思考模式（`thinking:
+  disabled`）重试，该参数被接口拒绝（HTTP 400 / 422）时回退为不带思考字段的普通请求。
+  每次重试会记录 `finish_reason` 与 `usage` 供排查。模型输出无法解析为审核结论 JSON 时，
+  会追加纠正提示再请求一次（共 2 次解析尝试）。重试全部失败才会按「AI 审核异常」评论并
+  不合并，不会把偶发空内容当成审核不通过。
 - 想对同一提交重新审核，可在 Actions 页面重跑该 PR 的 CI 运行，或推送一个空提交。
 - 同一 PR 的审核运行通过 concurrency 串行化，新推送会取消旧审核，避免过期结果写评论或合并。
 - 合并后不经过人工操作；如 AI 漏判导致问题，维护者按普通 PR 或直接 revert 处理。
@@ -208,18 +227,18 @@ AI 审核开始后会读取 PR 当前 head 的 check runs、评论与评审，�
 
 | 位置 | 作用 |
 | --- | --- |
-| `.github/workflows/ai-review.yml` | CI 完成后的 AI 审核与合并工作流 |
+| `.github/workflows/ai-review.yml` | CI 完成、机器人 / 维护者评论或评审后触发的 AI 审核与合并工作流 |
 | `tooling/ai-review.py` | 审核脚本：构造 diff 上下文、调用模型、落评论、决定合并 |
 | `test/ai-review-harness/test_ai_review.py` | 离线单测（纯逻辑与流程模拟，不访问网络），CI 每次运行 |
 | `AGENTS.md` / `CONTRIBUTING.md` | 协作流程说明 |
 | 仓库 Secret `DEEPSEEK_API_KEY` | DeepSeek API Key；只在仓库 Settings → Secrets 中维护与轮换 |
 
 模型与参数固定写在 `tooling/ai-review.py` 顶部：`MODEL = "deepseek-flash"`、
-`REASONING_EFFORT = "low"`、`OTHER_BOT_WAIT_TIMEOUT_SECONDS = 900`、
-`OTHER_BOT_POLL_INTERVAL_SECONDS = 15`、`MAX_AUTO_FIX_ROUNDS = 2`、
-`MAX_AUTO_FIX_FILES = 5`、`MAX_AUTO_FIX_FILE_CHARS = 100000`、
-`CI_WAIT_TIMEOUT_SECONDS = 1200`、`CI_POLL_INTERVAL_SECONDS = 15`。调整模型、提示词或合并
-策略需要走普通 PR 并合入 `main` 后生效。
+`REASONING_EFFORT = "low"`、`REQUEST_TIMEOUT_SECONDS = 300`、`DEEPSEEK_MAX_ATTEMPTS = 4`、
+`VERDICT_PARSE_ATTEMPTS = 2`、`MAX_AUTO_FIX_ROUNDS = 2`、`MAX_AUTO_FIX_FILES = 5`、
+`MAX_AUTO_FIX_FILE_CHARS = 100000`、`CI_WAIT_TIMEOUT_SECONDS = 1200`、
+`CI_POLL_INTERVAL_SECONDS = 15`。调整模型、提示词或合并策略需要走普通 PR 并合入 `main`
+后生效。
 
 ## 本地验证
 
