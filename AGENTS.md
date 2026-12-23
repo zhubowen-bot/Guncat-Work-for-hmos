@@ -197,7 +197,9 @@ README 是项目的门面，不是实现说明或验收清单。新增功能时�
   内部怎么做、做了多少项、改了什么样式，一律不写。
 - **这些不要进 README**：工具子集的数量与清单、`goal_*` / `schedule_*` 之类的内部工具名、
   提示词档位与上游智能体的逐项映射、组件数量区间（如 8~14 个）、卡片描边 / 阴影 / 圆角 /
-  间距 / 布局、指标单位排版、图表留缝、逐文件改动流水账。需要说明时写进
+  间距 / 布局、指标单位排版、图表留缝、逐文件改动流水账、CI / Bot 的工作流实现细节
+  （如 `workflow_run` 触发、令牌权限、artifact、步骤明细、脚本内联方式、检查项清单）。
+  需要说明时写进
   `docs/features.md`、`docs/architecture/` 或 `docs/prompts/`，README 只留一句概述加文档链接。
 - **不重复**。同一件事不在简介、形态对比、`## 能力概览`、`## 这是什么` 里反复讲；不新开
   整节复述已有章节（例如与开头简介和 `## 能力概览` 高度重合的「这是什么」）。新增内容前先
@@ -263,8 +265,8 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 3. **禁止直推 `main`**：主工作目录始终停留在 `main`（不切功能分支）；每次会话或独立任务从最新 `main` 切出独立分支开发，再提 PR 合回 `main`。
 4. **一会话/一任务对应一分支一 PR**：同一任务内允许多次 `commit`；收到机器人审核意见或小幅修改时，**必须在原 PR 对应的分支上继续 push**，严禁关闭重开 PR 或另起新 PR。
 5. **动手前先查 PR 状态与目标 `main` 是否落地**：开始任务、继续修改或判断改动是否生效前，先确认相关 PR 的状态（GitHub 页面或 API 的 `state`/`merged`，如 `gh pr view <n> --json state,mergedAt`），并 `git fetch <目标远端> --prune` 后核对 `<目标远端>/main`（本仓库为 `origin/main`，fork 贡献者为 `upstream/main`）是否已包含对应的合并提交——PR 可能刚合并而本地 `main` 尚未同步，或合并没有进入当前 `main`。PR 仍为 `open` 时在原分支继续 push；已 `merged` 时不要再往旧分支 push（不会进入 `main`），应同步最新目标 `main` 后在该基础上新开分支与新 PR。
-6. **推送后复盘全部开放 PR 的 Bot 审核意见**：每次 `git push` 更新 PR 后（以及每轮协作开始前），先列出仓库内**全部开放 PR**（`gh pr list --state open` 或 `GET /repos/{repo}/pulls?state=open`），逐一拉取各自的评审与评论：普通评论和 review 正文可用 `gh pr view <n> --comments`，但该命令不包含行内 review comments，必须额外分页请求 `GET /repos/{repo}/pulls/{n}/comments`（判断线程是否已解决用 GraphQL `reviewThreads`）。重点查看 CodeRabbit、Copilot、Version Guard 等 bot 在先前提交上留下的意见与未解决线程，不只限于当前 PR 或最新一次推送；逐条判断是否需要修缮：需要修的在对应 PR 的原分支继续提交并在对应线程回复说明；不修或判定为误报的要写明理由。个人维护项目往往同时有多个开放 PR，不能等用户提醒或只看刚推送的那一个。
-7. **推送后在 PR 发表评论说明改动**：每次 `git push` 更新 PR 后，除回复具体评审线程外，还要在 PR 下发表一条评论（`gh pr comment <n> --body "..."` 或 `POST /repos/{repo}/issues/{n}/comments`），简要说明本次提交改了什么、对应 commit SHA、验证结果，以及既有 Bot 意见的处理情况（已修 / 不修及理由），让评审者与维护者不必翻 diff 就能了解进展；评论用中文，避免只写“已修复”之类无法核对的内容。每次推送都要发，不因改动小而省略。
+6. **推送后复盘全部开放 PR 的未解决评审线程（unsolved comments）**：每次 `git push` 更新 PR 后（以及每轮协作开始前），先列出仓库内**全部开放 PR**（`gh pr list --state open` 或 `GET /repos/{repo}/pulls?state=open`），逐一拉取评审、普通评论与分页行内 review comments，并用 GraphQL `reviewThreads` 找出所有 `isResolved: false` 的线程。个人维护项目往往同时有多个开放 PR，不能只看刚推送的那一个，也不能等用户提醒。逐条判断：需要修的在对应 PR 原分支修复、推送并在该线程回复说明，随后用 GraphQL `resolveReviewThread` 把线程标记为 resolved；不修或判定误报的写明理由后再 resolve。目标是所有开放 PR 的未解决线程清零，修好的线程不要留着 unsolved。**不要 sleep / 轮询等待 CI 或机器人复审结果**：推送后只处理当前已存在的意见，后续新出现的机器人意见由下一次提交或后续会话按本规则统一清理。
+7. **推送后立即在 PR 发表评论说明改动**：每次 `git commit` + `git push` 后，立即在 PR 下发表一条评论（`gh pr comment <n> --body "..."` 或 `POST /repos/{repo}/issues/{n}/comments`），说明本次提交改了什么、对应 commit SHA、本地已做的验证，以及本轮处理的既有 Bot 意见（已修 / 不修及理由）。这条评论是对本次提交的说明，**不要等 CI 检查跑完或 Bot 复审结束再发**；每次推送都要发，不因改动小而省略。评论用中文，避免只写“已修复”之类无法核对的内容。
 8. **单向同步上游**：若 PR 期间目标分支有提交，只能在该任务分支上执行 `git fetch <目标远端> && git rebase <目标远端>/main`（本仓库为 `origin`，fork 为 `upstream`；必要时 `git push --force-with-lease`）对齐；**严禁**在 GitHub 开反向 PR 把 `main` 合进功能分支（避免产生多余合并提交）。
 9. **每任务独立 `git worktree`**：每个 AI 会话/任务都必须用 `git worktree` 分配独立的目录与分支（目录如 `.tmp/worktrees/<topic>`，分支名体现任务/会话标识：`feat/<topic>`、`fix/<topic>`、`docs/<topic>`）；**新建 worktree 只用于没有待续 PR 的新任务**，已有开放 PR 的后续修改（含评审修复）进入其原有 worktree 与分支继续 push，不再另建目录或分支。AI 只在各自的 worktree 目录里改代码、提交、推送分支、开 PR，主工作目录保持 `main` 不受影响；需要对齐上游时也在该 worktree 内 rebase；PR 合并后在主目录用 `git worktree remove` 清理。
 
