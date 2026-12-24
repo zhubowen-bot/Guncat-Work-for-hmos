@@ -202,9 +202,9 @@ class Doc:
         self.keywords = keywords
         self.comments = comments
         self.last_modified_by = last_modified_by
-        self.line_spacing = float(line_spacing if line_spacing is not None else 1.55)
-        self.space_after_pt = float(space_after_pt if space_after_pt is not None else 7.0)
-        self.first_indent_chars = float(first_indent_chars if first_indent_chars is not None else 2.0)
+        self.line_spacing = pv.norm_line_spacing(line_spacing, 1.55)
+        self.space_after_pt = pv.norm_nonneg(space_after_pt, 7.0)
+        self.first_indent_chars = pv.norm_nonneg(first_indent_chars, 2.0)
         self.h1_page_break = bool(h1_page_break)
         self.cover_style = cover_style
         self.even_odd_headers = bool(even_odd_headers)
@@ -735,69 +735,85 @@ def _tabs_el(tabs):
 
 
 def _finalize_docx_package(path, page_count=1, brand=""):
-    """清理默认模板的空白缩略图，并回填 app.xml 的页数 / 字数等统计。"""
+    """清理默认模板的空白缩略图，并回填 app.xml 的页数 / 字数等统计。
+
+    只解码需要改写的 XML 条目；其余媒体等条目按原 ZipInfo 流式复制，
+    避免整包读入内存导致内存峰值接近产物的两倍。
+    """
     p = Path(path)
     tmp = p.with_suffix(p.suffix + ".tmpfin")
-    with zipfile.ZipFile(p, "r") as zin:
-        names = zin.namelist()
-        data = {n: zin.read(n) for n in names}
-    data.pop("docProps/thumbnail.jpeg", None)
-    if "_rels/.rels" in data:
-        root = etree.fromstring(data["_rels/.rels"])
-        for rel in list(root):
-            target = (rel.get("Target") or "").replace("\\", "/").lstrip("/")
-            rtype = rel.get("Type") or ""
-            if target == "docProps/thumbnail.jpeg" or rtype.endswith("/thumbnail"):
-                root.remove(rel)
-        data["_rels/.rels"] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone="yes")
-    remaining_jpeg = any(n.lower().endswith((".jpg", ".jpeg")) for n in data)
-    if "[Content_Types].xml" in data:
-        root = etree.fromstring(data["[Content_Types].xml"])
-        if not remaining_jpeg:
-            for el in list(root):
-                if el.tag.endswith("Default") and (el.get("Extension") or "").lower() in ("jpg", "jpeg"):
-                    root.remove(el)
-        data["[Content_Types].xml"] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone="yes")
+    try:
+        with zipfile.ZipFile(p, "r") as zin:
+            infos = zin.infolist()
+            names = [zi.filename for zi in infos]
+            modified = {}
+            if "_rels/.rels" in names:
+                root = etree.fromstring(zin.read("_rels/.rels"))
+                for rel in list(root):
+                    target = (rel.get("Target") or "").replace("\\", "/").lstrip("/")
+                    rtype = rel.get("Type") or ""
+                    if target == "docProps/thumbnail.jpeg" or rtype.endswith("/thumbnail"):
+                        root.remove(rel)
+                modified["_rels/.rels"] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone="yes")
+            remaining_jpeg = any(n.lower().endswith((".jpg", ".jpeg")) and n != "docProps/thumbnail.jpeg" for n in names)
+            if "[Content_Types].xml" in names:
+                root = etree.fromstring(zin.read("[Content_Types].xml"))
+                if not remaining_jpeg:
+                    for el in list(root):
+                        if el.tag.endswith("Default") and (el.get("Extension") or "").lower() in ("jpg", "jpeg"):
+                            root.remove(el)
+                modified["[Content_Types].xml"] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone="yes")
 
-    doc_text = ""
-    paras = 0
-    lines = 0
-    if "word/document.xml" in data:
-        try:
-            wroot = etree.fromstring(data["word/document.xml"])
-            wn = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-            wts = [t.text or "" for t in wroot.iter("{%s}t" % wn)]
-            doc_text = "".join(wts)
-            para_texts = ["".join(t.text or "" for t in p_el.iter("{%s}t" % wn)) for p_el in wroot.iter("{%s}p" % wn)]
-            nonempty = [t for t in para_texts if t.strip()]
-            paras = len(nonempty)
-            lines = sum(max(1, int(math.ceil(len(t) / 40.0))) for t in nonempty)
-        except Exception:
             doc_text = ""
-    chars_ws = len(doc_text)
-    chars = len(re.sub(r"\s+", "", doc_text))
-    words = len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]|[A-Za-z0-9]+(?:[._%+\-][A-Za-z0-9]+)*", doc_text))
-    pages = max(1, int(page_count or 1))
-    if "docProps/app.xml" in data:
+            paras = 0
+            lines = 0
+            if "word/document.xml" in names:
+                try:
+                    wroot = etree.fromstring(zin.read("word/document.xml"))
+                    wn = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                    wts = [t.text or "" for t in wroot.iter("{%s}t" % wn)]
+                    doc_text = "".join(wts)
+                    para_texts = ["".join(t.text or "" for t in p_el.iter("{%s}t" % wn)) for p_el in wroot.iter("{%s}p" % wn)]
+                    nonempty = [t for t in para_texts if t.strip()]
+                    paras = len(nonempty)
+                    lines = sum(max(1, int(math.ceil(len(t) / 40.0))) for t in nonempty)
+                except Exception:
+                    doc_text = ""
+            chars_ws = len(doc_text)
+            chars = len(re.sub(r"\s+", "", doc_text))
+            words = len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]|[A-Za-z0-9]+(?:[._%+\-][A-Za-z0-9]+)*", doc_text))
+            pages = max(1, int(page_count or 1))
+            if "docProps/app.xml" in names:
+                try:
+                    approot = etree.fromstring(zin.read("docProps/app.xml"))
+                    APP_NS = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"
+                    vals = {"Pages": pages, "Words": words, "Characters": chars, "CharactersWithSpaces": chars_ws,
+                            "Lines": max(1, lines), "Paragraphs": max(1, paras),
+                            "Application": brand or "", "Company": brand or ""}
+                    for tag, val in vals.items():
+                        el = approot.find("{%s}%s" % (APP_NS, tag))
+                        if el is None:
+                            el = etree.SubElement(approot, "{%s}%s" % (APP_NS, tag))
+                        el.text = str(val)
+                    modified["docProps/app.xml"] = etree.tostring(approot, xml_declaration=True, encoding="UTF-8", standalone="yes")
+                except Exception:
+                    pass
+            with zipfile.ZipFile(tmp, "w") as zout:
+                for info in infos:
+                    if info.filename == "docProps/thumbnail.jpeg":
+                        continue
+                    if info.filename in modified:
+                        zout.writestr(copy.copy(info), modified[info.filename])
+                    else:
+                        with zin.open(info, "r") as src, zout.open(copy.copy(info), "w") as dst:
+                            shutil.copyfileobj(src, dst, 256 * 1024)
+        os.replace(tmp, p)
+    except Exception:
         try:
-            approot = etree.fromstring(data["docProps/app.xml"])
-            APP_NS = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"
-            vals = {"Pages": pages, "Words": words, "Characters": chars, "CharactersWithSpaces": chars_ws,
-                    "Lines": max(1, lines), "Paragraphs": max(1, paras),
-                    "Application": brand or "", "Company": brand or ""}
-            for tag, val in vals.items():
-                el = approot.find("{%s}%s" % (APP_NS, tag))
-                if el is None:
-                    el = etree.SubElement(approot, "{%s}%s" % (APP_NS, tag))
-                el.text = str(val)
-            data["docProps/app.xml"] = etree.tostring(approot, xml_declaration=True, encoding="UTF-8", standalone="yes")
-        except Exception:
+            tmp.unlink()
+        except OSError:
             pass
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
-        for n in list(dict.fromkeys(names + list(data.keys()))):
-            if n in data:
-                zout.writestr(n, data[n])
-    os.replace(tmp, p)
+        raise
 
 
 class _DocxWriter:
@@ -1640,8 +1656,8 @@ class _DocxWriter:
             first_pt = 0.0
             chars = None
         before = float(b.get("space_before_pt")) if b.get("space_before_pt") is not None else 0.0
-        after = float(b.get("space_after_pt")) if b.get("space_after_pt") is not None else (11.0 if lead else self.doc_obj.space_after_pt)
-        ls = float(b.get("line_spacing") or (1.62 if lead else self.doc_obj.line_spacing))
+        after = pv.norm_nonneg(b.get("space_after_pt")) if b.get("space_after_pt") is not None else (11.0 if lead else self.doc_obj.space_after_pt)
+        ls = pv.norm_line_spacing(b.get("line_spacing") or (1.62 if lead else self.doc_obj.line_spacing))
         p = self.doc.add_paragraph()
         self._pf(p, style="Lead" if lead else "Normal", align=align, before=before, after=after,
                  line_pt=pv.line_height_pt(size, ls), page_break_before=brk, keep_lines=False, widow=True,
@@ -2013,7 +2029,7 @@ class _DocxWriter:
         fs = float(b.get("font_size") or 9.5)
         hfs = float(b.get("header_size") or max(8.8, fs - 0.2))
         pad_x, pad_y, pad_hy = pv.table_padding(b)
-        tls = float(b.get("line_spacing") or 1.38)
+        tls = pv.norm_line_spacing(b.get("line_spacing") or 1.38)
         lh = pv.line_height_pt(fs, tls)
         hlh = pv.line_height_pt(hfs, 1.32)
         cm = lambda pt: pt / 72.0 * 2.54
@@ -2322,7 +2338,7 @@ class _DocxWriter:
         numbered = bool(b.get("numbered"))
         start = int(b.get("start") or 1)
         size = float(b.get("size") or 10.6)
-        ls = float(b.get("line_spacing") or 1.55)
+        ls = pv.norm_line_spacing(b.get("line_spacing") or 1.55)
         lh = pv.line_height_pt(size, ls)
         color = self._color(b.get("color"), self.ink)
         prefix_w = 0.72 if numbered else 0.52

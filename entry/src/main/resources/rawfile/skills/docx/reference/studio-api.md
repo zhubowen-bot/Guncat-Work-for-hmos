@@ -16,7 +16,7 @@ doc = Doc(title="文档标题", subtitle="副标题", theme="editorial-ivory" | 
 
 主题预设同 PPT（editorial-ivory、midnight-cinema、swiss-paper、botanical-archive、signal-blue、terracotta-studio、black-gold、rose-editorial、academic-paper、neon-studio、oceanic-depths、kraft-journal、nordic-fog）。用 get_theme("...").with_(palette={"accent": "#..."}) 微调；theme.c("accent") 取色。默认主题字体：衬线标题 + 无衬线正文 + 拉丁字体；可在主题/文档参数里覆写。
 
-- **版式与白标**：`line_spacing` / `space_after_pt` / `first_indent_chars` 控制正文默认排版（传 0 可取消首行缩进；段落方法仍可逐段覆盖）；`h1_page_break=False` 让 H1 默认不分页；`brand="自定义"` 统一页眉右侧/封面署名/文档属性，`brand=""` 清除引擎署名（也可单独用 `cover_brand` / `brand_doc` / `header_right`）；`keywords`、`comments`、`last_modified_by` 覆盖文档属性；`even_odd_headers=True` 配合 `even_header_text` / `even_header_right` / `even_footer_text` 设置偶数页页眉页脚。`theme.with_(cover_style="centered", art=False)` 可把封面默认样式/装饰存入主题。
+- **版式与白标**：`line_spacing` / `space_after_pt` / `first_indent_chars` 控制正文默认排版（传 0 可取消首行缩进；段落方法仍可逐段覆盖）；非法范围会自动收敛：`line_spacing` 下限 1.0，`space_after_pt` / `first_indent_chars` 下限 0；`h1_page_break=False` 让 H1 默认不分页；`brand="自定义"` 统一页眉右侧/封面署名/文档属性，`brand=""` 清除引擎署名（也可单独用 `cover_brand` / `brand_doc` / `header_right`）；`keywords`、`comments`、`last_modified_by` 覆盖文档属性；`even_odd_headers=True` 配合 `even_header_text` / `even_header_right` / `even_footer_text` 设置偶数页页眉页脚。`theme.with_(cover_style="centered", art=False)` 可把封面默认样式/装饰存入主题。
 
 ## 2. 封面、目录与章节
 

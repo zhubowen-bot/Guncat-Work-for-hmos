@@ -11,6 +11,7 @@ QA 占位词检出、以及 ≥6 页示范报告产物（写入 .tmp/office-v4-a
 import glob
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -37,7 +38,7 @@ os.environ.setdefault("GUNCAT_AIGC_MARK", "1")
 
 from guncat_office import core  # noqa: E402
 from guncat_office import docx_preview as pv  # noqa: E402
-from guncat_office.docx import (AIGC_LABEL, A4_CM, LETTER_CM, Doc, TOC_HINT, inspect_docx)  # noqa: E402
+from guncat_office.docx import (AIGC_LABEL, A4_CM, LETTER_CM, Doc, TOC_HINT, inspect_docx, _finalize_docx_package)  # noqa: E402
 
 BT = chr(96)
 ARTIFACTS = ROOT / ".tmp" / "office-v4-artifacts" / "docx"
@@ -1409,6 +1410,82 @@ class TestWordFlexibility(unittest.TestCase):
         self.assertTrue(all("v:textpath" in x and "CONFIDENTIAL" in x for x in hdrs.values()))
         Document(res["docx"])
         self.assertGreaterEqual(len(res["previews"]), 2)
+
+    def test_finalize_package_streams_media_and_keeps_zip_metadata(self):
+        out = fresh_dir("stream_finalize")
+        img_path = out / "photo.jpg"
+        Image.new("RGB", (240, 160), (60, 120, 180)).save(img_path, "JPEG")
+        d = Doc(title="流式后处理", author="测试机构", brand="")
+        d.h1("一、图")
+        d.p("带图片的正文，用于确认后处理不再把媒体整包读入内存。")
+        d.image(str(img_path), width_cm=8.0)
+        res = d.build(out / "stream.docx", contact_sheet=False)
+        self.assertTrue(res["ok"], res["errors"])
+        target = out / "refinalize.docx"
+        shutil.copyfile(res["docx"], target)
+        with zipfile.ZipFile(target) as z:
+            before_info = {zi.filename: (zi.compress_type, zi.date_time) for zi in z.infolist()}
+            media_before = {n: z.read(n) for n in z.namelist() if n.startswith("word/media/")}
+            self.assertTrue(media_before)
+            media_ext = next(iter(media_before)).rsplit(".", 1)[-1].lower()
+        orig_read = zipfile.ZipFile.read
+        read_names = []
+
+        def spy_read(self, name, *args, **kwargs):
+            read_names.append(name if isinstance(name, str) else getattr(name, "filename", ""))
+            return orig_read(self, name, *args, **kwargs)
+
+        zipfile.ZipFile.read = spy_read
+        try:
+            _finalize_docx_package(target, page_count=3, brand="ACME")
+        finally:
+            zipfile.ZipFile.read = orig_read
+        self.assertTrue(read_names)
+        self.assertFalse(any(n.startswith("word/media/") for n in read_names), read_names)
+        self.assertTrue(set(read_names) <= {"_rels/.rels", "[Content_Types].xml", "word/document.xml", "docProps/app.xml"}, read_names)
+        with zipfile.ZipFile(target) as z:
+            self.assertIsNone(z.testzip())
+            self.assertNotIn("docProps/thumbnail.jpeg", z.namelist())
+            media_after = {n: z.read(n) for n in z.namelist() if n.startswith("word/media/")}
+            self.assertEqual(media_before, media_after)
+            after_info = {zi.filename: (zi.compress_type, zi.date_time) for zi in z.infolist()}
+            for name in media_before:
+                self.assertEqual(after_info[name], before_info[name])
+            ct = z.read("[Content_Types].xml").decode("utf-8")
+            self.assertIn(media_ext, ct.lower())
+            app = etree.fromstring(z.read("docProps/app.xml"))
+            ans = "{http://schemas.openxmlformats.org/officeDocument/2006/extended-properties}"
+            self.assertEqual(app.findtext(ans + "Pages"), "3")
+            self.assertEqual(app.findtext(ans + "Application"), "ACME")
+        Document(target)
+
+    def test_layout_params_clamped_to_safe_range(self):
+        out = fresh_dir("clamp")
+        d = Doc(title="范围校验", line_spacing=0.2, space_after_pt=-8.0, first_indent_chars=-3.0)
+        self.assertEqual(d.line_spacing, 1.0)
+        self.assertEqual(d.space_after_pt, 0.0)
+        self.assertEqual(d.first_indent_chars, 0.0)
+        d.h1("一、范围")
+        d.p("中文段落默认不再写出负缩进或非正行高。")
+        d.p("段落级负值也应被安全收敛。", line_spacing=-2.0, space_after_pt=-4.0)
+        d.table(["列 A", "列 B"], [["a", "b"]], line_spacing=-1.0)
+        res = d.build(out / "clamp.docx", contact_sheet=False)
+        self.assertTrue(res["ok"], res["errors"])
+        z = zipfile.ZipFile(res["docx"])
+        doc_xml = z.read("word/document.xml").decode("utf-8")
+        self.assertNotIn("w:firstLine", doc_xml)
+        for line in re.findall(r'w:line="(-?\d+)"', doc_xml):
+            self.assertGreater(int(line), 0, line)
+        styles = z.read("word/styles.xml").decode("utf-8")
+        m = re.search(r'<w:style [^>]*w:styleId="Normal".*?</w:style>', styles, re.S)
+        self.assertIsNotNone(m)
+        for line in re.findall(r'w:line="(-?\d+)"', m.group(0)):
+            self.assertGreater(int(line), 0, line)
+        # 非有限值回退默认，不写出 NaN/inf
+        d2 = Doc(title="非有限值", line_spacing=float("nan"), space_after_pt=float("inf"))
+        self.assertEqual(d2.line_spacing, 1.55)
+        self.assertTrue(math.isfinite(d2.space_after_pt))
+        self.assertGreaterEqual(d2.space_after_pt, 0.0)
 
 
 # ---------------------------------------------------------------------------
