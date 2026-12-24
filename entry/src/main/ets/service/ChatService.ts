@@ -1337,12 +1337,16 @@ export class ChatService {
 
   // 图片附件请求前准备: DeepSeek 官方端点优先把历史里仍只有 dataUrl 的图片补传 Files API;
   // 已上传(fileId)、公网 URL、已尝试失败过的不再重复上传; 失败/非 DeepSeek 保持 base64 内联。
+  // 只处理本轮真正会下发的历史窗口(避免为已被裁剪掉的旧图做无谓上传)。
+  // 旧会话升级后首次请求会一次性批量迁移全部活跃旧图, 之后 fileId 与 fileUploadTried
+  // 都会落盘, 不再改写历史前缀; 失败过的固定走 base64, 不会重启后延迟再变一次。
   private static async prepareHistoryImages(config: ApiConfig, history: Message[]): Promise<void> {
     if (!LLMProtocol.supportsFilesApi(config.baseUrl)) {
       return;
     }
-    for (let i: number = 0; i < history.length; i++) {
-      let m: Message = history[i];
+    let activeHistory: Message[] = trimChatHistoryForRequest(history);
+    for (let i: number = 0; i < activeHistory.length; i++) {
+      let m: Message = activeHistory[i];
       if (m.role !== 'user') {
         continue;
       }
@@ -1590,8 +1594,11 @@ export class ChatService {
           'Content-Type': 'application/json'
         };
         if (protocol === 'anthropic') {
-          let needsAnthropicBeta: boolean = false;
-          for (let hi: number = 0; hi < history.length; hi++) {
+          // DeepSeek 官方端点从会话第一条请求起就固定携带 beta 头: 避免纯文本轮 -> 首次带图轮
+          // 在请求头层面从无到有变化, 影响服务端按完整请求维度做的前缀缓存。
+          // 其他端点仍只在历史确实引用 file_id 时才带。
+          let needsAnthropicBeta: boolean = LLMProtocol.supportsFilesApi(config.baseUrl);
+          for (let hi: number = 0; hi < history.length && !needsAnthropicBeta; hi++) {
             let hm: Message = history[hi];
             for (let hj: number = 0; hj < hm.attachments.length; hj++) {
               if (hm.attachments[hj].fileId !== '') {

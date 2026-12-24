@@ -645,7 +645,9 @@ export class StorageManager {
           'dataUrl': '',
           // fileId 一定要保留: 剥离内联图片后, 后续轮次还能用 Files API 引用同一份上传,
           // 否则重载后附件会变成"看得见名字但用不了"。
-          'fileId': (a['fileId'] as string) ?? ''
+          'fileId': (a['fileId'] as string) ?? '',
+          // 保留已尝试上传标记, 避免重载后旧图片再次迁移改写请求前缀。
+          'fileUploadTried': (a['fileUploadTried'] as boolean) ?? false
         });
       }
     }

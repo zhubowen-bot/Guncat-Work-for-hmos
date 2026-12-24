@@ -20,6 +20,7 @@ import { WorkSkillService } from './WorkSkillService';
 import { FileUploadService } from './FileUploadService';
 import { arrayBufferToBase64, dataUrlToArrayBuffer, isHttpUrl } from '../common/Utils';
 import { ApiConfig } from '../model/ApiConfig';
+import { Attachment } from '../model/Attachment';
 import { ToolCallRecord } from '../model/ToolCallRecord';
 import { UsageSnapshot } from '../model/UsageModels';
 import { UsageNormalizer } from '../common/UsageNormalizer';
@@ -70,6 +71,8 @@ export class LoopMessage {
   imageName: string = '';
   // 本轮是否已经尝试过上传(失败后走 base64 兜底, 重试时不再重复上传)
   imageUploadTried: boolean = false;
+  // 旧会话用户附件来源: 上传/失败结果回写到原 Attachment, 持久化后避免每轮/重启重复迁移
+  imageOrigin: Attachment | null = null;
   reasoning: string = '';
   thinkingSignature: string = '';
   redactedThinking: string = '';
@@ -95,7 +98,8 @@ export class LoopMessage {
   // 携带图片的用户消息(view_image 注入)
   static userImage(content: string, imageDataUrl: string, imageFileId: string = '',
     imageUrl: string = '', imageBytes: ArrayBuffer | null = null,
-    imageMime: string = '', imageName: string = ''): LoopMessage {
+    imageMime: string = '', imageName: string = '', uploadTried: boolean = false,
+    imageOrigin: Attachment | null = null): LoopMessage {
     let m: LoopMessage = new LoopMessage();
     m.role = 'user';
     m.content = content;
@@ -105,6 +109,8 @@ export class LoopMessage {
     m.imageBytes = imageBytes;
     m.imageMime = imageMime;
     m.imageName = imageName;
+    m.imageUploadTried = uploadTried;
+    m.imageOrigin = imageOrigin;
     return m;
   }
 
@@ -283,6 +289,9 @@ export class AgentLoopService {
       }
       if (canUpload && !m.imageUploadTried && raw !== null) {
         m.imageUploadTried = true;
+        if (m.imageOrigin !== null) {
+          m.imageOrigin.fileUploadTried = true;
+        }
         try {
           let mime: string = m.imageMime !== '' ? m.imageMime : 'image/jpeg';
           let name: string = m.imageName !== '' ? m.imageName : 'image';
@@ -291,6 +300,10 @@ export class AgentLoopService {
             m.imageFileId = id;
             m.imageBytes = null;
             m.imageDataUrl = '';
+            // 回写原会话附件(持久化后下次重启直接复用同一个 file_id, 不重新上传/不改写前缀)
+            if (m.imageOrigin !== null) {
+              m.imageOrigin.fileId = id;
+            }
             continue;
           }
         } catch (e) {
@@ -593,7 +606,9 @@ export class AgentLoopService {
           headers['x-api-key'] = config.apiKey;
           headers['anthropic-version'] = '2023-06-01';
           headers['Accept'] = 'text/event-stream';
-          // Anthropic Messages 引用 Files API file_id 必须带该 beta 头(含 DeepSeek 兼容端点)
+          // Anthropic Messages 引用 Files API file_id 必须带该 beta 头(含 DeepSeek 兼容端点)。
+          // 对 DeepSeek 端点从会话第一条请求起就固定携带: 避免纯文本轮 -> 首次带图轮
+          // 在请求头层面发生一次从无到有的变化, 影响服务端按完整请求维度做的前缀缓存。
           let usesFileId: boolean = false;
           for (let mi: number = 0; mi < messages.length; mi++) {
             if (messages[mi].imageFileId !== '') {
@@ -601,7 +616,7 @@ export class AgentLoopService {
               break;
             }
           }
-          if (usesFileId) {
+          if (usesFileId || LLMProtocol.supportsFilesApi(config.baseUrl)) {
             headers['anthropic-beta'] = 'files-api-2025-04-14';
           }
         } else {

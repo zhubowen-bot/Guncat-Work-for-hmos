@@ -1,5 +1,6 @@
 // 简易 ID 生成器
 import { util } from '@kit.ArkTS';
+import { ParsedDataUrl, parseBase64DataUrl } from './DataUrl';
 
 export function generateId(prefix: string): string {
   let timestamp: number = new Date().getTime();
@@ -334,14 +335,15 @@ export function arrayBufferToBase64(buf: ArrayBuffer): string {
 }
 
 // base64 解码(用于把历史/插件留存的 data URL 重新上传 Files API)。
-// 返回独立 ArrayBuffer; 解码失败或不是 data URL 返回 null, 调用方保留 base64 兜底。
+// 返回独立 ArrayBuffer; 格式不合法或原生解码失败返回 null, 调用方保留 base64 兜底。
+// 格式校验交给纯逻辑 parseBase64DataUrl(有 harness 单测), 这里只做原生解码。
 export function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer | null {
-  let comma: number = dataUrl.indexOf(';base64,');
-  if (comma < 0) {
+  let parsed: ParsedDataUrl | null = parseBase64DataUrl(dataUrl);
+  if (parsed === null) {
     return null;
   }
   try {
-    let bytes: Uint8Array = new util.Base64Helper().decodeSync(dataUrl.substring(comma + 8));
+    let bytes: Uint8Array = new util.Base64Helper().decodeSync(parsed.base64);
     return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
   } catch (e) {
     return null;

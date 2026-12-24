@@ -21,6 +21,7 @@ import { SessionLogAggregator } from './gen/SessionLogAggregator.ts';
 import { PromptBudget } from './gen/PromptBudget.ts';
 import { FaultInjector } from './gen/FaultInjector.ts';
 import { LLMProtocol } from './gen/LLMProtocol.ts';
+import { parseBase64DataUrl } from './gen/DataUrl.ts';
 import { RepeatDetector } from './gen/RepeatDetector.ts';
 import { LoopDecisions } from './gen/LoopDecisions.ts';
 import { ToolDefAdapter } from './gen/ToolDefAdapter.ts';
@@ -1012,6 +1013,24 @@ console.log('[LLMProtocol]');
   check('非 deepseek 不支持 Files API', !LLMProtocol.supportsFilesApi('https://api.openai.com/v1'));
   check('仿冒域名不支持 Files API', !LLMProtocol.supportsFilesApi('https://api.deepseek.com.evil.example'));
   check('前缀仿冒域名不支持 Files API', !LLMProtocol.supportsFilesApi('https://evil-deepseek.com'));
+}
+
+// ===== DataUrl =====
+console.log('[DataUrl]');
+
+{
+  const ok = parseBase64DataUrl('data:image/png;base64,iVBORw0KGgo=');
+  check('标准 data URL 解析 mime', ok !== null && ok.mime === 'image/png');
+  check('标准 data URL 解析 payload', ok !== null && ok.base64 === 'iVBORw0KGgo=');
+  const noMime = parseBase64DataUrl('data:;base64,AAAA');
+  check('空 mime 仍可解析', noMime !== null && noMime.mime === '' && noMime.base64 === 'AAAA');
+  check('缺少 ;base64, 标记返回 null', parseBase64DataUrl('data:image/png,raw') === null);
+  check('缺少 data: 前缀返回 null', parseBase64DataUrl('image/png;base64,AAAA') === null);
+  check('非法 base64 字符返回 null', parseBase64DataUrl('data:image/png;base64,@@@@') === null);
+  check('base64 长度不是 4 的倍数返回 null', parseBase64DataUrl('data:image/png;base64,AAA') === null);
+  check('base64 填充位置非法返回 null', parseBase64DataUrl('data:image/png;base64,AA=A') === null);
+  check('空 payload 返回 null', parseBase64DataUrl('data:image/png;base64,') === null);
+  check('空字符串返回 null', parseBase64DataUrl('') === null);
 }
 
 // ===== RepeatDetector =====

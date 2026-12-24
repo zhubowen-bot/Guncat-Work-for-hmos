@@ -31,6 +31,7 @@ function port(relSrc, relDst, replaces) {
 }
 
 port('common/Constants.ts', 'Constants.ts', []);
+port('common/DataUrl.ts', 'DataUrl.ts', []);
 port('common/PathMatcher.ts', 'PathMatcher.ts', []);
 port('common/DiffUtil.ts', 'DiffUtil.ts', []);
 port('common/EditCore.ts', 'EditCore.ts', []);

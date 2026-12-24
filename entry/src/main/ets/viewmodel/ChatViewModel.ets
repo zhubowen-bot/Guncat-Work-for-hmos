@@ -1891,7 +1891,8 @@ export class ChatViewModel {
         } else if (LLMProtocol.supportsFilesApi(this.apiConfig.baseUrl)) {
           shouldUpload = true;
         } else if (provider === 'anthropic-messages') {
-          shouldUpload = buf.byteLength > FILE_API_THRESHOLD_BYTES && this.apiConfig.baseUrl.indexOf('deepseek.com') !== -1;
+          // 非 DeepSeek 的 Anthropic 端点不尝试 Files API 上传, 保持 base64 内联
+          shouldUpload = false;
         } else {
           shouldUpload = buf.byteLength > FILE_API_THRESHOLD_BYTES;
         }
@@ -1922,7 +1923,8 @@ export class ChatViewModel {
         } else if (LLMProtocol.supportsFilesApi(this.apiConfig.baseUrl)) {
           shouldUpload = true;
         } else if (provider === 'anthropic-messages') {
-          shouldUpload = buf.byteLength > FILE_API_THRESHOLD_BYTES && this.apiConfig.baseUrl.indexOf('deepseek.com') !== -1;
+          // 非 DeepSeek 的 Anthropic 端点不尝试 Files API 上传, 保持 base64 内联
+          shouldUpload = false;
         } else {
           shouldUpload = buf.byteLength > FILE_API_THRESHOLD_BYTES;
         }
@@ -2650,7 +2652,7 @@ export class ChatViewModel {
         let inlineData: string = remoteUrl === '' ? att.dataUrl : '';
         messages.push(LoopMessage.userImage(
           '【用户上传的图片】' + att.name + '\n这是用户随本条消息发来的图片, 请结合图片内容处理当前请求。',
-          inlineData, att.fileId, remoteUrl));
+          inlineData, att.fileId, remoteUrl, null, '', '', att.fileUploadTried, att));
       }
     }
   }
