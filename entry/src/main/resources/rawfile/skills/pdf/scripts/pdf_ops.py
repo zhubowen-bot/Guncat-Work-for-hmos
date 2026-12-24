@@ -114,16 +114,29 @@ def cmd_rotate(args):
     with open(out, 'wb') as fh: w.write(fh)
     print(f"已旋转 {len(idxs)} 页 {deg}° → {out}"); return 0
 
-def _font_path():
+def _font_candidates():
     cands = []
     env = os.environ.get('PDF_CJK_FONT')
     if env: cands.append(env)
-    cands += ['/system/fonts/HarmonyOS_Sans_SC.ttf', '/system/fonts/NotoSansCJK-Regular.ttc', '/system/fonts/NotoSansCJK-Regular.ttf',
+    cands += ['/system/fonts/HarmonyOS_Sans_SC.ttf', '/system/fonts/NotoSansCJK-Regular.ttf', '/system/fonts/NotoSansCJK-Regular.ttc',
               'C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/msyh.ttf', 'C:/Windows/Fonts/simhei.ttf', 'C:/Windows/Fonts/simsun.ttc',
-              '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc', '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-              '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc']
-    for c in cands:
-        if c and os.path.isfile(c): return c
+              # Prefer TrueType-outline CJK for reportlab (Noto CJK .ttc on Linux is CFF, unsupported by TTFont).
+              '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc', '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
+              '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc', '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc']
+    return cands
+
+
+def _register_cjk_font():
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    for c in _font_candidates():
+        if not (c and os.path.isfile(c)):
+            continue
+        try:
+            pdfmetrics.registerFont(TTFont('GuncatCJK', c, subfontIndex=0))
+            return c
+        except Exception:
+            continue
     return None
 
 def cmd_watermark(args):
@@ -135,11 +148,8 @@ def cmd_watermark(args):
     if r.is_encrypted: die("输入已加密，无法叠加水印")
     font_name = 'Helvetica'
     if any(ord(ch) > 127 for ch in args.text):
-        fp = _font_path()
-        if not fp: die("水印含非 ASCII 字符但没有可用 TTF 字体；请设 PDF_CJK_FONT 或改用英文水印")
-        try:
-            pdfmetrics.registerFont(TTFont('GuncatCJK', fp, subfontIndex=0)); font_name = 'GuncatCJK'
-        except Exception as exc: die(f"注册水印字体失败（{fp}）: {exc}")
+        if not _register_cjk_font():
+            die("水印含非 ASCII 字符但没有可嵌入的 TTF 中文字体；请设 PDF_CJK_FONT 或改用英文水印")
     w = PdfWriter()
     for page in r.pages:
         try: pw, ph = float(page.mediabox.width), float(page.mediabox.height)

@@ -731,7 +731,8 @@ FIGURE_REF_RE = re.compile(r"如\s*图\s*(\d+)\s*所示")
 FIGURE_DECL_RE = re.compile(r"图\s*(\d+)\s*(?:是|为)")
 # 图号引用可以是列表/区间形式（v7 实测：「如图2和图3所示」「如图1、图2、图3所示」
 # 被旧的单图号正则漏计，导致误报"未引用"，实测中执行者自行定位了该误报）。
-FIGURE_REF_BLOCK_RE = re.compile(r"如\s*((?:图\s*\d+\s*(?:[、，,]|和|与|及|至)?\s*)+)所示")
+# 线性窗口匹配（避免嵌套量词回溯）；窗口内的图号/区间交由下方两个正则解析
+FIGURE_REF_BLOCK_RE = re.compile(r"如\s*(图[^。；;\n]{0,120}?)所示")
 FIGURE_RANGE_RE = re.compile(r"图\s*(\d+)\s*至\s*图?\s*(\d+)")
 FIGURE_NUM_RE = re.compile(r"图\s*(\d+)")
 

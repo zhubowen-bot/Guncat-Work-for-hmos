@@ -24,21 +24,33 @@ except Exception as exc:
     print(f"[pdf_create] 缺少 reportlab: {exc}", file=sys.stderr); sys.exit(2)
 
 
-def font_path() -> str | None:
+def font_candidates() -> list[str]:
     cands = []
     env = os.environ.get('PDF_CJK_FONT')
     if env: cands.append(env)
     cands += [
-        '/system/fonts/HarmonyOS_Sans_SC.ttf', '/system/fonts/NotoSansCJK-Regular.ttc',
-        '/system/fonts/NotoSansCJK-Regular.ttf', '/system/fonts/NotoSerifCJK-Regular.ttc',
+        '/system/fonts/HarmonyOS_Sans_SC.ttf', '/system/fonts/NotoSansCJK-Regular.ttf',
+        '/system/fonts/NotoSansCJK-Regular.ttc', '/system/fonts/NotoSerifCJK-Regular.ttc',
         'C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/msyh.ttf', 'C:/Windows/Fonts/simhei.ttf',
         'C:/Windows/Fonts/simsun.ttc', 'C:/Windows/Fonts/Deng.ttf',
+        # Prefer TrueType-outline CJK for reportlab; Noto CJK .ttc on Linux is CFF (OTF) and reportlab TTFont cannot embed it.
+        '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc', '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',
         '/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc',
         '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-        '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
     ]
-    for c in cands:
-        if c and os.path.isfile(c): return c
+    return cands
+
+
+def register_cjk_font(name: str) -> str | None:
+    """Try each candidate; return the first font reportlab can actually embed."""
+    for c in font_candidates():
+        if not (c and os.path.isfile(c)):
+            continue
+        try:
+            pdfmetrics.registerFont(TTFont(name, c, subfontIndex=0))
+            return c
+        except Exception:
+            continue
     return None
 
 
@@ -163,13 +175,10 @@ def main() -> int:
     if not src.is_file():
         print(f"[pdf_create] 输入不存在: {src}", file=sys.stderr); return 1
     md = src.read_text(encoding='utf-8-sig')
-    fp = font_path()
-    font = 'Helvetica'
-    if fp:
-        try:
-            pdfmetrics.registerFont(TTFont('GuncatPDF', fp, subfontIndex=0)); font = 'GuncatPDF'
-        except Exception as exc:
-            print(f"[pdf_create] 字体注册失败，回退 Helvetica: {exc}", file=sys.stderr)
+    fp = register_cjk_font('GuncatPDF')
+    font = 'GuncatPDF' if fp else 'Helvetica'
+    if not fp:
+        print("[pdf_create] 未找到可嵌入的 TTF 中文字体（可用 PDF_CJK_FONT 指定），中文将回退 Helvetica 缺字", file=sys.stderr)
     styles = make_styles(font, args.font_size, args.leading, args.accent)
     pagesize = A4 if args.page_size == 'A4' else LETTER
     out = Path(args.output); out.parent.mkdir(parents=True, exist_ok=True)

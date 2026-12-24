@@ -387,7 +387,7 @@ def lint(text, title_lines=1):
         paras.append(cur)
 
     def clean_len(s):
-        return len(re.sub(r"[\s#*_>~\-\[\]()【】「」“”\"'-—…·|]", "", s))
+        return len(re.sub(r"[\s#*_>~\-\[\]()【】「」“”\"'—…·|]", "", s))
 
     short_paras = []
     paragraph_count = 0

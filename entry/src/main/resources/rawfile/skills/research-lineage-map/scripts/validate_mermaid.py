@@ -50,8 +50,8 @@ FLOW_TYPES = {"flowchart", "graph"}
 SPECIAL_RE = re.compile(r"[()\[\]{}:;&#|]")
 YEAR_RE = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 NODE_WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-ARROW_RE = re.compile(r"(--->|-->|==>|-\.->|===|---)")
-INLINE_LABEL_RE = re.compile(r"(?:^|\s)(?:--|==|-\.)\s+[^|>]+?\s+(?:-->|==>|\.->)")
+ARROW_RE = re.compile(r"(-{2}>|==>|-\.->|===|---)")
+INLINE_LABEL_RE = re.compile(r"(?:^|\s)(?:--|==|-\.)\s+[^|>]+?\s+(?:-{2}>|==>|\.->)")
 VAGUE_LABELS = {"改进", "引用", "后续", "影响", "提升", "优化", "提升性能", "相关", "better", "improve", "extension", "related", "更优"}
 
 # opener -> closer，按长前缀优先

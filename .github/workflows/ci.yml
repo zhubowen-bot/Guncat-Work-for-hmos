@@ -103,10 +103,11 @@ jobs:
         run: python3 -m pip install pyyaml pypdf reportlab python-docx openpyxl python-pptx XlsxWriter Pillow lxml numpy matplotlib pandas scipy
 
       - name: 安装技能脚本测试系统字体（CJK）
-        # ubuntu runner 默认不含中文字体；matplotlib 中文图与 reportlab 中文水印回归需要它
+        # ubuntu runner 默认不含中文字体；matplotlib 中文图与 reportlab 中文 PDF/水印回归需要它。
+        # reportlab TTFont 不能嵌入 Noto CJK 的 CFF/OTC，故同时安装 TrueType 轮廓的文泉驿字体。
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-wqy-zenhei fonts-wqy-microhei
 
       - name: 技能脚本回归测试（skills-harness）
         env:

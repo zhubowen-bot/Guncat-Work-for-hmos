@@ -738,6 +738,8 @@ def cmd_generate(args: argparse.Namespace) -> int:
     md_path = out_dir / (safe + ".md")
     md_path.write_text(md, encoding="utf-8")
     meta_out = out_dir / (safe + "_meta.json")
+    # 劳动合同/元数据必须包含当事人、薪资等字段才能作为交付文档；这是有意写入，不是日志泄漏。
+    # codeql[py/clear-text-storage-sensitive-data]
     meta_out.write_text(json.dumps({"meta": meta, "strategy": strategy_card(meta), "args": {k: v for k, v in vars(args).items() if k not in ("func",) and isinstance(v, (str, int, float, bool, type(None)))}}, ensure_ascii=False, indent=2), encoding="utf-8")
     lines = ["劳动合同已生成（%s / %s）：%d 条条款，试用期 %d 个月，竞业限制：%s。" % (meta["term_label"], meta["position_label"], meta["article_count"], meta["trial_months"], "含" if meta["noncompete"] else "不含")]
     for w in warnings:
