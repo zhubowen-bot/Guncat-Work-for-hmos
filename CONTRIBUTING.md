@@ -283,8 +283,9 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   已合并 PR 确实解决的开放 issue 会复核后关闭并注明依据，需要跟踪的后续事项会创建为
   `[AI 跟进]` issue，独立维护类问题可走 `new_pr` 自动修复（新建 issue 与修复 PR 独立审核）。
   模型异常或执行跟进动作前会复查 PR 状态与 head，PR 被重新打开或 head 变化时本轮结果作废、
-  不写评论；issue 创建 / 关闭失败会写入总结评论，关闭 issue 先关闭成功再写说明评论。合并后
-  跟进评论同样带「手动重新审核」复选框。
+  不写评论；创建 / 关闭 issue 等动作完成后、发布最终回复前还会再次复查，期间状态或 head
+  变化则不再发布本轮总结评论。issue 创建 / 关闭失败会写入总结评论，关闭 issue 先关闭成功
+  再写说明评论。合并后跟进评论同样带「手动重新审核」复选框。
 - **模型偶发异常会重试**：DeepSeek 返回空内容、缺少 `choices`、超时、限流或输出不是合法审核
   JSON 时会自动重试（必要时关闭思考模式），不会把偶发空内容直接当成审核不通过。
 - **手动重审**：每条 AI 审核总结评论顶部都有「手动重新审核」复选框，勾选即可触发新一轮审核；
@@ -302,8 +303,9 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   head 与 merge ref 以及 head / merge commit SHA，CodeQL-only 评论重跑成功会刷新标题与
   运行链接，进行中、失败或运行记录 / 状态 / 结论不完整时只展示部分结果而不报完成，非完成
   状态下结果为 0 也不会写成「未发现告警」，开放告警分页读取并在截断时提示，查找评论失败或
-  超页时不会误建重复评论，等待后及更新前会复查 PR head；非 PR / fork 运行不等待或查询
-  CodeQL，只写 step summary。
+  超页时不会误建重复评论，等待后及更新前会复查 PR head，head 变化时跳过过期汇报、重试后
+  仍无法确认 head 时失败退出且不发布；非 PR / fork 运行不等待或查询 CodeQL，只写 step
+  summary。
 - **本地 HAP 构建**：云端 runner 没有 DevEco Studio / HarmonyOS SDK。只有改到应用底层代码
   （ArkTS 实质逻辑、原生层、随包库、Python 运行库、构建配置等）时，AI 才要求本地 HAP 构建
   证明：在 PR 描述或提交信息里注明已运行 `pwsh -File tools/build-check.ps1` 且

@@ -3863,6 +3863,16 @@ def run_review(env: dict[str, str]) -> int:
             auto_fix_result=auto_fix_result,
             covered=discussion_coverage_final,
         )
+        if not post_merge_pr_still_current(client, pr_number, current_sha):
+            print(
+                "跟进动作完成后 PR #%s 状态或 head 已变化（%s），跳过发布总结评论"
+                % (pr_number, current_sha[:7])
+            )
+            write_step_summary(
+                "PR #%s 在合并后跟进动作完成后状态或 head 已变化（%s），本轮结果作废，"
+                "不发布总结评论。" % (pr_number, current_sha[:7])
+            )
+            return 0
         print(summary_body)
         write_step_summary(summary_body)
         try:
