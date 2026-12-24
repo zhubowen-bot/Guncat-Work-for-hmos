@@ -1047,18 +1047,18 @@ BARE_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])(NaN|Infinity|-Infinity|undefined
 
 def _strip_for_text(html: str) -> str:
     """可见文本：去掉 script/style/svg 及标签。"""
-    # 结束标签允许可选空白（</script > / </style > / </svg >）
-    text = re.sub(r"<script\b[^>]*>.*?</script\s*>", " ", html, flags=re.S | re.I)
-    text = re.sub(r"<style\b[^>]*>.*?</style\s*>", " ", text, flags=re.S | re.I)
-    text = re.sub(r"<svg\b[^>]*>.*?</svg\s*>", " ", text, flags=re.S | re.I)
+    # 结束标签允许属性/空白变体（</script >、</script\t\n bar> 等）
+    text = re.sub(r"<script\b[^>]*>.*?</script\b[^>]*>", " ", html, flags=re.S | re.I)
+    text = re.sub(r"<style\b[^>]*>.*?</style\b[^>]*>", " ", text, flags=re.S | re.I)
+    text = re.sub(r"<svg\b[^>]*>.*?</svg\b[^>]*>", " ", text, flags=re.S | re.I)
     text = re.sub(r"<[^>]+>", " ", text)
     return html_lib.unescape(text)
 
 
 def _parse_embedded_data(html: str):
-    match = re.search(r'<script\b[^>]*type\s*=\s*["\']application/json["\'][^>]*id\s*=\s*["\']report-data["\'][^>]*>(.*?)</script\s*>', html, flags=re.S | re.I)
+    match = re.search(r'<script\b[^>]*type\s*=\s*["\']application/json["\'][^>]*id\s*=\s*["\']report-data["\'][^>]*>(.*?)</script\b[^>]*>', html, flags=re.S | re.I)
     if not match:
-        match = re.search(r'<script\b[^>]*id\s*=\s*["\']report-data["\'][^>]*type\s*=\s*["\']application/json["\'][^>]*>(.*?)</script\s*>', html, flags=re.S | re.I)
+        match = re.search(r'<script\b[^>]*id\s*=\s*["\']report-data["\'][^>]*type\s*=\s*["\']application/json["\'][^>]*>(.*?)</script\b[^>]*>', html, flags=re.S | re.I)
     if not match:
         return None, "缺少内联数据块 <script type=\"application/json\" id=\"report-data\">"
     raw = match.group(1).strip()
