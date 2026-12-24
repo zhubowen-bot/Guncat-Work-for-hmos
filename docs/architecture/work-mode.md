@@ -37,7 +37,7 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
   5. 无工具调用 → 本轮即最终回答，结束
   6. 有工具调用 → 连续只读调用并发执行（含静态判定为只读的 `shell` 命令）、其余逐个执行（WorkToolRunner），结果写回 ToolCallRecord
      - 变更类工具执行后刷新工作区文件列表
-     - view_image 成功后注入一条携带图片的多模态 user 消息（仅内存）
+     - view_image 成功后注入一条携带图片的多模态 user 消息（仅内存）：本地图读原始字节，DeepSeek 端点下一轮请求前优先上传 Files API 并只留 file_id；URL 模式直接透传链接
   7. 本轮(assistant + 工具结果)进入请求历史，继续下一轮
 ```
 
@@ -75,7 +75,7 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 | 等待 | 指数退避 500ms → 8s + ±20% jitter；服务端 `Retry-After` 单独封顶 **60s**（不被 8s 退避截断），否则 429 让你等 20s 时只等 8s 等于白撞一次。重试预算：工作模式 **5** 次、聊天模式 **3** 次，辅助请求（界面补救/会话标题）1~2 次。 |
 | 状态码 | `HttpErrorClassifier`：401/403→auth（不重试）、429→rate_limit、408/425→transport、409→server、其余 4xx→http（不重试）、5xx→server。 |
 | 大请求体 | `connectTimeout` 按请求体放大：≤256KB 维持 30s，超出按约 100KB/s 给上传留预算，封顶 180s。否则 `view_image` 的 base64 大图会在慢速上传途中被 30s 掐断，重试又带同一张图 → 连卡五次。 |
-| 图片 | `transport / empty` 失败后，重试前把内联图片从循环历史摘掉并说明原因，让模型按需重新 `view_image`（图片本来就不落盘）；429/5xx 与图片无关，不动视觉上下文。 |
+| 图片 | 每次请求前 `prepareLoopImages` 统一处理：已有 `file_id` 或 http(s) URL 直接引用；本地原始字节/历史 data URL 在 DeepSeek 官方端点（`LLMProtocol.supportsFilesApi`）优先上传 Files API，成功后释放原始字节并只留 `file_id`，上传失败或非 DeepSeek 才回退 Base64。Anthropic Messages 引用 file_id 时自动带 `anthropic-beta: files-api-2025-04-14`。`transport / empty` 失败后，重试前仍会把剩余内联图片从循环历史摘掉并说明原因，让模型按需重新 `view_image`；429/5xx 与图片无关，不动视觉上下文。 |
 | 半截输出 | 重试前清掉上一次已流出的正文/思考/未完成工具行（避免"旧半截 + 新全文"），并用**临时 toast** 提示"…正在自动重试(第 n 次)…"。提示刻意不写进正文：正文里的字会永久留在消息里，也会污染下一轮的上下文。错误标注统一 `【请求失败】…`，不带 emoji。 |
 | 不该重试 | 用户主动停止（`abortSignal`）、鉴权/参数错误、内容审查/协议事件错误、上下文超限（走压缩重试，不是网络重试）。 |
 
@@ -94,7 +94,7 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 | `write_file` / `append_file`                            | WorkFileService.toolWrite                                                   | 覆盖/追加写文本（512KB 上限，自动建父目录）                                                                                                                                                                          |
 | `delete_file` / `create_dir` / `move_file`              | WorkFileService.toolDelete/toolMkdir/toolMove                               | 递归删除/建目录/移动（moveFileSync/moveDirSync）                                                                                                                                                              |
 | `search_files`                                          | WorkFileService.toolSearch                                                  | 文本类文件大小写不敏感子串搜索，带行号；`glob` 参数按文件名过滤（`*`/`?`，逗号分隔多模式），目录仍递归                                                                                                                                         |
-| `view_image`                                            | WorkFileService.toolViewImage                                               | 图片→dataUrl（≤8MB），由循环注入下一条多模态消息                                                                                                                                                                     |
+| `view_image`                                            | WorkFileService.toolViewImage                                               | 本地图传原始字节（≤8MB，超限压 JPEG 兜底），或传公网 http(s) `url`（≤8192 字符）直接交由模型服务端读取；由循环注入下一条多模态消息，文件统一由 `prepareLoopImages` 处理                                                                                                  |
 | `download_file`                                         | WorkToolRunner.toolDownloadFile                                             | http(s) 文件下载进工作区（≤20MB；类型嗅探 + html 告警；自动命名或指定 path）                                                                                                                                                |
 | `parse_document`                                        | WorkToolRunner.toolParseDocument                                            | PDF 完整文本（本地，3 倍输出上限）                                                                                                                                                                               |
 | `search_pdf` / `pdf_to_images`                          | WorkToolRunner.toolSearchPdf / toolPdfToImages                              | PDF 文字层关键词搜索（页码 + 摘录，≤50 处）；扫描件/纯图片 PDF 按页渲染成图片存入 `pdf_images/<文件名>/`，再交给 `view_image` 逐张查看                                                                                                  |
@@ -452,7 +452,7 @@ description 同时承担两个职责：系统提示词触发提示的展开、`l
 
 1. `WorkFileService.toolDefs()`：登记工具 Schema（名称/描述/参数），这是模型看到的定义；`props0`/`props1`/`props2`/`props3` 构造属性表。
 2. `WorkFileService.dispatchTool()`：加入分发分支（需要 `.ets` 能力时改在 `WorkToolRunner.execute()` 分发）。
-3. 实现执行函数：返回 `ToolExecResult`（`ok`/`output`；`imageDataUrl` 仅供 view_image 类工具注入视觉消息）。
+3. 实现执行函数：返回 `ToolExecResult`（`ok`/`output`；`imageBytes`/`imageMime`/`imageName`、`imageUrl` 或旧形态 `imageDataUrl` 供 view_image 类工具注入视觉消息；请求前由循环优先上传 Files API 或透传 URL，失败才 base64）。
 4. `AgentLoopService.buildWorkSystemPrompt()`：补充工具说明与使用纪律（保持逐字节静态；大段领域知识不要写这里——做成技能，见 3.3）。
 5. 若会改变工作区内容，登记 `WorkFileService.isMutatingTool()`；纯只读工具登记 `isReadOnlyTool()`（可参与只读并发）。委托给 `HarnessTools` 的工具在 `HarnessTools.isMutating()/isReadOnly()` 登记。
 6. `ChatBubbleView`：补 `toolIcon()` 与 `displayName()` 的 case（不补则回退通用扳手图标 + 原名）。

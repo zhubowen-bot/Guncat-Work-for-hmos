@@ -138,6 +138,7 @@ for (const [relSrc, relDst, replaces] of [
 // ===== 服务层(含 6.1 新增) =====
 for (const [relSrc, relDst, replaces] of [
   ['service/ChatService.ts', 'ChatService.ts', []],
+  ['service/FileUploadService.ts', 'FileUploadService.ts', []],
   ['service/UsageMeter.ts', 'UsageMeter.ts', []],
   ['service/SSEAdapterFactory.ts', 'SSEAdapterFactory.ts', []],
   ['service/AgentLoopService.ts', 'AgentLoopService.ts', []],
@@ -274,10 +275,10 @@ writeFileSync(join(stubsDir, '@kit.NetworkKit.ts'),
   `  enum HttpProtocol { HTTP1_1 = 0, HTTP2 = 1 }\n` +
   `  interface HttpResponse { responseCode: number; result: Object; header: Object; }\n` +
   `  interface HttpRequestOptions {\n` +
-  `    method?: RequestMethod;\n    header?: Record<string, string>;\n    extraData?: string;\n` +
+  `    method?: RequestMethod;\n    header?: Record<string, string>;\n    extraData?: string | ArrayBuffer | Object;\n` +
   `    connectTimeout?: number;\n    readTimeout?: number;\n    usingProtocol?: HttpProtocol;\n  }\n` +
   `  interface HttpRequest {\n` +
-  `    request(url: string, options: object): Promise<HttpResponse>;\n` +
+  `    request(url: string, options: object): Promise<HttpResponse>;\n    request(url: string, options: object, callback: (err: Error | null, data: HttpResponse) => void): void;\n` +
   `    requestInStream(url: string, options: object): Promise<number>;\n` +
   `    destroy(): void;\n` +
   `    on(type: string, cb: (data: object) => void): void;\n` +

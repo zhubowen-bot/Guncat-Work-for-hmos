@@ -14,7 +14,7 @@ import { OfficeReader } from './OfficeReader';
 import { PdfTextExtractor } from './PdfTextExtractor';
 import { WorkSkillService } from './WorkSkillService';
 import { HarnessTools } from './HarnessTools';
-import { arrayBufferToBase64 } from '../common/Utils';
+import { isHttpUrl } from '../common/Utils';
 import { ToolRegistry } from '../common/ToolRegistry';
 import { Constants } from '../common/Constants';
 import { ProjectInstructionCandidate, ProjectInstructions } from '../common/ProjectInstructions';
@@ -39,13 +39,20 @@ export class WorkspaceFileInfo {
   mtime: number = 0;
 }
 
-// 工具执行结果(ok=false 时 output 为错误说明, 会原样送回模型; imageDataUrl 供 view_image 注入视觉消息)
+// 工具执行结果(ok=false 时 output 为错误说明, 会原样送回模型; image* 供 view_image 注入视觉消息)
 // meta: 结构化展示数据(JSON), 如 edit 工具的 diff 卡片; 随会话持久化, UI 重放渲染。
 // timeout/cancelled: 可观测标记(由执行护栏设置), 供审计日志统计超时率/取消率。
 export class ToolExecResult {
   ok: boolean = false;
   output: string = '';
+  // 旧/插件形态: 已编码好的 data URL(无法直接拿到原始字节时使用)
   imageDataUrl: string = '';
+  // 本地图片原始字节: 请求前优先上传 Files API, 成功则不再生成 base64; 失败才编码兜底
+  imageBytes: ArrayBuffer | null = null;
+  imageMime: string = '';
+  imageName: string = '';
+  // 网络图片 URL: 由模型服务端直接读取, 不下载、不上传
+  imageUrl: string = '';
   meta: string = '';
   timeout: boolean = false;
   cancelled: boolean = false;
@@ -1411,7 +1418,8 @@ export class WorkFileService {
     }
     if (name === 'view_image') {
       let rel: string = WorkFileService.strArg(args, 'path', '');
-      return await WorkFileService.toolViewImage(context, convId, rel);
+      let url: string = WorkFileService.strArg(args, 'url', '');
+      return await WorkFileService.toolViewImage(context, convId, rel, url);
     }
     if (name === 'todo_write') {
       // 直接传原始参数 JSON: todos 可能是数组或内嵌 JSON 字符串, strArg 无法取数组
@@ -1518,11 +1526,30 @@ export class WorkFileService {
     return d.getFullYear().toString() + '-' + month + '-' + day + ' ' + h + ':' + m + ':' + s;
   }
 
-  // view_image: 读取工作区图片并编码为 dataUrl(由循环注入下一条多模态消息)
+  // view_image: 读取工作区图片原始字节(请求前优先走 Files API 上传), 或直接透传网络图片 URL。
+  // 这里不再提前 base64 编码: 只有非 DeepSeek 端点/上传失败时才在请求准备阶段编码兜底。
   private static async toolViewImage(context: common.UIAbilityContext, convId: string,
-    rel: string): Promise<ToolExecResult> {
+    rel: string, url: string = ''): Promise<ToolExecResult> {
+    let remote: string = url.trim();
+    if (remote !== '') {
+      if (rel !== '') {
+        return WorkFileService.fail('path 与 url 只能传一个: 本地图片用 path, 网络图片用 url');
+      }
+      if (!isHttpUrl(remote)) {
+        return WorkFileService.fail('url 仅支持 http:// 或 https:// 开头的网络图片地址: ' + remote);
+      }
+      if (remote.length > Constants.WORK_VIEW_IMAGE_URL_MAX_CHARS) {
+        return WorkFileService.fail('图片 URL 过长(最多 ' + Constants.WORK_VIEW_IMAGE_URL_MAX_CHARS.toString() +
+          ' 字符): 请改用本地下载后传 path');
+      }
+      let remoteResult: ToolExecResult = new ToolExecResult();
+      remoteResult.ok = true;
+      remoteResult.output = '网络图片 URL 已加入下一条多模态消息, 由模型服务端直接读取, 无需下载到工作区。';
+      remoteResult.imageUrl = remote;
+      return remoteResult;
+    }
     if (rel === '') {
-      return WorkFileService.fail('缺少参数 path');
+      return WorkFileService.fail('缺少参数 path 或 url');
     }
     let root: string = WorkFileService.workspaceRoot(context, convId);
     let abs: string | null = WorkFileService.resolveSafe(root, rel);
@@ -1571,10 +1598,14 @@ export class WorkFileService {
     } else {
       buffer = WorkFileService.readBytesPublic(abs, Constants.WORK_VIEW_IMAGE_MAX_BYTES);
     }
+    let slash: number = rel.lastIndexOf('/');
+    let name: string = slash >= 0 ? rel.substring(slash + 1) : rel;
     let r: ToolExecResult = new ToolExecResult();
     r.ok = true;
     r.output = '图片已加载并作为下一条消息发送给你, 请结合当前任务分析图中内容。' + fallbackNote;
-    r.imageDataUrl = 'data:' + mime + ';base64,' + arrayBufferToBase64(buffer);
+    r.imageBytes = buffer;
+    r.imageMime = mime;
+    r.imageName = name === '' ? 'image' : name;
     return r;
   }
 
@@ -2529,11 +2560,12 @@ export class WorkFileService {
         'page_count', WorkFileService.strProp('本次渲染页数, 默认 10, 最大 50')),
       ['path']));
     defs.push(WorkFileService.makeTool('view_image',
-      '查看工作区中的图片, 图片会作为多模态消息发送给你的视觉能力。调用前明确你要从图中提取什么(全部文字/表格数据/布局/图表含义), 并说明输出格式。' +
+      '查看工作区中的图片或网络图片, 图片会作为多模态消息发送给你的视觉能力。本地图片传 path; 公网图片可直接传 url(http/https, 不超过 8192 字符), 由模型服务端直接读取, 无需先下载到工作区。调用前明确你要从图中提取什么(全部文字/表格数据/布局/图表含义), 并说明输出格式。' +
       '一次调用只给一张图; 需要看多张就把多个 view_image 分别调用(不要指望一次看齐), 每张图的说明写清你要看什么。' +
-      '超过 8MB 的图片会被自动压缩(仅兜底, 平时原图送视觉), 压缩后的结果会在返回文本里注明。',
-      WorkFileService.props1('path', WorkFileService.strProp('图片文件相对路径(png/jpg/jpeg/webp/gif/bmp)')),
-      ['path']));
+      '超过 8MB 的本地图片会被自动压缩(仅兜底, 平时原图送视觉), 压缩后的结果会在返回文本里注明。',
+      WorkFileService.props2('path', WorkFileService.strProp('本地图片文件相对路径(png/jpg/jpeg/webp/gif/bmp), 与 url 二选一'),
+        'url', WorkFileService.strProp('网络图片 http/https 地址(最多 8192 字符), 与 path 二选一; 服务端直接读取, 不下载')),
+      []));
     defs.push(WorkFileService.makeTool('todo_write',
       '创建/更新当前任务的任务清单。复杂任务开始时先建立清单, 每完成一项立即更新状态; 简单任务(1-2步)不必建清单。todos 为 JSON 数组, status 取 pending/in_progress/completed。',
       WorkFileService.props1('todos', WorkFileService.strProp('任务清单 JSON 数组, 如 [{"content":"解析数据","status":"in_progress"},{"content":"生成报告","status":"pending"}]')),

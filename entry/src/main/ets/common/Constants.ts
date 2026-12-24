@@ -94,6 +94,8 @@ export class Constants {
   static readonly WORK_TODO_FILE: string = '.todo.json';
   // view_image 工具可读取的图片字节上限
   static readonly WORK_VIEW_IMAGE_MAX_BYTES: number = 8 * 1024 * 1024;
+  // view_image 直接传网络图片 URL 时的长度上限(DeepSeek 视觉文档限制 8192 字符)
+  static readonly WORK_VIEW_IMAGE_URL_MAX_CHARS: number = 8192;
   // view_image 的**兜底压缩**参数: 只在原图超过上面那个上限(否则根本没救了)时才启动,
   // 平时一律原样送原图 —— 固定压缩会把小字/表格压糊, 用户明确要求不要那么干。
   // 逐级降档: 先按 [边长, 质量] 试第一档, 仍超上限就继续降, 三档都不行才如实报错。

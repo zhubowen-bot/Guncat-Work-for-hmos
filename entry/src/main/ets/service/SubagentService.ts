@@ -229,11 +229,15 @@ export class SubagentService {
           calls[i].schemaError = exec.schemaError;
           calls[i].result = SubagentService.capResult(context, convId, exec.output,
             calls[i].name, execStart, exec.spillRel);
-          if (exec.imageDataUrl !== '') {
+          if (exec.imageDataUrl !== '' || exec.imageBytes !== null || exec.imageUrl !== '') {
             let att: ToolImageAttachment = new ToolImageAttachment();
             att.toolName = calls[i].name;
             att.argsJson = calls[i].argsJson;
             att.imageDataUrl = exec.imageDataUrl;
+            att.imageBytes = exec.imageBytes;
+            att.imageMime = exec.imageMime;
+            att.imageName = exec.imageName;
+            att.imageUrl = exec.imageUrl;
             att.note = '';
             imageAtts.push(att);
           }

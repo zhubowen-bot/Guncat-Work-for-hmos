@@ -7,6 +7,8 @@ export class Attachment {
   dataUrl: string = '';
   // Files API 上传后返回的 file_id；为空时回退到 dataUrl 内联发送
   fileId: string = '';
+  // 运行态标记: 本轮已尝试上传但失败, 重试时不再重复上传(不持久化)
+  fileUploadTried: boolean = false;
 
   static of(name: string, parsedText: string, type: string,
     thumbnail: string, dataUrl: string, fileId: string): Attachment {

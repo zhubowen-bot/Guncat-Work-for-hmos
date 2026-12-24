@@ -27,6 +27,8 @@ import { ToolCallAccumulator, collectCompletionsToolDelta, collectResponsesToolI
 import { LOCAL_SEARCH_TOOL_NAME, LOCAL_SEARCH_TOOL_DESC_CHAT, LOCAL_SEARCH_TOOL_DESC_CHAT_FALLBACK,
   LOCAL_SEARCH_QUERY_PROP_DESC } from './LocalWebSearch';
 import { HarnessTools } from './HarnessTools';
+import { FileUploadService } from './FileUploadService';
+import { dataUrlToArrayBuffer, isHttpUrl } from '../common/Utils';
 
 export class StreamAccumulator {
   decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
@@ -211,7 +213,7 @@ function buildChatCompletionsBody(config: ApiConfig, agent: Agent | null,
       }
       for (let j: number = 0; j < m.attachments.length; j++) {
         let attachment: Attachment = m.attachments[j];
-        if (attachment.parsedText !== '' || attachment.dataUrl === '') {
+        if (attachment.parsedText !== '' || (attachment.dataUrl === '' && attachment.fileId === '')) {
           continue;
         }
         if (attachment.type === 'image') {
@@ -393,7 +395,7 @@ function buildResponsesBody(config: ApiConfig, agent: Agent | null,
       contentParts.push({ type: 'input_text', text: m.content });
       for (let j: number = 0; j < m.attachments.length; j++) {
         let attachment: Attachment = m.attachments[j];
-        if (attachment.parsedText !== '' || attachment.dataUrl === '') {
+        if (attachment.parsedText !== '' || (attachment.dataUrl === '' && attachment.fileId === '')) {
           continue;
         }
         if (attachment.type === 'image') {
@@ -581,7 +583,7 @@ function buildAnthropicBody(config: ApiConfig, agent: Agent | null,
       }
       for (let j: number = 0; j < m.attachments.length; j++) {
         let attachment: Attachment = m.attachments[j];
-        if (attachment.parsedText !== '' || attachment.dataUrl === '') {
+        if (attachment.parsedText !== '' || (attachment.dataUrl === '' && attachment.fileId === '')) {
           continue;
         }
         if (attachment.type === 'image') {
@@ -1333,6 +1335,43 @@ export class ChatService {
     });
   }
 
+  // 图片附件请求前准备: DeepSeek 官方端点优先把历史里仍只有 dataUrl 的图片补传 Files API;
+  // 已上传(fileId)、公网 URL、已尝试失败过的不再重复上传; 失败/非 DeepSeek 保持 base64 内联。
+  private static async prepareHistoryImages(config: ApiConfig, history: Message[]): Promise<void> {
+    if (!LLMProtocol.supportsFilesApi(config.baseUrl)) {
+      return;
+    }
+    for (let i: number = 0; i < history.length; i++) {
+      let m: Message = history[i];
+      if (m.role !== 'user') {
+        continue;
+      }
+      for (let j: number = 0; j < m.attachments.length; j++) {
+        let att: Attachment = m.attachments[j];
+        if (att.type !== 'image' || att.parsedText !== '' || att.fileId !== '' ||
+          att.fileUploadTried || att.dataUrl === '' || isHttpUrl(att.dataUrl)) {
+          continue;
+        }
+        let raw: ArrayBuffer | null = dataUrlToArrayBuffer(att.dataUrl);
+        if (raw === null) {
+          continue;
+        }
+        att.fileUploadTried = true;
+        try {
+          let comma: number = att.dataUrl.indexOf(';base64,');
+          let mime: string = comma > 0 ? att.dataUrl.substring(5, comma) : 'image/jpeg';
+          let name: string = att.name !== '' ? att.name : 'image';
+          let id: string = await FileUploadService.uploadFile(config, name, mime, raw);
+          if (id !== '') {
+            att.fileId = id;
+          }
+        } catch (e) {
+          // 上传失败保留 dataUrl, 构建请求体时继续走 base64 内联兜底
+        }
+      }
+    }
+  }
+
   // 单次流式请求(不重试): 失败一律抛 LoopError(带 kind), 由外层决定是否重试。
   private static async streamChatOnce(
     config: ApiConfig,
@@ -1346,6 +1385,8 @@ export class ChatService {
   ): Promise<ChatStreamResult> {
     let protocol: string = getProtocol(config.provider);
     let url: string = resolveEndpointUrl(config, protocol);
+    // 图片附件优先上传 Files API(或 URL 直传), 失败才 base64 内联; 必须在构造请求体前完成
+    await ChatService.prepareHistoryImages(config, history);
 
     let body: Record<string, Object>;
     if (protocol === 'responses') {

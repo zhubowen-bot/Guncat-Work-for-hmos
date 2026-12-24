@@ -90,6 +90,19 @@ export class LLMProtocol {
     return baseUrl.toLowerCase().indexOf('api.openai.com') >= 0;
   }
 
+  // DeepSeek 官方端点支持 Files API(OpenAI 兼容 /files 与 Anthropic 兼容 /anthropic/v1/files)。
+  // 只对官方域名启用图片上传: 其他服务商/自建网关不保证支持 file_id 图片引用,
+  // 盲目尝试只会白白多一次失败请求, 这些端点仍走 base64 内联。
+  static supportsFilesApi(baseUrl: string): boolean {
+    let trimmed: string = baseUrl.trim().toLowerCase();
+    let match: RegExpMatchArray | null = trimmed.match(/^https?:\/\/([^\/?#:]+)/);
+    if (match === null) {
+      return false;
+    }
+    let host: string = match[1];
+    return host === 'deepseek.com' || host.endsWith('.deepseek.com');
+  }
+
   static displayName(protocol: string): string {
     if (protocol === LLMProtocol.RESPONSES) {
       return 'OpenAI Responses';

@@ -1004,6 +1004,14 @@ console.log('[LLMProtocol]');
   const plainHeaders = {};
   LLMProtocol.applyProviderHeaders('https://api.deepseek.com', plainHeaders);
   check('非 opencode 网关不发会话头', plainHeaders['x-opencode-session'] === undefined);
+  // Files API 仅对 DeepSeek 官方域名启用; 其他/仿冒域名不尝试上传
+  check('deepseek 主域名支持 Files API', LLMProtocol.supportsFilesApi('https://api.deepseek.com'));
+  check('deepseek Anthropic 路径支持 Files API',
+    LLMProtocol.supportsFilesApi('https://api.deepseek.com/anthropic'));
+  check('deepseek 子域名支持 Files API', LLMProtocol.supportsFilesApi('https://upload.deepseek.com/v1'));
+  check('非 deepseek 不支持 Files API', !LLMProtocol.supportsFilesApi('https://api.openai.com/v1'));
+  check('仿冒域名不支持 Files API', !LLMProtocol.supportsFilesApi('https://api.deepseek.com.evil.example'));
+  check('前缀仿冒域名不支持 Files API', !LLMProtocol.supportsFilesApi('https://evil-deepseek.com'));
 }
 
 // ===== RepeatDetector =====

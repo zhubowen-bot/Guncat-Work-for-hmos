@@ -33,7 +33,7 @@ export const TOOL_CATALOG: ToolCatalogGroup[] = [
     new ToolCatalogItem('parse_document', '解析 PDF 文本'),
     new ToolCatalogItem('search_pdf', '在 PDF 中查找'),
     new ToolCatalogItem('pdf_to_images', '把 PDF 转成图片'),
-    new ToolCatalogItem('view_image', '查看工作区图片')
+    new ToolCatalogItem('view_image', '查看本地或网络图片')
   ]),
   new ToolCatalogGroup('写入与编辑', 'edit', [
     new ToolCatalogItem('write_file', '写入或覆盖文件'),

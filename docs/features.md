@@ -7,7 +7,7 @@
 
 - 基于 `@kit.NetworkKit` 和 `http.requestInStream` 处理 SSE 流式响应。
 - 支持三种主流接入方式：OpenAI Completions（`/chat/completions`）、OpenAI Responses（`/responses`，DeepSeek / 火山方舟等兼容服务）、Anthropic Messages（`/messages`）。
-- 三种接入方式均支持图片直传；OpenAI Responses 额外支持 Files API 混合上传大图/文档。
+- 三种接入方式均支持图片直传；DeepSeek 官方端点的 Completions / Responses / Anthropic Messages 均优先用 Files API 上传图片并复用 `file_id`，失败回退 Base64；`view_image` 支持公网图片 URL 直传；OpenAI Responses 额外支持 Files API 混合上传大图/文档。
 - DeepSeek 已统一使用最新 Responses API，支持原生联网搜索与识图版图片直传。
 - 支持停止生成、重新生成、对话历史管理和多套 API 配置。
 - 模型配置页右上角提供「配置指引」，按选择 Deepseek 预置方案、注册开放平台、创建并复制 API Key、粘贴回应用五步说明，并附关键步骤截图和开放平台直达按钮。
@@ -48,7 +48,7 @@
 - 支持从系统图片选择器或文件选择器添加附件。
 - 支持图片预览、文本提取、Office 文档与 PDF 解析。
 - 可选择预解析附件，或通过 OpenAI Responses / Anthropic Messages 直接传递多模态内容。
-- OpenAI Responses 附件采用混合策略：小图 Base64 内联，大图/火山方舟文档优先走 Files API 上传 `file_id`。
+- DeepSeek 官方端点的图片附件统一优先走 Files API（三协议均用 `file_id` 引用），上传失败才回退 Base64 内联；公网图片 URL 直接透传。OpenAI Responses 及火山方舟等文档继续采用混合策略：小图 Base64 内联，大图/文档优先走 Files API 上传 `file_id`。
 - 文件解析带状态提示、失败重试和并发节流。
 - 图片附件自动生成 256px 缩略图渲染，点击查看原图，降低大图内存占用。
 
@@ -201,7 +201,7 @@
 - **@ 引用工作区文件**：输入框敲 `@` 会弹出工作区文件候选（按文件名前缀/包含/路径包含排序，最多 8 条），点一下把 `@完整路径` 填进输入框；发送时该文件正文直接附在本轮消息里交给模型（会话记录与界面仍是用户原话）。单文件 24000 字符、本轮合计 60000、最多 8 份；目录/二进制/不存在/越界（`@../x`）一律如实说明未附上，越界一个字节都不读；邮箱与 URL 里的 `@` 不触发。插话里同样可用（"按 @requirements.md 的口径重做"）。
 - **项目指令文件自动载入**：工作区根目录有 `AGENTS.md` / `CLAUDE.md` / `GUNCAT.md` 时，系统按此顺序选第一个有效文件，把正文作为最新的【项目指令】消息交给模型；用户不必再提醒模型先读。文件最多载入 24000 字符，超长会明确标注截断并提示用 `read_file` 续读；指令更新后的下一轮自动生效。项目指令只是项目约定，不是权限，不能覆盖安全规则、用户当前要求或工作区边界。
 - **编辑前必须读取**：`edit` / `str_replace_editor` 改动文件前，内核要求本会话先 `read_file` 过它——没读过返回 `ERROR[FS_NOT_OBSERVED]`，读过之后文件又被改过（自己写的、`shell` 改的、用户改的）返回 `ERROR[FS_STALE_VERSION]`，两种都拒绝落盘并直接给出可照抄的"先读再改"指令。守卫按「大小 + 修改时间 + 开头 8KB 指纹」比对，同一秒内的等长改动也能发现。
-- **图片一次一张、绝不覆盖**：一轮里调用多次 `view_image` 时，每张图各自作为一条视觉消息送达（带"第 n/N 张"与来源路径），不会再出现"并行读图只收到最后一张"。超过 8MB 的图片会自动压成 JPEG 兜底（仅此一种情况会压，平时送原图），结果文本里注明原图与压缩后大小。
+- **图片一次一张、绝不覆盖**：一轮里调用多次 `view_image` 时，每张图各自作为一条视觉消息送达（带"第 n/N 张"与来源路径），不会再出现"并行读图只收到最后一张"。本地图片读取原始字节，在 DeepSeek 官方端点优先上传 Files API（成功即释放本地字节，后续轮次只带 `file_id`），上传失败才编码成 Base64 兜底，另一个兜底是超过 8MB 自动压成 JPEG（仅大图会压，平时送原图）。`view_image` 也支持直接传公网 http(s) 图片 `url`（≤8192 字符），由模型服务端读取，无需下载。
 - **48 个本地工具**：文件 CRUD（list/read/write/append/delete/create_dir/move/search，search_files 支持 glob 文件名过滤）、任务清单（todo_write）、图片查看（view_image，走主模型多模态）、网络下载（download_file，把链接文件拉进工作区）、PDF 解析（parse_document + read_file 自动路由）、Office 生成（write_docx / write_xlsx / write_csv）、数据管道（transform_file，大文件本地清洗/转换/互转，数据不经模型上下文）、PPT / Word / Excel 正式生成走 Office Studio（随包 `guncat_office` + Python 构建脚本，原生可编辑 + 预览/QA）；旧版 JSON 中间层读写编辑工具（write_pptx / read_ppt / edit_ppt、write_docx / read_docx / edit_docx、write_xlsx / read_xlsx / edit_xlsx）保留用于简单草稿与兼容、SVG 生图（write_svg，矢量出图 + PNG 预览）、技能系统（list_skills / load_skill，按需加载领域操作指南）。6.1 新增（DeepSeek Harness 移植）：glob / grep（模式找文件与正则搜索）、edit / str_replace_editor（逐字符精确编辑 + diff 卡片）、web_fetch（抓取网页/接口原文）、ask_user_question（向用户提问并等待作答）、schedule_create/list/delete（会话内定时提醒）、goal_create/get/update（会话自主目标）、subagent（子代理委派）、session_search（会话事件日志检索）。**run_js（JSVM-API 沙箱）**：纯计算环境下的"执行代码"能力，详见下文"run_js：设备内 JS 执行沙箱"。**run_python（原生 CPython 3.12）**：解释器编成 HarmonyOS 原生 `.so` 在应用进程内直跑，与 shell 里的 `python3` 共用同一份解释器和标准库。**local_web_search / record_search**：设备内兜底联网搜索与搜索来源登记。7.0.0-alpha 新增 **shell（IEC 原生执行核）**：命令是随包的 HarmonyOS 原生 `.so`（mksh、toybox、libarchive、git、dropbear、node），由 exec 服务 fork 后直接跑，无虚拟机、不需要 JIT 受限权限；工作目录与本会话工作区是同一份文件系统（`cat data/a.csv` 与 `read_file("data/a.csv")` 是同一份文件），详见 [IEC 运行时](architecture/iec-runtime.md)。
 - **技能系统**：领域操作指南打包在 `rawfile/skills/`（主 Skill 在顶层、分支 Skill 位于主 Skill 子目录；SKILL.md + reference/*.md），系统提示词技能库默认 full_index 并注入「技能使用铁律」（命中第一步必须 `load_skill`、不确定先 `list_skills`、技能正文优先），模型通过 `list_skills`/`load_skill` 渐进式加载。内置 `ppt` 技能（Office Studio：场景图 API、艺术方向/叙事、原生动画/Morph/自动播放与动态 GIF、预览验收）、`docx` 技能（Doc API、排版版式、文体手册、域/预览验收）、`xlsx` 技能（Workbook API、设计与财务建模、分析看板、公式与重算边界）、`svg` 技能（SVG 绘制规范、"生成→预览→修正"工作流、可视化类型选择、信息图蓝图、图标/流程图/柱状图/时间轴配方）与 `data` 技能（transform_file 管道 ops 与表达式完整语法、数据质量检查、清洗/提取/互转配方、能力边界）。**当前共 32 个技能**：除上述 10 个核心技能（另含 `paper`/`law`/`research`/`sift`/`llm-eval`）外，新增 22 个从四大主流 AI 工作平台移植并适配的领域技能——`humanizer`（去 AI 味/可读性）、`prompt-engineering`（提示词工程）、`pdf`（PDF 读取/搜索/扫描件阅读）、`translation`（法律/医学翻译与术语一致性）、`questionnaire`（问卷/深访/原声打标/定量分析）、`content-rewrite`（多平台内容改写分发）、`html`（单页 HTML 开发）、`paper-reviewer`（学术论文审稿）、`review-agent`（代码评审）、`paper-rebuttal`（审稿意见 rebuttal 回复）、`research-lineage-map`（研究谱系演进图）、`marketing-plan`（营销策划方案）、`reference-audit`（参考文献审计）、`paper-close-reading`（论文精读）、`khazix-writer`（公众号长文写作）、`newmedia-writing`（小红书/公众号/短视频新媒体写作）、`marketing-material-review`（营销素材审核）、`patent-drafting`（专利申请文件撰写）、`sentiment-tracker`（舆情追踪与溯源）、`journal-format`（学术论文 DOCX 格式排版）、`research-proposal`（学术立项书/基金申请撰写）、`industry-analysis`（行业深度研究）。**结构重组（6.2.0）**：25 个内容/学术/法律/AI 类分支技能已物理归入 5 个主 Skill 子目录（`research-intelligence` 7 个 / `academic-publishing` 7 个 / `content-writing` 5 个 / `legal-ip` 4 个 / `ai-tooling` 2 个），7 个格式分支（`docx`/`xlsx`/`ppt`/`svg`/`html`/`pdf`/`data`）保持顶层直连；`list_skills` 只暴露 12 个可见技能，分支由主 Skill 路由后按原 id 加载（物理路径经 `WorkSkillService.skillPath()` 映射）。
 - **本地解析引擎**：`.docx/.xlsx/.pptx/.pdf` 全部在设备本地抽取文本，不依赖多模态解析 API、不消耗配额。

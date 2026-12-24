@@ -332,3 +332,18 @@ export function arrayBufferToBase64(buf: ArrayBuffer): string {
   }
   return b64Decoder.decodeToString(u16);
 }
+
+// base64 解码(用于把历史/插件留存的 data URL 重新上传 Files API)。
+// 返回独立 ArrayBuffer; 解码失败或不是 data URL 返回 null, 调用方保留 base64 兜底。
+export function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer | null {
+  let comma: number = dataUrl.indexOf(';base64,');
+  if (comma < 0) {
+    return null;
+  }
+  try {
+    let bytes: Uint8Array = new util.Base64Helper().decodeSync(dataUrl.substring(comma + 8));
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  } catch (e) {
+    return null;
+  }
+}
