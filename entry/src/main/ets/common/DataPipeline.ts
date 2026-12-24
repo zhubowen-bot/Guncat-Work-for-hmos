@@ -322,7 +322,7 @@ export class DataPipeline {
   static applySteps(table: DpTable, stepsJson: string, maxSteps: number): string[] {
     let trimmed: string = stepsJson.trim();
     if (trimmed === '') {
-      throw new Error('缺少 steps(转换步骤 JSON 数组), 语法见 load_skill("data")');
+      throw new Error('缺少 steps(转换步骤 JSON 数组)。该工具为旧版兼容；新数据任务请改用 run_python 或 data-analysis 技能');
     }
     let parsed: Object | null = null;
     try {

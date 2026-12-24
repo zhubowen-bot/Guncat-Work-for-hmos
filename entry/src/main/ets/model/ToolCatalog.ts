@@ -62,7 +62,8 @@ export const TOOL_CATALOG: ToolCatalogGroup[] = [
     new ToolCatalogItem('edit_xlsx', '修改 Excel 工作簿'),
     new ToolCatalogItem('write_pptx', '生成演示文稿'),
     new ToolCatalogItem('read_ppt', '读取演示文稿'),
-    new ToolCatalogItem('edit_ppt', '修改演示文稿')
+    new ToolCatalogItem('edit_ppt', '修改演示文稿'),
+    new ToolCatalogItem('select_artifacts', '选择最终展示的产物')
   ]),
   new ToolCatalogGroup('联网与上下文', 'web', [
     new ToolCatalogItem('local_web_search', '设备内联网搜索'),
@@ -83,7 +84,8 @@ export const TOOL_CATALOG: ToolCatalogGroup[] = [
   ]),
   new ToolCatalogGroup('技能', 'skill', [
     new ToolCatalogItem('list_skills', '查看可用技能'),
-    new ToolCatalogItem('load_skill', '加载技能说明')
+    new ToolCatalogItem('load_skill', '加载技能说明'),
+    new ToolCatalogItem('extract_skill_assets', '释放技能脚本与模板')
   ])
 ];
 

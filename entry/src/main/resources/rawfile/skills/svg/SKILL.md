@@ -1,6 +1,15 @@
 ---
 name: svg
-description: 需要生成图片时加载——图标、徽标、示意图、流程图、架构图、信息图、插画、装饰图形，或任务要求"画图/生图/出图/配图"而工作区没有现成素材。任何 write_svg 任务开始前先加载：SVG 绘制规范、预览迭代工作流、可直接套用的配方。
+description: 需要生成图片时加载——图标、徽标、示意图、流程图、架构图、信息图、插画、装饰图形，或任务要求"画图/生图/出图/配图"而工作区没有现成素材。加载后使用 SVG 绘制规范、预览迭代工作流与可直接套用的配方。
+metadata:
+  guncat:
+    title: SVG 矢量绘图（生图）
+    category: design
+    interactive: true
+    resources:
+      reference/svg-craft.md: "绘制规范：视框/网格/path 优先/文字风险/配色纪律"
+      reference/svg-recipes.md: "可套用模板：描边图标/流程图/架构图/信息图卡片/柱状对比/时间轴/封面装饰"
+      reference/infographic-blueprints.md: "常见信息图蓝图：对比/流程/时间线/架构/KPI 卡/机制因果"
 ---
 
 # SVG 矢量绘图（生图）

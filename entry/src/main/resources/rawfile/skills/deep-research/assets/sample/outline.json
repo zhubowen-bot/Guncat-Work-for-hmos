@@ -1,0 +1,104 @@
+{
+  "_note": "样例数据为虚构演示（产品、机构、数字与 URL 均非真实），只用于展示 outline.json 的结构与校验命令，不得作为事实引用。",
+  "schema_version": "1.0",
+  "topic": "AI 编程助手团队选型（虚构样例）",
+  "research_question": "面向 20-200 人研发团队，2026 年主流 AI 编程助手在能力、定价与集成上的关键差异是什么？",
+  "as_of": "2026-12-24",
+  "scope": {
+    "geography": "中国",
+    "time_window": "2026-01 至 2026-12",
+    "audience": "研发负责人与采购",
+    "language": "zh-CN"
+  },
+  "output": {
+    "format": "markdown",
+    "path": "research_outline/ai-coding-assistants/report.md"
+  },
+  "items": [
+    {
+      "id": "xingtu-code",
+      "name": "星图 Code",
+      "category": "IDE 原生助手",
+      "description": "虚构样例：以跨文件重构见长的 IDE 插件",
+      "must_cover": true
+    },
+    {
+      "id": "beichen-ide",
+      "name": "北辰 IDE",
+      "category": "AI 原生 IDE",
+      "description": "虚构样例：以团队知识库与私有化部署为主的 IDE",
+      "must_cover": true
+    }
+  ],
+  "fields": [
+    {
+      "name": "positioning",
+      "label": "产品定位",
+      "category": "基本信息",
+      "description": "一句话定位与主要差异化",
+      "required": true,
+      "detail_level": "brief"
+    },
+    {
+      "name": "target_users",
+      "label": "目标用户与场景",
+      "category": "基本信息",
+      "description": "主要客群、团队规模与典型使用场景",
+      "required": true,
+      "detail_level": "standard"
+    },
+    {
+      "name": "core_capabilities",
+      "label": "核心能力",
+      "category": "能力评估",
+      "description": "代码生成、重构、测试、Agent 能力与限制",
+      "required": true,
+      "detail_level": "detailed"
+    },
+    {
+      "name": "pricing",
+      "label": "定价与商业模式",
+      "category": "商业信息",
+      "description": "计费单位、档位、是否有私有化",
+      "required": true,
+      "detail_level": "standard"
+    },
+    {
+      "name": "recent_release",
+      "label": "最新版本与发布时间",
+      "category": "时效性",
+      "description": "以官方发布记录为准的最新版本、日期与关键更新",
+      "required": true,
+      "detail_level": "brief"
+    },
+    {
+      "name": "ecosystem",
+      "label": "集成与生态",
+      "category": "商业信息",
+      "description": "IDE/仓库/IM 集成、插件市场与开放接口",
+      "required": false,
+      "detail_level": "brief"
+    },
+    {
+      "name": "limitations",
+      "label": "已知限制与争议",
+      "category": "风险",
+      "description": "公开披露的限制、用户批评或争议",
+      "required": false,
+      "detail_level": "standard"
+    },
+    {
+      "name": "market_share",
+      "label": "市场份额",
+      "category": "市场",
+      "description": "若有可核验的第三方份额估算；没有则列入 uncertain",
+      "required": false,
+      "detail_level": "brief"
+    }
+  ],
+  "execution": {
+    "output_dir": "results",
+    "batch_size": 2,
+    "items_per_agent": 1
+  }
+}

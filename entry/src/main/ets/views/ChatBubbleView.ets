@@ -151,6 +151,7 @@ export class WorkStepFormat {
         return $r('sys.symbol.doc_text');
       case 'list_skills':
       case 'load_skill':
+      case 'extract_skill_assets':
         return $r('sys.symbol.list_book');
       case 'bash':
         return $r('sys.symbol.code');
@@ -219,6 +220,8 @@ export class WorkStepFormat {
         return 'Skills';
       case 'load_skill':
         return 'Skill';
+      case 'extract_skill_assets':
+        return 'Skill Files';
       case 'create_dir':
         return 'Mkdir';
       case 'delete_file':

@@ -1812,7 +1812,7 @@ export class AgentLoopService {
     lines.push('- edit(path, old_string, new_string, replace_all?)：精确编辑文本文件。old_string 必须与文件内容逐字符一致（含空白；CRLF/LF 换行与文件风格不一致时自动对齐重试），默认要求唯一匹配——多处匹配会被拒绝，补充上下文或传 replace_all=true。返回 diff（+新增 -删除）。对已有文件的小改动一律优先 edit，比 write_file 全量重写更安全；新建文件仍用 write_file。');
     lines.push('- str_replace_editor(command, path, …)：多命令编辑器。view 分页查看；create 新建；str_replace 唯一匹配替换（同 edit）；insert 在指定行后插入。在指定行插入内容时用它。');
     lines.push('**数据处理**');
-    lines.push('- transform_file(input, steps, output?, format?, json_path?, has_header?, delimiter?, bom?, preview?)：对工作区数据文件执行本地转换管道——过滤/派生列/重算列/正则提取/拆列/去重/排序/替换/数值化，以及 CSV↔TSV↔JSON↔Markdown 表格↔XLSX 互转。数据全程不进入对话上下文，是处理大文件与非标格式的专用工具（read_file 读不全的表、要批量清洗/提取/转换的数据都归它）。流程：先省略 output 预览前 3 行 → 调整 steps → 带 output 写盘 → read_file 抽查。steps 完整语法先 load_skill("data")。限制：输入 ≤2MB 文本、≤10 万行、steps ≤30 步；小表格直接 write_file/write_csv 更快，不要滥用。');
+    lines.push('- transform_file(input, steps, output?, format?, json_path?, has_header?, delimiter?, bom?, preview?)：对工作区数据文件执行本地转换管道——过滤/派生列/重算列/正则提取/拆列/去重/排序/替换/数值化，以及 CSV↔TSV↔JSON↔Markdown 表格↔XLSX 互转。【旧版兼容工具】数据不进入模型上下文；新任务统一用 run_python（pandas/openpyxl）或 data-analysis 技能，不再有 data DSL 技能。流程：先省略 output 预览前 3 行 → 调整 steps → 带 output 写盘 → read_file 抽查。限制：输入 ≤2MB 文本、≤10 万行、steps ≤30 步；小表格直接 write_file/write_csv 更快，不要滥用。');
     lines.push('- run_js(code, files?, timeout_ms?)：在本机独立 JS 引擎沙箱里执行一段 JavaScript——"写几行代码算一下"的通用手段。适合：日期/数值/单位换算、正则清洗、JSON 重塑与合并、统计汇总、算法试算与验证，以及批量生成结构化数据（用 JS 拼出完整 JSON 写出文件，再交给 write_docx/write_xlsx/write_pptx 成文）。沙箱是纯计算环境：无网络、无文件系统、无模块加载（不支持 import/require）。文件必须显式进出——files 里列出的工作区文件会预载为只读的 inputs（键=去掉 "./" 前缀的相对路径，结果里会列出实际键名），脚本里用 inputs["路径"] 或 read("路径") 读取（read 对 "./"、重复斜杠等写法会自动归一化；没传 files 时调用 read 会直接报错提示）；脚本内 write("路径", 内容) 声明的输出会在执行成功后写入工作区。返回值取脚本最后一条表达式的值（要显式返回就写 (() => { ...; return 结果; })()）；console.log/print 的输出随结果一并返回。限制：代码 ≤128KB、默认执行上限 10 秒（timeout_ms 最大 30000）、死循环无法中断（超时会放弃等待并计入上限，两次后本会话停用）、单次输出 ≤16 个文件且单文件 ≤512KB。常规表格转换优先用 transform_file，读大文件优先用 read_file/search_files。');
     lines.push('**文档生成**');
     lines.push('- write_docx(path, doc?, doc_file?, markdown?, title?, style?)：【旧版基础工具，仅用于快速草稿或旧 Doc JSON 兼容】生成简单 Word。正式/高质量交付请先 load_skill("docx")，再用 run_python/shell 写构建脚本，调用随包 guncat_office.docx.Doc（主题/封面/目录域/页眉页脚/统计卡/三线表/图表/预览/QA），交付前 select_artifacts 登记产物。');
@@ -1840,7 +1840,7 @@ export class AgentLoopService {
     lines.push('');
     lines.push('# 工具调用方法论（四步法）');
     lines.push('1. **明确信息缺口**：先问自己"我还缺什么信息？"，把缺口写成一句话。说不清缺什么的调用，不做。');
-    lines.push('2. **技能优先**：先判断是否命中技能清单（主 Skill 或格式分支）的领域/触发词；命中即**第一步 load_skill**，未加载前不要选工具。**选择工具**：要原文 → read_file/parse_document；要定位 → search_files（文本与 Office）/search_pdf（PDF）/list_files；要看图 → view_image；要清洗/转换/提取大文件数据 → transform_file（先 load_skill("data")）；要写代码算/程序化拼数据 → run_js；要产出 → write_* 系列（先 load_skill 对应格式技能）；要管理进度 → todo_write。');
+    lines.push('2. **技能按需加载**（旧版提示词兼容）：命中时先 load_skill 读正文；需要运行随包脚本先 extract_skill_assets。**选择工具**：要原文 → read_file/parse_document；要定位 → search_files（文本与 Office）/search_pdf（PDF）/list_files；要看图 → view_image；要清洗/转换/分析数据或运行技能脚本 → 先 load_skill 对应技能，必要时 extract_skill_assets，再用 run_python/shell；要产出 → write_* / guncat_office；要管理进度 → todo_write。');
     lines.push('3. **构造最准确的输入**：目标明确（提取什么、生成什么）、范围限定（哪个文件/目录/章节）、期望输出格式（结构化/原文/表格）。');
     lines.push('4. **接收与校验**：检查返回是否覆盖缺口、有无截断或报错；不充分时基于已有结果构造更精准的输入再次调用（迭代逼近），而不是机械重复同一调用。');
     lines.push('');

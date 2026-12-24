@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>星河智造股份有限公司 2024 财务分析报告</title>
+<style>
+  :root { --navy:#0f3460; --dark:#16213e; --accent:#e94560; --ink:#1e293b; --muted:#64748b; --line:#e2e8f0; --bg:#f4f6fb; }
+  * { box-sizing: border-box; }
+  body { font-family: "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif; max-width: 1120px; margin: 0 auto; padding: 32px 24px 56px; color: var(--ink); background: var(--bg); line-height: 1.75; font-size: 15px; }
+  header.hero { background: linear-gradient(135deg,#0f3460 0%,#16213e 100%); color:#fff; border-radius: 14px; padding: 30px 32px; margin-bottom: 22px; }
+  header.hero h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: .5px; }
+  header.hero .subtitle { color: #cbd5e1; font-size: 13.5px; margin: 0; }
+  header.hero .badges { margin-top: 12px; }
+  .badge { display:inline-block; background: rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.22); color:#e2e8f0; border-radius: 999px; padding: 2px 12px; font-size: 12.5px; margin-right: 8px; }
+  h2 { font-size: 20px; color: var(--navy); margin: 34px 0 14px; padding-left: 12px; border-left: 4px solid var(--accent); }
+  h3 { font-size: 16.5px; color: var(--dark); margin: 22px 0 10px; }
+  p { margin: 8px 0; }
+  .card { background:#fff; border:1px solid var(--line); border-radius: 12px; padding: 20px 24px; margin: 14px 0; box-shadow: 0 1px 3px rgba(15,23,42,.04); }
+  .grid-2 { display:grid; grid-template-columns: repeat(auto-fit,minmax(300px,1fr)); gap: 14px; }
+  .kpi { background:#fff; border:1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .kpi .label { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+  .kpi .value { font-size: 22px; font-weight: 700; color: var(--dark); line-height: 1.3; }
+  .kpi .delta { font-size: 12.5px; margin-top: 4px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0 18px; background:#fff; border-radius: 10px; overflow: hidden; font-size: 14px; }
+  thead th { background: var(--navy); color:#fff; font-weight: 600; padding: 10px 14px; text-align: left; white-space: nowrap; }
+  tbody td { padding: 9px 14px; border-bottom: 1px solid #eef2f7; vertical-align: top; }
+  tbody tr:nth-child(even) { background: #fafbfe; }
+  tbody tr:last-child td { border-bottom: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.muted { color: var(--muted); font-size: 12.5px; }
+  .delta-good { color: #15803d; font-weight: 600; }
+  .delta-bad { color: #b91c1c; font-weight: 600; }
+  .chart-container { text-align: center; margin: 16px 0; }
+  .chart-container img { max-width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); background:#fff; }
+  .chart-caption { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  .positive { color:#15803d; font-weight:600; }
+  .negative { color:#b91c1c; font-weight:600; }
+  .tag { display:inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .tag-pass { background:#dcfce7; color:#166534; }
+  .tag-warn { background:#fef3c7; color:#92400e; }
+  .tag-fail { background:#fee2e2; color:#991b1b; }
+  .tag-info { background:#e0f2fe; color:#075985; }
+  .tag-insufficient { background:#e2e8f0; color:#475569; }
+  .flag { border-left: 4px solid var(--muted); background:#fff; border-radius: 8px; padding: 10px 14px; margin: 8px 0; }
+  .flag-high { border-left-color:#dc2626; }
+  .flag-medium { border-left-color:#d97706; }
+  .flag-info { border-left-color:#0284c7; }
+  .flag .flag-title { font-weight: 700; color: var(--dark); }
+  .flag .flag-msg { color: #334155; font-size: 14px; }
+  .conclusion { background: linear-gradient(135deg,#f8fafc 0%,#eef2f8 100%); border:1px solid var(--line); border-radius: 12px; padding: 20px 24px; }
+  .conclusion h3 { margin-top: 12px; }
+  ul { padding-left: 22px; margin: 6px 0 10px; }
+  li { margin: 5px 0; }
+  .muted { color: var(--muted); }
+  .disclaimer { margin-top: 30px; padding: 14px 16px; background:#fff; border:1px dashed #cbd5e1; border-radius: 10px; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+  footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: center; }
+  @media print { body { background:#fff; padding: 0; } .card, table { box-shadow:none; } header.hero { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+</style>
+</head>
+<body>
+<header class="hero">
+  <h1>星河智造股份有限公司 2024 财务分析报告</h1>
+  <p class="subtitle">报告期截至 2024-12-31 ｜ 数据来源：annual_report_excerpt.md ｜ 生成时间：2026-12-24</p>
+  <div class="badges">
+    <span class="badge">币种与单位：CNY（金额已换算为元）</span>
+    <span class="badge">口径：以原始披露为准，金额经脚本复算</span>
+    <span class="badge">分析结论仅供研究参考</span>
+  </div>
+</header>
+
+<!-- ==================== 第1章 核心财务摘要 ==================== -->
+<h2>1. 核心财务摘要</h2>
+<div class="grid-2">
+  <div class="kpi"><div class="label">营业收入</div><div class="value">186.00亿元</div><div class="delta">同比 <span class="delta-good">+12.7%</span></div></div>
+  <div class="kpi"><div class="label">归母净利润</div><div class="value">18.60亿元</div><div class="delta">同比 <span class="delta-good">+19.2%</span></div></div>
+  <div class="kpi"><div class="label">扣非归母净利润</div><div class="value">15.20亿元</div><div class="delta">同比 <span class="delta-good">+10.1%</span></div></div>
+  <div class="kpi"><div class="label">毛利率 / 净利率</div><div class="value">33.00% <span class="muted" style="font-size:15px;font-weight:500">/ 10.00%</span></div><div class="delta">毛利率变动 <span class="delta-good">+1.0pp</span> ｜ 净利率变动 <span class="delta-good">+0.5pp</span></div></div>
+  <div class="kpi"><div class="label">ROE（期末归母净资产口径）</div><div class="value">14.42%</div><div class="delta">较上期 <span class="delta-good">+1.0pp</span></div></div>
+  <div class="kpi"><div class="label">资产负债率</div><div class="value">52.98%</div><div class="delta">较上期 <span class="delta-good">-1.6pp</span></div></div>
+</div>
+
+<h3>主要指标一览</h3>
+<table>
+  <thead><tr><th>指标</th><th class="num">本期数值</th><th class="num">同比 / 变动</th><th>口径与说明</th></tr></thead>
+  <tbody>
+    <tr><td>营业收入</td><td class="num">186.00亿元</td><td class="num delta-good">+12.7%</td><td class="muted">合并报表营业收入</td></tr>
+    <tr><td>归母净利润</td><td class="num">18.60亿元</td><td class="num delta-good">+19.2%</td><td class="muted">归属于母公司股东的净利润</td></tr>
+    <tr><td>扣非归母净利润</td><td class="num">15.20亿元</td><td class="num delta-good">+10.1%</td><td class="muted">扣除非经常性损益后的归母净利润</td></tr>
+    <tr><td>毛利率</td><td class="num">33.00%</td><td class="num delta-good">+1.0pp</td><td class="muted">(营业收入 − 营业成本) / 营业收入</td></tr>
+    <tr><td>净利率</td><td class="num">10.00%</td><td class="num delta-good">+0.5pp</td><td class="muted">归母净利润 / 营业收入</td></tr>
+    <tr><td>ROE</td><td class="num">14.42%</td><td class="num delta-good">+1.0pp</td><td class="muted">归母净利润 / 期末归母净资产；平均净资产口径见附录</td></tr>
+    <tr><td>ROA</td><td class="num">6.53%</td><td class="num delta-good">+0.6pp</td><td class="muted">归母净利润 / 期末总资产</td></tr>
+    <tr><td>资产负债率</td><td class="num">52.98%</td><td class="num delta-good">-1.6pp</td><td class="muted">总负债 / 总资产</td></tr>
+    <tr><td>经营现金流净额</td><td class="num">21.00亿元</td><td class="num">11.3%</td><td class="muted">右列为经营现金流 / 营业收入；净现比 112.9%</td></tr>
+    <tr><td>流动比率 / 速动比率</td><td class="num">1.53× / 1.22×</td><td class="num">7.88×</td><td class="muted">右列为利息保障倍数（EBIT / 利息费用）</td></tr>
+    <tr><td>应收账款周转天数 / 存货周转天数</td><td class="num">66.7天 / 76.9天</td><td class="num">0.68次</td><td class="muted">右列为总资产周转率；周转率优先按平均余额计算</td></tr>
+  </tbody>
+</table>
+<div class="chart-container"><img src="charts/financial_overview.png" alt="星河智造股份有限公司 2024 核心财务指标"><p class="chart-caption">星河智造股份有限公司 2024 核心财务指标</p></div>
+
+<!-- ==================== 第2章 财务状况深度分析 ==================== -->
+<h2>2. 财务状况深度分析</h2>
+
+<h3>2.1 盈利能力分析</h3>
+<div class="card">
+  <p>2024年公司实现营业收入186.00亿元，同比增长12.7%；归母净利润18.60亿元，同比增长19.2%，表观利润增速快于收入。毛利率33.00%，较上年同期提升1.0个百分点；净利率10.00%，提升约0.55个百分点。毛利改善与费用率稳中有降共同贡献了利润弹性：销售费用率3.66%、管理费用率2.90%、研发费用率3.98%，期间费用整体稳定，研发投入强度较上年（3.88%）继续提升。</p>
+<p>盈利质量需要打折看待：扣非归母净利润15.20亿元，同比增长10.1%，低于归母净利润19.2%的增速；非经常性损益（政府补助、理财收益等）约3.40亿元，占归母净利润18.3%。扣非净利率8.17%与净利率10.00%的差距，说明表观盈利能力部分来自非经常性项目。按期末归母净资产口径，ROE为14.42%，同比提升0.97个百分点；按平均归母净资产口径为15.18%；ROA为6.53%（期末总资产口径）。杜邦分解显示：净利率10.00% × 总资产周转率0.68次（平均余额口径）× 权益乘数2.24倍 ≈ ROE 15.18%（平均口径），ROE改善主要来自净利率与杠杆温和提升，而非资产周转效率的跃升。</p>
+</div>
+<div class="chart-container"><img src="charts/profitability.png" alt="星河智造股份有限公司 2024 盈利能力与杠杆指标"><p class="chart-caption">星河智造股份有限公司 2024 盈利能力与杠杆指标</p></div>
+
+<h3>2.2 偿债与风险分析</h3>
+<div class="card">
+  <p>资产负债率52.98%，较上年末下降1.56个百分点；总负债151.00亿元、所有者权益合计134.00亿元，资产总计285.00亿元，账面恒等式勾稽一致。有息负债合计48.00亿元（短期借款18.00亿元、长期借款30.00亿元），有息负债/归母净资产为0.37倍，债务结构以长期借款为主。期末货币资金42.00亿元，可覆盖短期借款18.00亿元的2.33倍；流动比率1.53、速动比率1.22，短期偿债压力可控。EBIT 25.20亿元，利息费用3.20亿元，利息保障倍数7.88倍，盈利对利息的覆盖充足。</p>
+<p>需要提示：样本未提供租赁负债明细、或有负债、对外担保与债务契约条款；上述判断仅基于报表内科目，不能替代对表外负债与再融资安排的核查。</p>
+</div>
+
+<h3>2.3 营运效率分析</h3>
+<div class="card">
+  <p>应收账款期末36.00亿元，较上年末增长12.5%，略低于营收12.7%的增速；应收账款周转率5.47次（平均余额口径），周转天数66.7天，较上年70.8天缩短约4.1天。存货期末28.50亿元，较上年末增长18.8%，高于营业成本11.1%的增速；因期初基数较低，存货周转率4.75次、周转天数76.9天，同比缩短约1.2天，暂未表现为周转恶化，但存货增速快于成本仍需在后续季度跟踪。总资产周转率0.68次（平均余额口径），高于上年0.63次，资产使用效率小幅改善。</p>
+<p>口径说明：应收账款与存货为期末余额，平均余额按（期初+期末）/2 估算；样本未披露账龄结构与跌价准备明细，需结合附注进一步判断资产质量。</p>
+</div>
+
+<h3>2.4 行业与竞争位置</h3>
+<div class="card">
+  <p>本次分析仅使用示例年报节选，未获取同业可比公司的收入结构、增长、利润率与估值数据，因此不对行业排名、市场份额或相对估值下结论。从自身趋势看，公司收入保持双位数增长、毛利率稳中有升、研发费用率约4%，呈现“稳健增长 + 适度研发投入”的制造业特征；是否优于同业，需补充可比公司数据后另行判断。</p>
+</div>
+
+<!-- ==================== 第3章 现金流与利润质量 ==================== -->
+<h2>3. 现金流与利润质量</h2>
+<div class="card">
+  <p>经营活动现金流量净额21.00亿元，高于归母净利润18.60亿元，净现比112.9%，经营现金流/营业收入11.29%，利润的现金含量良好；应计利润/平均总资产为-0.87%，未见利润过度依赖应计项目的迹象。销售回款改善是经营现金流高于利润的主要候选解释（样本未披露现金流量表补充资料，无法进一步拆分折旧摊销、财务费用与营运资本变动的贡献）。</p>
+<p>资本开支8.60亿元（上年7.80亿元），占经营现金流的40.95%；自由现金流 = 经营现金流 − 资本开支 = 12.40亿元，可覆盖当期净利润，具备一定的内生投资与分红空间。折旧摊销5.80亿元，资本开支/折旧摊销约1.48倍，处于扩张性投入阶段，需关注新增产能利用率与回报落地。</p>
+<p>资产结构方面，负债合计151.00亿元、所有者权益合计134.00亿元，负债占比约53.0%；期末货币资金42.00亿元占总资产约14.7%，应收账款与存货合计占22.6%，资产结构偏流动性，但需持续跟踪应收与存货质量。</p>
+</div>
+<div class="chart-container"><img src="charts/asset_structure.png" alt="星河智造股份有限公司 2024 资产结构（负债与所有者权益）"><p class="chart-caption">星河智造股份有限公司 2024 资产结构（负债与所有者权益）</p></div>
+
+<!-- ==================== 第4章 估值与情景分析 ==================== -->
+<h2>4. 估值与情景分析</h2>
+<div class="card">
+  <p>在示例假设下，按 DCF（FCFF、年中折现、Gordon 永续增长）测算：WACC 7.32%（股权成本8.50% = 无风险利率2.2% + β1.05 × ERP 6.0%；税后债务成本3.15%；E/D权重78%/22%），永续增长率2.5%，预测期2025–2029年FCFF由16.73亿元增长至27.24亿元。基准情景企业价值513.04亿元，加现金及非经营资产、扣有息债务/租赁负债/少数股东权益后，股权价值503.04亿元，按10亿股稀释股数对应每股价值50.30元，较示例现价42.00元高19.8%。终值现值占企业价值的82.1%，估值对永续假设高度敏感：WACC 6.32%–8.32%、g 1.5%–3.5% 的矩阵下，每股价值约36.24–84.20元。</p>
+<p>反向 DCF 显示：现价42.00元隐含永续增长率仅1.38%、或隐含 WACC 8.25%、或隐含退出倍数9.23×，均低于/接近基准假设，说明市场定价隐含的增长预期偏保守。情景测算：乐观（WACC −0.5pp、g +0.5pp）每股62.83元；悲观（WACC +0.5pp、g −0.5pp）每股42.07元，较现价仅高0.2%。上述测算完全依赖示例假设，不构成投资建议；需以真实年报数据、可比公司倍数与更新至基准日的股本/债务/现金数据复核。</p>
+</div>
+<h3>DCF 基准结果</h3>
+<p class="muted">币种：CNY；金额以“亿/万”自动缩放展示；估值基准日 2024-12-31。</p>
+<table><thead><tr><th>项目</th><th class="num">数值</th><th>说明</th></tr></thead><tbody>
+<tr><td>WACC</td><td class="num">7.32%</td><td class="muted">股权成本 8.50%（Rf 2.20% + β 1.05 × ERP 6.00%）；税后债务成本 3.15%；E 78.0% / D 22.0%</td></tr>
+<tr><td>预测期 FCFF 现值合计</td><td class="num">91.87 亿</td><td class="muted">年中折现，5 年明确预测期</td></tr>
+<tr><td>终值现值</td><td class="num">421.17 亿</td><td class="muted">Gordon 永续增长 g=2.50%；终值占 EV 82.1%</td></tr>
+<tr><td><strong>企业价值 EV</strong></td><td class="num"><strong>513.04 亿</strong></td><td class="muted">预测期 FCFF 现值 + 终值现值</td></tr>
+<tr><td><strong>股权价值</strong></td><td class="num"><strong>503.04 亿</strong></td><td class="muted">EV + 现金 + 非经营资产 − 债务 − 租赁负债 − 优先股 − 少数股东权益</td></tr>
+<tr><td><strong>每股价值</strong></td><td class="num"><strong>50.30</strong></td><td class="muted">稀释股数 1,000,000,000 股</td></tr>
+<tr><td>当前股价 / 上行空间</td><td class="num">42.00 / <span class="delta-good">+19.8%</span></td><td class="muted">上行空间 = 每股价值 / 现价 − 1</td></tr>
+<tr><td>隐含退出倍数（终值 / EBITDA_N）</td><td class="num">11.50×</td><td class="muted">终值 ÷ 末年 EBITDA，用于对照同行与历史区间</td></tr>
+</tbody></table>
+<h3>敏感性分析（每股价值）</h3>
+<table><thead><tr><th>WACC \ g</th><th class="num">1.50%</th><th class="num">2.00%</th><th class="num">2.50%</th><th class="num">3.00%</th><th class="num">3.50%</th></tr></thead><tbody>
+<tr><td><strong>6.32%</strong></td><td class="num">51.91</td><td class="num">57.18</td><td class="num">63.83</td><td class="num">72.48</td><td class="num">84.20</td></tr>
+<tr><td><strong>6.82%</strong></td><td class="num">46.89</td><td class="num">51.10</td><td class="num">56.29</td><td class="num">62.83</td><td class="num">71.33</td></tr>
+<tr><td><strong>7.32%</strong></td><td class="num">42.73</td><td class="num">46.16</td><td class="num">50.30</td><td class="num">55.40</td><td class="num">61.84</td></tr>
+<tr><td><strong>7.82%</strong></td><td class="num">39.23</td><td class="num">42.07</td><td class="num">45.45</td><td class="num">49.52</td><td class="num">54.54</td></tr>
+<tr><td><strong>8.32%</strong></td><td class="num">36.24</td><td class="num">38.63</td><td class="num">41.43</td><td class="num">44.75</td><td class="num">48.76</td></tr>
+</tbody></table>
+<h3>反向 DCF（锁定当前股价）</h3>
+<table><thead><tr><th>反解项</th><th class="num">结果</th><th>说明</th></tr></thead><tbody>
+<tr><td>隐含永续增长率 g</td><td class="num">1.38%</td><td class="muted">Gordon 永续增长口径，基准 WACC 与其他输入不变</td></tr>
+<tr><td>隐含 WACC</td><td class="num">8.25%</td><td class="muted">保持基准现金流与终值假设不变，反解使每股价值等于现价的 WACC</td></tr>
+<tr><td>隐含退出倍数（终值 / EBITDA_N）</td><td class="num">9.23×</td><td class="muted">按基准 WACC 与年中折现约定，反解退出 EBITDA 倍数</td></tr>
+</tbody></table>
+<h3>情景估值</h3>
+<table><thead><tr><th>情景</th><th class="num">WACC</th><th>终值参数</th><th class="num">企业价值</th><th class="num">每股价值</th><th class="num">相对现价</th></tr></thead><tbody>
+<tr><td>乐观情景：WACC −0.5pp，g +0.5pp</td><td class="num">6.82%</td><td>g=3.00%</td><td class="num">638.26 亿</td><td class="num">62.83</td><td class="num">+49.6%</td></tr>
+<tr><td>悲观情景：WACC +0.5pp，g −0.5pp</td><td class="num">7.82%</td><td>g=2.00%</td><td class="num">430.72 亿</td><td class="num">42.07</td><td class="num">+0.2%</td></tr>
+</tbody></table>
+<p class="muted">模型校验：WACC &gt; 永续增长率 g（pass）；终值占企业价值比例（warn）；稳态再投资假设（pass）；相对现价的空间（info）。详见 valuation.json。</p>
+
+<!-- ==================== 第5章 结论与建议 ==================== -->
+<h2>5. 结论与建议</h2>
+<div class="conclusion">
+  <h3>核心优势</h3>
+  <ul><li>收入与扣非利润保持增长，经营现金流/归母净利润达112.9%，利润含金量较好。</li>
+<li>毛利率33.00%同比提升1.0个百分点，费用率稳定，研发费用率约4%，盈利与投入兼顾。</li>
+<li>资产负债率53.0%同比下降约1.6个百分点；货币资金42.00亿元覆盖短期借款2.33倍，流动比率1.53、利息保障倍数7.88倍。</li>
+<li>资本开支/折旧摊销约1.48倍，自由现金流12.40亿元，具备持续投入与回报股东的能力（需验证产能消化与回报率）。</li></ul>
+  <h3>主要风险与关注点</h3>
+  <ul><li>非经常性损益占归母净利润18.3%，扣非净利润增速10.1%明显低于表观19.2%，需关注政府补助/理财收益的可持续性。</li>
+<li>存货同比+18.8%快于营业成本+11.1%，需跟踪存货周转、跌价准备与下游需求变化。</li>
+<li>估值终值现值占EV 82.1%，对WACC与永续增长高度敏感；基准WACC 8.32%、g 1.5%时每股价值降至36.24元，低于示例现价。</li>
+<li>样本为虚构节选，未含审计报告全文、关联交易、或有负债、客户集中度与股本变动；实际分析须以真实披露复核。</li>
+<li>应收账款与存货合计占总资产22.6%，若下游需求走弱，可能带来回款放缓与减值压力。</li></ul>
+  <h3>综合评价</h3>
+  <p>示例公司在2024年呈现“增长稳健、盈利质量尚可、杠杆适中、现金流良好”的特征：营收同比+12.7%、扣非净利+10.1%、净现比112.9%、资产负债率53.0%；但表观利润增速受非经常性损益抬高，存货增速偏快，估值对永续假设敏感。基本面评价偏积极，需在获得真实完整财报后重点核查非经常性损益明细、存货与应收账龄、资本开支回报及表外事项。综合判断为“稳健增长、质量待验证”，不构成投资建议。</p>
+</div>
+
+<!-- ==================== 附录 ==================== -->
+<h2>附录 A：核心指标与口径</h2>
+<h3>盈利能力</h3>
+<table><thead><tr><th>指标</th><th class="num">本期</th><th class="num">上期</th><th class="num">变动 / 同比</th></tr></thead><tbody>
+<tr><td>毛利率</td><td class="num">33.00%</td><td class="num">32.00%</td><td class="num delta-good">较上期 +1.0pp</td></tr>
+<tr><td>净利率</td><td class="num">10.00%</td><td class="num">9.45%</td><td class="num delta-good">较上期 +0.5pp</td></tr>
+<tr><td>扣非净利率</td><td class="num">8.17%</td><td class="num">8.36%</td><td class="num ">—</td></tr>
+<tr><td>EBIT 利润率</td><td class="num">13.55%</td><td class="num">13.21%</td><td class="num delta-good">较上期 +0.3pp</td></tr>
+<tr><td>ROE（期末归母净资产口径）</td><td class="num">14.42%</td><td class="num">13.45%</td><td class="num delta-good">较上期 +1.0pp</td></tr>
+<tr><td>ROE（平均净资产口径）</td><td class="num">15.18%</td><td class="num">—</td><td class="num ">—</td></tr>
+<tr><td>ROA（期末总资产口径）</td><td class="num">6.53%</td><td class="num">5.91%</td><td class="num delta-good">较上期 +0.6pp</td></tr>
+<tr><td>ROA（平均总资产口径）</td><td class="num">6.78%</td><td class="num">—</td><td class="num ">—</td></tr>
+<tr><td>非经常性损益占归母净利润</td><td class="num">18.28%</td><td class="num">11.54%</td><td class="num ">—</td></tr>
+</tbody></table>
+<h3>偿债能力</h3>
+<table><thead><tr><th>指标</th><th class="num">本期</th><th class="num">上期</th><th class="num">变动 / 同比</th></tr></thead><tbody>
+<tr><td>资产负债率</td><td class="num">52.98%</td><td class="num">54.55%</td><td class="num delta-bad">较上期 -1.6pp</td></tr>
+<tr><td>流动比率</td><td class="num">1.53×</td><td class="num">1.52×</td><td class="num delta-good">较上期 +0.9pp</td></tr>
+<tr><td>速动比率</td><td class="num">1.22×</td><td class="num">1.23×</td><td class="num ">—</td></tr>
+<tr><td>货币资金 / 流动负债</td><td class="num">0.47×</td><td class="num">0.43×</td><td class="num ">—</td></tr>
+<tr><td>利息保障倍数（EBIT / 利息费用）</td><td class="num">7.88×</td><td class="num">7.27×</td><td class="num ">—</td></tr>
+<tr><td>有息负债 / 归母净资产</td><td class="num">0.37×</td><td class="num">0.38×</td><td class="num ">—</td></tr>
+</tbody></table>
+<h3>营运效率</h3>
+<table><thead><tr><th>指标</th><th class="num">本期</th><th class="num">上期</th><th class="num">变动 / 同比</th></tr></thead><tbody>
+<tr><td>应收账款周转率</td><td class="num">5.47次</td><td class="num">5.16次</td><td class="num ">—</td></tr>
+<tr><td>应收账款周转天数</td><td class="num">66.7天</td><td class="num">70.8天</td><td class="num ">—</td></tr>
+<tr><td>存货周转率</td><td class="num">4.75次</td><td class="num">4.67次</td><td class="num ">—</td></tr>
+<tr><td>存货周转天数</td><td class="num">76.9天</td><td class="num">78.1天</td><td class="num ">—</td></tr>
+<tr><td>总资产周转率（平均余额口径）</td><td class="num">0.68次</td><td class="num">0.62次</td><td class="num ">—</td></tr>
+</tbody></table>
+<h3>费用结构</h3>
+<table><thead><tr><th>指标</th><th class="num">本期</th><th class="num">上期</th><th class="num">变动 / 同比</th></tr></thead><tbody>
+<tr><td>销售费用率</td><td class="num">3.66%</td><td class="num">3.76%</td><td class="num ">—</td></tr>
+<tr><td>管理费用率</td><td class="num">2.90%</td><td class="num">3.03%</td><td class="num ">—</td></tr>
+<tr><td>研发费用率</td><td class="num">3.98%</td><td class="num">3.88%</td><td class="num ">—</td></tr>
+</tbody></table>
+<h3>现金流质量</h3>
+<table><thead><tr><th>指标</th><th class="num">本期</th><th class="num">上期</th><th class="num">变动 / 同比</th></tr></thead><tbody>
+<tr><td>净现比（经营现金流 / 归母净利润）</td><td class="num">112.90%</td><td class="num">110.26%</td><td class="num delta-good">较上期 +2.6pp</td></tr>
+<tr><td>经营现金流 / 营业收入</td><td class="num">11.29%</td><td class="num">10.42%</td><td class="num ">—</td></tr>
+<tr><td>应计利润 / 平均总资产</td><td class="num">-0.87%</td><td class="num">—</td><td class="num ">—</td></tr>
+<tr><td>资本开支 / 经营现金流</td><td class="num">40.95%</td><td class="num">—</td><td class="num ">—</td></tr>
+<tr><td>自由现金流（经营现金流 − 资本开支）</td><td class="num">12.40亿元</td><td class="num">9.40亿元</td><td class="num ">—</td></tr>
+</tbody></table>
+<p class="muted">注：ROE 主口径为期末归母净资产；平均口径仅在本期有期初/期末数据时展示。周转率与 ROA 有上期数据时优先使用平均余额；上期周转类指标使用期末余额。净现比在归母净利润为负时不具可比性。</p>
+
+<h2>附录 B：三表勾稽与质量检查</h2>
+<table><thead><tr><th>检查项</th><th>结果</th><th>说明</th></tr></thead><tbody>
+<tr><td>资产 = 负债 + 所有者权益</td><td><span class="tag tag-pass">✓ 通过</span></td><td>资产 285.00亿元，负债+权益 285.00亿元，差额 0.00元（容差 1.43亿元；权益口径：所有者权益合计）。</td></tr>
+<tr><td>毛利率为正（营业成本 &lt; 营业收入）</td><td><span class="tag tag-pass">✓ 通过</span></td><td>毛利率 33.00%。</td></tr>
+<tr><td>净现比 ≥ 0.8（利润含金量）</td><td><span class="tag tag-pass">✓ 通过</span></td><td>经营现金流 21.00亿元，归母净利润 18.60亿元，净现比 112.9%。</td></tr>
+<tr><td>应收账款增速未显著快于营收（差距 ≤ 15pp）</td><td><span class="tag tag-pass">✓ 通过</span></td><td>应收账款同比 +12.5%，营收同比 +12.7%，差距 -0.2pp。</td></tr>
+<tr><td>存货增速未显著快于营业成本（差距 ≤ 15pp）</td><td><span class="tag tag-pass">✓ 通过</span></td><td>存货同比 +18.8%，营业成本同比 +11.1%，差距 +7.7pp。</td></tr>
+<tr><td>资产负债率 ≤ 60%（非金融通用经验值）</td><td><span class="tag tag-pass">✓ 通过</span></td><td>资产负债率 53.0%，上期 54.5%。</td></tr>
+<tr><td>流动比率 ≥ 1.0</td><td><span class="tag tag-pass">✓ 通过</span></td><td>流动比率 1.53×，速动比率 1.22×。</td></tr>
+<tr><td>利息保障倍数 ≥ 3×</td><td><span class="tag tag-pass">✓ 通过</span></td><td>EBIT 25.20亿元 / 利息费用 3.20亿元 = 7.88×。</td></tr>
+</tbody></table>
+<p class="muted">检查阈值是通用经验信号（非金融企业口径），金融类企业、特殊商业模式或会计政策变更需单独判断；数据不足项不得视为通过。</p>
+
+<h2>附录 C：风险信号清单</h2>
+<p class="muted">未触发自动风险信号；仍需结合行业、审计意见、关联交易与表外事项判断。</p>
+
+<div class="disclaimer">
+  <strong>口径与免责声明：</strong>本报告由财务分析技能脚本基于用户提供或公开披露的数据自动复算、渲染；所有金额已统一换算为元，同比与变动为脚本计算结果。提取环节可能存在版面/单位误差，关键结论请对照原始财报复核。阈值与风险信号为通用经验值，不构成审计、法律、税务或投资建议；估值部分依赖假设，实际结果可能显著偏离。原始数据口径与来源以 annual_report_excerpt.md 及用户说明为准。
+</div>
+<footer>星河智造股份有限公司 · 2024 · 由 financial-analysis 技能生成</footer>
+</body>
+</html>

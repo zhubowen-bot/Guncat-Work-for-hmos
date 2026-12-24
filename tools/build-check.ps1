@@ -111,6 +111,12 @@ if ($hasRootfs) {
   $here = (Get-Location).Path
   $drive = $here.Substring(0, 1).ToLower()
   $wslPath = '/mnt/' + $drive + ($here.Substring(2) -replace '\\', '/')
+  Write-Host '== 技能目录校验与目录生成物同步 =='
+  & wsl -d Ubuntu -u root -- bash -c "cd '$wslPath' && python3 tooling/skills.py check --strict && python3 tooling/skills.py build --check" 2>&1 | Select-Object -Last 6
+  if ($LASTEXITCODE -ne 0) {
+    Write-Error "技能目录校验失败或生成物过期(exit $LASTEXITCODE) —— 运行 python3 tooling/skills.py check/build 后重试"
+    exit 9
+  }
   Write-Host '== 文档相对链接检查 =='
   & wsl -d Ubuntu -u root -- bash -c "cd '$wslPath' && python3 tooling/docs-check.py --strict" 2>&1 | Select-Object -Last 4
   if ($LASTEXITCODE -ne 0) {

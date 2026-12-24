@@ -1,0 +1,120 @@
+{
+  "meta": {
+    "project": "云检 QualityAI（虚构示例）",
+    "currency": "CNY",
+    "unit": "万元",
+    "start_year": 2026,
+    "years": 3,
+    "as_of": "2026-12-24",
+    "notes": "全部数字为虚构示例假设，仅用于演示输入格式与测算口径，不构成真实预测、估值或投资建议。"
+  },
+  "market": {
+    "tolerance": 0.2,
+    "tam": {
+      "total_market_value": 3000000,
+      "segment_share": 0.08,
+      "source": "虚构示例：工业视觉质检软件行业规模（示例研究）",
+      "year": 2025,
+      "evidence": "assumption"
+    },
+    "sam": {
+      "geo_share": 0.55,
+      "served_share": 0.45,
+      "source": "团队假设：聚焦华东/华南中大型制造企业，标准化 SaaS 交付",
+      "year": 2026,
+      "evidence": "assumption"
+    },
+    "som": {
+      "share_of_sam": 0.09,
+      "bottom_up": {
+        "target_customers": 2000,
+        "penetration_rate": 0.07,
+        "annual_revenue_per_customer": 40
+      },
+      "source": "团队假设：3 年内可获得约 9% 可服务市场",
+      "year": 2028,
+      "evidence": "assumption"
+    },
+    "bottom_up_sam": {
+      "target_customers": 2000,
+      "attach_rate": 0.75,
+      "annual_revenue_per_customer": 40,
+      "source": "团队假设：2,000 家目标客户中约 75% 适配标准化产品",
+      "year": 2026,
+      "evidence": "assumption"
+    }
+  },
+  "unit_economics": {
+    "arpu_annual": 40,
+    "gross_margin": 0.72,
+    "cac": 30,
+    "annual_churn_rate": 0.1,
+    "targets": {
+      "ltv_to_cac_min": 3,
+      "cac_payback_months_max": 18
+    },
+    "notes": "示例假设：企业级 SaaS 年客单价 40 万元、毛利率 72%、年流失率 10%、单客获客成本 30 万元。"
+  },
+  "revenue": {
+    "mode": "customers",
+    "starting_customers": 10,
+    "new_customers": [
+      20,
+      45,
+      80
+    ],
+    "notes": "示例假设：期初 10 家客户，三年分别新增 20 / 45 / 80 家。"
+  },
+  "costs": {
+    "opex": {
+      "rd": [
+        320,
+        360,
+        420
+      ],
+      "sales_marketing": [
+        260,
+        320,
+        420
+      ],
+      "ga": [
+        100,
+        120,
+        150
+      ]
+    }
+  },
+  "working_capital": {
+    "receivable_days": 60,
+    "inventory_days": 0,
+    "payable_days": 30,
+    "starting_nwc": 0
+  },
+  "capex": [
+    40,
+    45,
+    50
+  ],
+  "da": [
+    20,
+    25,
+    30
+  ],
+  "tax_rate": 0.15,
+  "starting_cash": 300,
+  "minimum_cash": 400,
+  "financing": {
+    "planned_equity": [
+      200,
+      0,
+      0
+    ]
+  },
+  "sensitivity": {
+    "revenue": 0.1,
+    "gross_margin": 0.05,
+    "opex": 0.1,
+    "new_customers": 0.2,
+    "churn_pp": 0.05
+  }
+}

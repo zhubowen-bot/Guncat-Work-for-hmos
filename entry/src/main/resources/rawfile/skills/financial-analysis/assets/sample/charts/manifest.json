@@ -1,0 +1,24 @@
+{
+  "language": "zh",
+  "font": "Microsoft YaHei",
+  "charts": {
+    "financial_overview": {
+      "path": "charts/financial_overview.png",
+      "title": "星河智造股份有限公司 2024 核心财务指标",
+      "alt": "星河智造股份有限公司 2024 核心财务指标",
+      "unit": "亿元"
+    },
+    "profitability": {
+      "path": "charts/profitability.png",
+      "title": "星河智造股份有限公司 2024 盈利能力与杠杆指标",
+      "alt": "星河智造股份有限公司 2024 盈利能力与杠杆指标"
+    },
+    "asset_structure": {
+      "path": "charts/asset_structure.png",
+      "title": "星河智造股份有限公司 2024 资产结构（负债与所有者权益）",
+      "alt": "星河智造股份有限公司 2024 资产结构（负债与所有者权益）"
+    }
+  },
+  "skipped": [],
+  "warnings": []
+}

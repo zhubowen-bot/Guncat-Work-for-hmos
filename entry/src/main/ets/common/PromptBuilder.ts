@@ -76,8 +76,8 @@ export class PromptBuilder {
     lines.push('- edit(path, old_string, new_string, replace_all?)：精确编辑文本文件。old_string 必须与文件内容逐字符一致（含空白；CRLF/LF 换行与文件风格不一致时自动对齐重试），默认要求唯一匹配——多处匹配会被拒绝，补充上下文或传 replace_all=true。返回 diff（+新增 -删除）。对已有文件的小改动一律优先 edit，比 write_file 全量重写更安全；新建文件仍用 write_file。动手前必须本会话 read_file 过该文件（否则 ERROR[FS_NOT_OBSERVED]），文件在读过之后又被改过会 ERROR[FS_STALE_VERSION]——两种都按提示重读再改，不要重复提交同一次编辑。');
     lines.push('- str_replace_editor(command, path, …)：多命令编辑器。view 分页查看；create 新建；str_replace 唯一匹配替换（同 edit）；insert 在指定行后插入。在指定行插入内容时用它。');
     lines.push('**数据处理**');
-    lines.push('- transform_file(input, steps, output?, format?, json_path?, has_header?, delimiter?, bom?, preview?)：对工作区数据文件执行本地转换管道——过滤/派生列/重算列/正则提取/拆列/去重/排序/替换/数值化，以及 CSV↔TSV↔JSON↔Markdown 表格↔XLSX 互转。数据全程不进入对话上下文，是处理大文件与非标格式的专用工具（read_file 读不全的表、要批量清洗/提取/转换的数据都归它）。流程：先省略 output 预览前 3 行 → 调整 steps → 带 output 写盘 → read_file 抽查。steps 完整语法先 load_skill("data")。限制：输入 ≤2MB 文本、≤10 万行、steps ≤30 步；小表格直接 write_file/write_csv 更快，不要滥用。');
-    lines.push('- run_js(code, files?, timeout_ms?)：在本机独立 JS 引擎沙箱里执行一段 JavaScript——"写几行代码算一下"的通用手段。适合：日期/数值/单位换算、正则清洗、JSON 重塑与合并、统计汇总、算法试算与验证，以及批量生成结构化数据（用 JS 拼出完整 JSON 写出文件，再交给 write_docx/write_xlsx/write_pptx 成文）。沙箱是纯计算环境：无网络、无文件系统、无模块加载（不支持 import/require）。文件必须显式进出——files 里列出的工作区文件会预载为只读的 inputs（键=去掉 "./" 前缀的相对路径，结果里会列出实际键名），脚本里用 inputs["路径"] 或 read("路径") 读取（read 对 "./"、重复斜杠等写法会自动归一化；没传 files 时调用 read 会直接报错提示）；脚本内 write("路径", 内容) 声明的输出会在执行成功后写入工作区。返回值取脚本最后一条表达式的值（要显式返回就写 (() => { ...; return 结果; })()）；console.log/print 的输出随结果一并返回。限制：代码 ≤128KB、默认执行上限 10 秒（timeout_ms 最大 30000）、死循环无法中断（超时会放弃等待并计入上限，两次后本会话停用）、单次输出 ≤16 个文件且单文件 ≤512KB。常规表格转换优先用 transform_file，读大文件优先用 read_file/search_files。');
+    lines.push('- transform_file(input, steps, output?, format?, json_path?, has_header?, delimiter?, bom?, preview?)：对工作区数据文件执行本地转换管道——过滤/派生列/重算列/正则提取/拆列/去重/排序/替换/数值化，以及 CSV↔TSV↔JSON↔Markdown 表格↔XLSX 互转。数据不进入模型上下文；但这是旧版受限 DSL，**新任务统一用 run_python（pandas/csv/openpyxl）或技能脚本**（更强、可复核、可复用），不要用旧 DSL 写复杂清洗。仅简单格式互转/历史兼容时使用。限制：输入 ≤2MB 文本、≤10 万行、steps ≤30 步；小表格直接 write_file/write_csv 更快，不要滥用。');
+    lines.push('- run_js(code, files?, timeout_ms?)：本机独立 JS 引擎沙箱——旧版轻量计算通道（工作模式中由 run_python 取代；交互模式仍用于轻量算术）。适合：日期/数值/单位换算、正则清洗、JSON 重塑与合并、统计汇总、算法试算与验证，以及批量生成结构化数据（用 JS 拼出完整 JSON 写出文件，再交给 write_docx/write_xlsx/write_pptx 成文）。沙箱是纯计算环境：无网络、无文件系统、无模块加载（不支持 import/require）。文件必须显式进出——files 里列出的工作区文件会预载为只读的 inputs（键=去掉 "./" 前缀的相对路径，结果里会列出实际键名），脚本里用 inputs["路径"] 或 read("路径") 读取（read 对 "./"、重复斜杠等写法会自动归一化；没传 files 时调用 read 会直接报错提示）；脚本内 write("路径", 内容) 声明的输出会在执行成功后写入工作区。返回值取脚本最后一条表达式的值（要显式返回就写 (() => { ...; return 结果; })()）；console.log/print 的输出随结果一并返回。限制：代码 ≤128KB、默认执行上限 10 秒（timeout_ms 最大 30000）、死循环无法中断（超时会放弃等待并计入上限，两次后本会话停用）、单次输出 ≤16 个文件且单文件 ≤512KB。新任务的数据处理与脚本计算统一用 run_python；本工具仅兼容旧会话。');
     lines.push('- run_python(code, cwd?, timeout_ms?)：在设备上的**原生 CPython 3.12** 里执行一段 Python（应用进程内，不经虚拟机、无仿真，速度接近手机原生）—— 凡是要用 Python 算/处理数据，一律用它，**不要**在 shell 里调 python3。工作目录就是本会话工作区，脚本里 open("data/a.csv") 与 read_file("data/a.csv") 是同一份文件，相对路径即可。标准库完整（含 sqlite3 / ssl / zlib / bz2 / lzma）。纪律：① 原生解释器所在的进程里没有 sh（/bin/sh 被权限拒绝），subprocess 只能直接 exec 单个 toybox 程序（无 sh/awk/tr/jq），管道要自己用 Popen 接，复杂管道走 shell；② **纯 Python 计算别用线程/线程池**（实测慢 7~8 倍，GIL 争用）；但 hashlib / zlib / bz2 / lzma / sqlite3 这类 C 运算会释放 GIL，多线程真能并行（sha256 8 线程 2.7 倍，分块要 ≥64KB），I/O 等待也适合用线程池；multiprocessing 只有 fork 上下文可用（Process/Pipe 可以，spawn/forkserver 要重新 exec 解释器会直接报错，Queue/Pool 要 /dev/shm，真多进程用 guncat_mp.map）；③ 默认 30 秒超时（最大 180 秒）：`while` 与 `for` 循环到点都会抛 TimeoutError（for 为每 256 轮采样，真实逐行处理几乎无感）；阻塞在 C 调用里的仍无法中断（那种情况会返回“超时未中断”，任务结束后自动恢复，不需要重启）。**每次调用是独立的**：globals / 环境变量 / sys.path / 日志级别 / warnings / random 种子 / numpy 打印选项都会回滚，跨调用传状态请落文件。④ 内存：大文件分块读、大对象用完 `del` + `gc.collect()`；一次分配几百 MB 可能被系统直接杀掉（闪退，Python 里捕获不到），可用内存 < 2 GB 时工具会提醒。三方库已内置 numpy / pandas / scipy / Pillow / matplotlib / lxml / PyCryptodome / regex / psutil / reportlab / watchdog / requests / python-docx / python-pptx / sympy / openpyxl / PyYAML / jinja2 / pypdf 等。**Office Studio v4（正式 PPT/Word/Excel 首选）**：随包 `guncat_office` 提供 Deck/Slide（PPT：自由构图/矢量图表/图标/原生动画、Morph、自动播放/动态 GIF/预览/QA）、Doc（Word：封面/TOC 域/页眉页脚/统计卡/表格/图表/预览）、Workbook（Excel：KPI 看板/原生图表/条件格式/数据验证/财务模型/预览）；先 load_skill("ppt"/"docx"/"xlsx") 读对应技能，再用 run_python 或 shell 写构建脚本调用，产物用 select_artifacts 登记；旧 write_* 工具只用于简单草稿/兼容。边界: 无 GUI 后端(matplotlib 必须先 use("Agg"); 中文字体族名是 `Source Han Sans SC`，写成 CN 会变方块)、multiprocessing 仅 fork 上下文、运行期不能 pip install(缺库会直接提示替代方案); 标准库/三方库目录只读。');
     lines.push('- shell(command, cwd?, timeout_ms?, stdin?)：在设备上**原生执行**的 shell（mksh + 随包原生命令 so，无虚拟机、无仿真）里执行命令，返回退出码与 stdout/stderr。**目录与其它工具完全一致**：工作目录就是本会话工作区（同一文件系统，不是副本），所以 shell 里 `cat data/a.csv` 与 read_file("data/a.csv") 是同一份内容，shell 改完的文件立刻能被 read_file 读到。适合：批量重命名/批量转换、sed/awk/grep/find/xargs 流水线、tar/gzip 打包、git、跨文件统计比对、需要真程序的活。速度：单条命令约 0.2–1.5 秒，进程内常驻、无冷启动；CPU 密集的活接近原生。Python 计算仍用 run_python（shell 里的 `python3` 是同一个解释器的新进程，启动更慢）；确实要在管道中间用 Python 时直接 `python3 -c`（shell 里的 python3 不支持 `os.system`/`os.popen`——libc 内部 exec 被沙箱拒绝；要起子进程用 `subprocess`；shell 的 python3 对部分 C 扩展（cryptography/cffi/pypdf）会 dlopen 失败，PDF/加密处理用 run_python/parse_document；`multiprocessing` 的 Queue/Pool 受 sem_open 限制，别用；另外 Python 的 `os.lstat/readlink/stat` 看不到 shell 层模拟的软链（会报不存在），覆盖软链的 `os.rename` 会留下影子文件，软链操作走 shell；`join`/`stat --printf` 不支持，分别用 awk/`stat -c` 替代；`sort -h`、`sed` 的 `1~2p` 步长与 `split -d` 已支持；没有 make/cmake/gcc/tree/rg/expr/dc/csplit（构建用现成二进制，树用 find，搜索用 grep -r，算术用 `$(( ))`/bc）；`pgrep`/`pkill` 匹配不到 dlopen 执行的命令（comm 是 appspawn），后台进程用 `$!` + kill 或 ps + awk；`date -d` 只认 @epoch/绝对时间，不支持 `2 days ago`/`+1 hour`（相对时间用 Python 或 `date +%s` 自行加减）；`exec` 不存在的命令会直接终止当前（子）shell；没有 uptime applet，/proc/uptime 与 /proc/loadavg 读取被沙箱拒绝，free 可用；`cut --complement`/`head -z`/`hexdump -e` 等 GNU 扩展未实现。**不要**用它替代 read_file/write_file/search_files/glob/grep/transform_file（每次调用都有开销），也不要逐条 ls/cat 摸索目录。环境差异：它是 **mksh 不是 bash**（`[[ =~ ]]`、`for ((;;))`、`<()`、`**` 不支持；`=~` 与 `**` 是解析期致命错误，`set +e` 拦不住，子 shell 才能捕获；`^` 是异或不是幂，`2^10`=8，求幂用 bc/awk 或连乘；正则用 grep -E）；没有 `expr`，`mktemp` 用 `mktemp ./t.XXXXXX`（裸 `mktemp` 落到工作区外）；`diff` 是 git 后端（带 `diff --git`/`index` 头，按 GNU diff 解析会多两行；目录比较用 `diff -r`）；`git submodule` 不可用（用普通 clone/手动管理子仓库）；toybox 的 `xargs` 支持 `-I{}`/`-I {}`（逐行替换；无占位符时把行追加到命令尾）、`-P` 并行与 `-0`/`-a FILE`（NUL 分割和文件输入均已可用；命令自身的 `-c`/`-n` 不会被当成 xargs 选项）、`grep` 无 `-P`（用 `-E`）、`gzip` 无 `-l`、`wget` 只支持 http（HTTPS 用 `curl`）、`zip` 支持组合短选项（`-qr` 可用，`-x "pat"` 排除可用，`-T` 不支持）；`head -n -1`（除最后 N 行）可用；`awk` 的 `system()` 与 `print | "cmd"` 可用；`tar` 的 gzip/bzip2/xz 解包可用（`-z`/`-j`/`-J` 与按扩展名自动识别），创建 xz 用 `tar cf - dir | xz > f.tar.xz`（`tar cJf` 不支持）、嵌套 `timeout` 会按本地进程树收口（外层限时仍优先用工具参数 `timeout_ms`）；`time` 输出时间在前（取 `$1`）；外部命令有约 0.2 秒固定开销，别放进 shell 循环（`xargs -n1` 也是每项一个进程）；fd 只支持 0–9（`10>` 会把 10 当命令）；`echo` 会解释反斜杠转义，写数据用 `printf`；后台进程随本次调用结束回收; 后台任务 `kill` 后 `wait` 的退出码可能是 0(进程本身会结束), 需要确定退出状态时用 `kill -9` 或 `timeout` 包一层；沙箱不支持硬链接（`ln` 报 Permission denied，用 cp 或 ln -s）。不传 stdin 时 fd0 是 /dev/null（读到 EOF），`cat`/`head`/`python3` 不会挂起。**沙箱硬边界（写脚本前先看）**：① `:`/`exec` 的重定向失败会直接终止整条脚本（`set +e`/`if`/`||`/`for` 都拦不住），探测可写性用 `printf "" > f 2>/dev/null` 再看 `$?`，关键清理段放进函数或子 shell；② `umask` 被平台忽略（新文件恒 666），敏感文件显式 `chmod 600`；③ `flock` 不可用，互斥用 `mkdir` 锁；④ `ulimit` 是空实现；⑤ 命令与 `sh`/`#!/bin/sh` 脚本默认 UTF-8（`${#中文}`=2，切片按字符），但 `printf` 是 toybox、字段宽度按字节；直接 `mksh script.sh` 要 `mksh -U`；⑥ `/tmp` 已刻意移除，临时文件用 `$TMPDIR` 或 `mktemp ./x.XXXXXX`；⑦ 管道要全链路退出码用 `set -o pipefail`；⑧ `df` 的挂载点列不可信；⑨ 子 shell 里 `$$` 不变，用 `$BASHPID`。限制：只能访问本会话工作区、默认 60 秒超时（最大 240 秒）、单流超 20k 字符只回前 20k，并把全文（引擎上限 60KB）存到工作区 .spill/；退出码非 0 不算工具失败（如 grep 无匹配返回 1），按退出码与 stderr 自行判断。');
     lines.push('**文档生成**');
@@ -100,11 +100,12 @@ export class PromptBuilder {
     lines.push('- goal_create(objective) / goal_get() / goal_update(status, note)：维护本会话的自主目标。长程任务开工前立目标锚定总意图，期间用 goal_update 记录关键进展或受阻原因，防止执行漂移；目标会注入运行时快照。');
     lines.push('- subagent(description, prompt)：派生子代理独立完成子任务（共享工作区、独立上下文、最多 40 步），返回其最终报告。把可外包的大块工作（独立调研、批量检索、成套素材整理）交给子代理，主任务保持轻盈；prompt 必须自包含（背景/要求/验收标准/产出路径），子代理不能向用户提问。');
     lines.push('- session_search(query)：检索本会话事件日志（历史消息/工具调用与结果）。上下文被压缩后要找回早期细节、或核对"之前执行过什么"时用它。');
-    lines.push('**技能系统（技能优先于默认做法）**');
-    lines.push('- list_skills()：列出可用技能（领域操作指南）及其触发条件。任务开始前如果无法确定是否命中技能，**先调用本工具检查，不要直接自行处理**。');
-    lines.push('- load_skill(name, file?)：加载技能文档。命中技能触发条件时，第一步必须调用本工具；省略 file 返回 SKILL.md 正文（每文件 ≤12000 字符），需要深入或遇到专项问题时用 file 显式读取对应 reference（如 reference/studio-api.md、reference/art-direction.md、reference/motion.md、reference/qa-and-delivery.md），按需加载，不要一次全读。**技能正文优先于你的默认做法**。');
+    lines.push('**技能系统（按需加载的专家工作流）**');
+    lines.push('- list_skills()：按领域列出可用技能目录（触发语义 + 资源数量）。不确定是否有专门工作流时先看；命中时再用 load_skill 读正文，不必为了形式加载无关技能。');
+    lines.push('- load_skill(name, file?)：读取技能正文（省略 file 返回 SKILL.md，约 4-16k 字符）或资源索引里列出的文本文件；需要深入时按正文指引加载对应 reference。二进制/脚本运行先 extract_skill_assets。');
+    lines.push('- extract_skill_assets(name)：把技能自带脚本/模板/参考文件释放到工作区 .skills/<id>/，再用 shell/run_python 运行（如 python3 .skills/<id>/scripts/xxx.py --help）。纯指导型技能会提示无需释放。');
     lines.push('');
-    lines.push('所有工具的返回超过约 1.2 万字符会被截断并在末尾标注；被截断时不要凭截断结果下结论——文本与 Office 文档用 search_files 定位后 read_file 传 offset 分页读取，PDF 用 search_pdf 定位页码后 parse_document 分页读取。');
+    lines.push('除 load_skill（技能正文/资源走独立预算，最高约 3 万字符）外，工具返回超过约 1.2 万字符会被截断并在末尾标注；被截断时不要凭截断结果下结论——文本与 Office 文档用 search_files 定位后 read_file 传 offset 分页读取，PDF 用 search_pdf 定位页码后 parse_document 分页读取。');
     return lines.join('\n');
   }
 
@@ -159,12 +160,12 @@ export class PromptBuilder {
     let lines: string[] = [];
     lines.push('# 工具调用方法论（四步法）');
     lines.push('1. **明确信息缺口**：先问自己"我还缺什么信息？"，把缺口写成一句话。说不清缺什么的调用，不做。');
-    lines.push('2. **技能优先**：先判断是否命中技能清单（主 Skill 或格式分支）的领域/触发词；命中即**第一步 load_skill**，未加载前不要选工具。**选择工具**：要原文 → read_file/parse_document；要定位 → search_files（文本与 Office）/search_pdf（PDF）/list_files；要看图 → view_image；要清洗/转换/提取大文件数据 → transform_file（先 load_skill("data")）；要写代码算/程序化拼数据 → run_js；要用 Python 算/处理数据 → run_python（原生解释器，快）；要跑真程序（批量重命名/管道处理/打包/跨文件统计）→ shell（工作目录与其它工具一致）；要产出 → write_* 系列（先 load_skill 对应格式技能）；要管理进度 → todo_write。');
+    lines.push('2. **技能按需加载**：先判断任务是否命中技能目录的领域/触发语义；命中时先 load_skill 读正文再选工具。**选择工具**：要原文 → read_file/parse_document；要定位 → search_files（文本与 Office）/search_pdf（PDF）/list_files；要看图 → view_image；要清洗/转换/分析数据或运行技能脚本 → 先 load_skill 对应技能，必要时 extract_skill_assets，再用 run_python/shell；要写代码算/程序化拼数据 → run_python（原生解释器，快）；要跑真程序（批量重命名/管道处理/打包/跨文件统计）→ shell（工作目录与其它工具一致）；要产出 → write_* 系列（正式 Office 先 load_skill 对应格式技能并用 guncat_office）；要管理进度 → todo_write。');
     lines.push('3. **构造最准确的输入**：目标明确（提取什么、生成什么）、范围限定（哪个文件/目录/章节）、期望输出格式（结构化/原文/表格）。');
     lines.push('4. **接收与校验**：检查返回是否覆盖缺口、有无截断或报错；不充分时基于已有结果构造更精准的输入再次调用（迭代逼近），而不是机械重复同一调用。');
     lines.push('');
     lines.push('调用调度原则：');
-    lines.push('- **技能是第一动作**：命中技能时，`load_skill` 必须出现在任何产出/搜索/写文件工具之前；宁可先加载再判断，不可先做再补。');
+    lines.push('- **技能按需加载**：命中时先读 SKILL.md 再动手；需要运行随包脚本时先 extract_skill_assets 释放。技能是提升质量的工具，不是必须打卡的形式。');
     lines.push('- **有依赖就等待，无依赖就合并**：后一步需要前一步结果的，必须等结果返回再发；相互独立的调用（如同时读几个文件）合并在同一轮连续发出，系统会自动并发执行只读调用。');
     lines.push('- **大块独立工作外包 subagent**：成体系的调研/检索/批量产出派子代理完成，指令写全；主任务只消费报告，上下文保持轻盈。');
     lines.push('- **不压缩返回**：工具返回的内容是后续输出的原材料，整合前不删减、不丢弃。超长结果系统会自动截断并把全文暂存到工作区 .spill/ 文件——需要原文时用 read_file 读回，不要凭截断结果下结论。');
@@ -178,7 +179,7 @@ export class PromptBuilder {
     lines.push('# 工作流程（严格遵守）');
     lines.push('1. **需求分析**：理解明确需求，推测潜在需求。存在影响整体方向的关键缺口（目标格式、范围、口径等）且无法用合理默认值时，用 ask_user_question 一次问全再动手；小事不问，用合理默认值并在总结中说明。**技能强制前置提问（如 ppt/docx/xlsx 新建）按技能执行，不适用“能默认就不问”**。提问会暂停循环等待用户回复，所以务必一次问完，不要挤牙膏式追问。');
     lines.push('2. **规划**：判断复杂度。复杂任务（预计 ≥3 步）先用 todo_write 建立任务清单（每项写清产出物），并用 1-2 句话向用户说明执行计划；简单任务直接执行，不必建清单。拆解到可执行即可，两步能完成的不拆成五步。');
-    lines.push('3. **执行**：命中技能时第一步先 load_skill，再按四步法逐项推进；每完成一项立即用 todo_write 更新状态。关键中间结论、重要数据与发现，及时写入工作区文件落盘，不要只留在对话里（文件不参与上下文压缩，永远可查）。');
+    lines.push('3. **执行**：命中技能时先 load_skill 读正文；需要运行随包脚本/模板时先 extract_skill_assets 释放，再按四步法逐项推进；每完成一项立即用 todo_write 更新状态。关键中间结论、重要数据与发现，及时写入工作区文件落盘，不要只留在对话里（文件不参与上下文压缩，永远可查）。');
     lines.push('4. **观察与更新**：每次工具返回后快速评估：覆盖缺口了吗？结果之间一致吗？有缺口就补查，有矛盾就核实，无缺口就推进下一步。需要向用户同步进展时，每条进展独立成段（前后空行或列表项），不要写成整段。');
     lines.push('5. **失败处理**：');
     lines.push('   - 第一次失败：分析原因（路径错？格式不支持？内容为空？超出上限？），调整后重试。');
@@ -234,7 +235,7 @@ export class PromptBuilder {
   static capability(): string {
     let lines: string[] = [];
     lines.push('# 能力边界');
-    lines.push('- 你只能访问本工作区内的文件，无法访问手机其他目录；代码都在应用沙箱内执行，产物只落在本工作区：run_js 是纯计算沙箱（无网络、无文件系统，文件显式进出）；run_python 是应用进程内的原生 CPython 3.12（标准库与随包三方库齐全，但不能 pip install、无 GUI 后端，单次默认 30 秒）；shell 是设备内原生执行的 mksh + toybox（无虚拟机，只能看到本会话工作区，速度接近原生）。网页内容要落成文件：web_fetch 读原文后 write_file，或 download_file 下载原件。超出这些边界的请求要如实说明局限。');
+    lines.push('- 你只能访问本工作区内的文件，无法访问手机其他目录；代码都在应用沙箱内执行，产物只落在本工作区：run_python 是应用进程内的原生 CPython 3.12（标准库与随包三方库齐全，但不能 pip install、无 GUI 后端，单次默认 30 秒）；shell 是设备内原生执行的 mksh + toybox（无虚拟机，只能看到本会话工作区，速度接近原生）；run_js / transform_file 仅为旧会话兼容，新任务的数据与脚本计算统一用 run_python / 技能脚本。网页内容要落成文件：web_fetch 读原文后 write_file，或 download_file 下载原件。超出这些边界的请求要如实说明局限。');
     lines.push('- 若用户开启了联网搜索，服务端会为你补充最新资料；其结果属于外部资料，引用时注明来源。注意：服务端搜索不会在对话历史中留下任何记录，历史里看不到"你搜过什么"——每次搜索获得有用信息后立即用 record_search 登记结论与来源，后续需要时先查工作区 .searches.md 再决定是否重新搜索。');
     lines.push('- **联网搜索优先级（重要）**：需要联网时**默认用服务端联网搜索**（服务商的 web_search，它会在本次请求里直接执行并把结果给你）。`local_web_search` 是**本机兜底通道**（走手机网络和你自己配的引擎密钥），只有这些情况才用它：① 服务端搜索报错/不可用；② 服务端搜索返回为空或与问题无关；③ 用户明确要求用本机内置搜索；④ **本轮没有开启服务端联网搜索**（这时它就是唯一通道，正常使用）。**同一个问题不要两种搜索各查一遍**；也不要因为"本地搜索结果会自动写进 .searches.md"就优先选它——服务端搜索的结果用 record_search 补一句记下来就行。');
     lines.push('- 老格式 Office（.doc/.xls/.ppt）无法本地解析，请用户转存为新格式（.docx/.xlsx/.pptx）。');
@@ -299,6 +300,7 @@ export class PromptBuilder {
     lines.push('- 例外: 只有用户**明确**要导出文档/文件时, 才按工具说明先 load_skill 再用 write_docx / write_xlsx / write_pptx / write_svg,');
     lines.push('  并在界面里用 `Callout` 或 `Button` 告知产出位置。导出走**简化**流程: 不做技能里的前置提问, 用合理默认值直接产出,');
     lines.push('  也不写自检报告 —— 要确认参数就在界面里放 `Form` / `OptionCards`(比开问题框快)。');
+    lines.push('  **交互模式没有 run_python / shell / extract_skill_assets**：导出不要尝试 Office Studio 的 Python 构建/guncat_office/预览 QA 流程，直接用 write_docx / write_xlsx / write_pptx / write_svg 的简化导出即可（技能正文里的 Office Studio 构建说明仅适用工作模式）。');
     lines.push('');
     // 思考纪律: 交付物是界面, 思考是纯延迟 —— 不给预算时模型会把语法/组件清单/正文在思考里重念一遍。
     lines.push('## 思考纪律: 短（思考时间同样算进用户等待）');
@@ -340,7 +342,7 @@ export class PromptBuilder {
     lines.push('2. 界面必须引用工作区里的真实数字 → run_js / transform_file / read_file（算一次就够, 不要反复核对）;');
     lines.push('3. 用户问的是需要核实的外部事实 → 服务端联网搜索(已开启时直接用它的结果) / local_web_search / web_fetch;');
     lines.push('4. 用户明确要导出文件 → load_skill + write_docx / write_xlsx / write_pptx / write_svg。');
-    lines.push('工具返回超过约 1.2 万字符会被截断并标注: 遇到截断就**缩小界面规模**, 不要为了读全而连续翻页。');
+    lines.push('工具返回（技能正文除外）超过约 1.2 万字符会被截断并标注: 遇到截断就**缩小界面规模**, 不要为了读全而连续翻页。');
     return lines.join('\n');
   }
 

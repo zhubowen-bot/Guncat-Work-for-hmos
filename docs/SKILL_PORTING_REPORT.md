@@ -1,5 +1,7 @@
 # Skills 移植分析报告（四平台参考 → 本项目）
 
+> **历史文档（已被 Skills v2 取代）**：本报告记录 2026-09 的旧版纯文本移植，其中路径（`WorkSkillService.registry()`、嵌套目录、`ROOT_INDEX` 等）与技能清单已过时。当前架构见 [Skills v2](architecture/skills.md)，当前技能目录见 [SKILLS_CATALOG.md](SKILLS_CATALOG.md)，本轮重建见 [SKILLS_V2_REBUILD_REPORT.md](SKILLS_V2_REBUILD_REPORT.md)。以下内容仅作历史追溯。
+
 > 生成时间：2026-09-17
 > 参考目录：`C:\Users\a1519\Documents\doubao-workbuddy-qwenwork-skills-skill\doubao-workbuddy-qwenwork-skills-skill`
 > 目标目录：`entry/src/main/resources/rawfile/skills/<id>/` + `WorkSkillService.registry()`

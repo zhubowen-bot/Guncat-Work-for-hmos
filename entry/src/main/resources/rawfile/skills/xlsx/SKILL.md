@@ -1,9 +1,21 @@
 ---
 name: xlsx
 description: 制作/修改/美化 Excel 工作簿(.xlsx)时加载：Office Studio v4，用 Python 工作簿 API（随包 guncat_office.xlsx）生成原生可编辑、设计级 Excel——主题化标题/KPI 看板、原生图表、条件格式、数据验证、公式与缓存、财务模型、打印设置、近似预览与 QA。正式交付默认走此路径；write_xlsx/read_xlsx/edit_xlsx 仅为旧版 Workbook JSON 基础工具。
+metadata:
+  guncat:
+    title: Excel 表格制作与编辑
+    category: office
+    interactive: true
+    resources:
+      reference/studio-api.md: "Workbook/Sheet API、主题、KPI/表格/图表/公式、构建/预览/QA 与完整示例"
+      reference/design-and-modeling.md: "版式/色彩/数字格式、表格规范、公式与财务建模、条件格式与校验"
+      reference/analysis-and-dashboards.md: "数据分析链路、看板/图表选择、来源与口径、结论呈现"
+      reference/qa-and-delivery.md: "公式/格式/版式自检、重算限制、预览验收与交付边界"
 ---
 
 # Excel 工坊 · Office Studio v4
+
+> **交互模式提示**：交互模式没有 `run_python` / `shell` / `extract_skill_assets`。若在交互模式被加载且用户只要求导出 Excel 文件，直接走“简化导出”路径（write_xlsx；美术/结构参考可照读），不要求 Office Studio 构建、预览与 QA；工作模式才走下述 Python 构建流程。
 
 你的产出标准是 **能直接发给老板/客户/投资人的设计级工作簿**：打开有清晰的结论、精良的版式、可审计的公式，而不是一片灰网格上贴几张默认表。
 正式 Excel 一律用 **Python 工作簿 API**（随包 guncat_office.xlsx，XlsxWriter 写 + openpyxl 回读校验）：同一套主题与布局生成 .xlsx、sheet 预览 PNG 与 QA 报告。
@@ -12,7 +24,7 @@ description: 制作/修改/美化 Excel 工作簿(.xlsx)时加载：Office Studi
 
 ## 1. 开工顺序
 
-1. **第一步必须 load_skill("xlsx")**（已完成）。上下文压缩或新用户消息后重新加载。
+1. **加载本技能**：尚未加载时先 `load_skill("xlsx")`；仅在上下文压缩导致正文丢失时重新加载。
 2. **读需求**：工作簿用途（台账/报表/财务模型/看板/表单）、读者与决策、数据来源、必须的 sheet/字段/公式/口径、风格、打印/分享场景。信息足够直接做；只有关键缺口才 ask_user_question 一次问清（最多 1 次）。
 3. **按需读 reference**：
    - 写代码前：`reference/studio-api.md`（Workbook/Sheet API、主题、表格/图表/公式/构建，必读）

@@ -1362,7 +1362,7 @@ export class WorkToolRunner {
       return WorkToolRunner.failMsg('缺少参数 input(要转换的工作区数据文件相对路径)');
     }
     if (stepsJson.trim() === '') {
-      return WorkToolRunner.failMsg('缺少参数 steps(转换步骤 JSON 数组)。语法: load_skill("data")');
+      return WorkToolRunner.failMsg('缺少参数 steps(转换步骤 JSON 数组)。该工具为旧版兼容；新数据任务请改用 run_python 或 data-analysis 技能');
     }
     let root: string = WorkFileService.workspaceRoot(context, convId);
     let abs: string | null = WorkFileService.resolveSafe(root, input);

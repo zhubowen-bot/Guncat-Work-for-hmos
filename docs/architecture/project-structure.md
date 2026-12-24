@@ -100,27 +100,23 @@ entry/src/main/ets/
 
 entry/src/main/resources/rawfile/
 ├── agents.json + *_prompt*.md      # 聊天智能体定义与提示词
-└── skills/                         # 工作模式技能（5 主 Skill + 7 格式分支顶层直连，25 分支位于主 Skill 子目录；见「3.3 技能系统」）
-    ├── ppt/
-    │   ├── SKILL.md                # PPT 工坊（Office Studio v4：场景图 API/工作流/设计/动效/交付）
-    │   └── reference/              # studio-api.md / art-direction.md / motion.md / qa-and-delivery.md
-    ├── docx/
-    │   ├── SKILL.md                # Word 工坊（Office Studio v4：Doc API/排版/文体/验收）
-    │   └── reference/              # studio-api.md / typography-and-layout.md / playbooks.md / qa-and-delivery.md
-    ├── xlsx/
-    │   ├── SKILL.md                # Excel 工坊（Office Studio v4：Workbook API/设计建模/分析看板/验收）
-    │   └── reference/              # studio-api.md / design-and-modeling.md / analysis-and-dashboards.md / qa-and-delivery.md
-    ├── data/
-    │   ├── SKILL.md                # 数据管道技能（transform_file ops/表达式语法/数据质量/清洗提取互转配方）
-    │   └── reference/              # data-pipeline.md / data-quality.md / recipes.md
-    ├── svg/
-    │   ├── SKILL.md                # SVG 生图技能（生成→预览→修正工作流/自检清单）
-    │   └── reference/              # svg-craft.md / svg-recipes.md / infographic-blueprints.md
-    ├── research-intelligence/ academic-publishing/ content-writing/ legal-ip/ ai-tooling/   # 5 个主 Skill 路由入口（各含 SKILL.md + ROUTING.md + 分支子目录）
-    └── …/                          # 另含 html/pdf 格式分支与 5 主 Skill 下 25 个分支，注册表共 37 项 = 32 原始 + 5 主路由
+└── skills/                         # Agent Skills v2：平铺目录 + frontmatter 单一事实源；见「3.3 技能系统」
+    ├── docx/ xlsx/ ppt/            # Office Studio v4：SKILL.md + reference/*.md（interactive: true）
+    ├── svg/                        # SVG 生图：SKILL.md + reference/*.md（interactive: true）
+    ├── data-analysis/              # 数据分析：SKILL.md + references/ + scripts/ + assets/
+    ├── data-report/ scientific-visualization/ financial-analysis/ experiment-data-analysis/
+    ├── paper-reader/ paper-reviewer/ paper-rebuttal/ academic-writing/ reference-audit/ research-proposal/
+    ├── contract-review/ labor-contract/ patent-drafting/ law/ translation/ marketing-material-review/
+    ├── humanizer/ khazix-writer/ content-rewriter/ marketing-plan/ social-content/ …
+    ├── html/ design-system/ …      # 设计与前端
+    ├── deep-research/ industry-research/ questionnaire/ llm-eval/ research-lineage-map/ …
+    ├── review-agent/ debugging/ prompt-engineering/ skill-creator/ …
+    └── …/                          # 47 支；完整清单见 docs/SKILLS_CATALOG.md（由 frontmatter 生成）
+
 
 test/
-├── guncat-harness/                 # 纯逻辑单测 + 服务层 tsc + 界面文案护栏（760 项）
+├── guncat-harness/                 # 纯逻辑单测 + 服务层 tsc + 界面文案护栏（含 SkillCatalog 一致性）
+├── skills-harness/                 # 随包技能脚本的离线回归测试（Python unittest，主机可跑）
 ├── usage-harness/                  # 用量账本纯逻辑回归（北京时间/峰谷/归一化/聚合/CSV）
 ├── pptx-harness/                   # PPT/CSV/Word/Excel 服务层离线验证（Node 构建 + python 校验 + tsc 类型检查）
 ├── docx-harness/                   # Word 生成器/导入器离线验证（Node 构建 + python-docx 校验）

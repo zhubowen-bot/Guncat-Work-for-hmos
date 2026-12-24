@@ -1,0 +1,145 @@
+{
+  "schema_version": "1.0",
+  "item_id": "xingtu-code",
+  "title": "星图 Code",
+  "researched_at": "2026-12-24",
+  "fields": {
+    "positioning": {
+      "value": "面向中大型研发团队的 IDE 原生编程助手，主打跨文件重构与本地测试闭环。",
+      "confidence": "high",
+      "source_ids": [
+        "S1",
+        "S3"
+      ]
+    },
+    "target_users": {
+      "value": "20-200 人研发团队；典型场景为存量 Java/TypeScript 项目的重构、补测试与代码评审前自检。",
+      "confidence": "high",
+      "source_ids": [
+        "S1",
+        "S3"
+      ]
+    },
+    "core_capabilities": {
+      "value": "支持跨文件重构、根据失败用例生成修复补丁，并在本地终端运行测试；官方明确未提供全自动提交能力，合并前必须人工确认。",
+      "confidence": "high",
+      "source_ids": [
+        "S1",
+        "S2"
+      ]
+    },
+    "pricing": {
+      "value": "按席位计费：个人版 49 元/席位/月，Team 版 199 元/席位/月（年付 8 折）；未公开私有化报价。",
+      "confidence": "high",
+      "source_ids": [
+        "S2"
+      ]
+    },
+    "recent_release": {
+      "value": "2026-11-18 发布 4.2 版本，新增跨文件重构与测试闭环；后续未见更新记录。",
+      "confidence": "high",
+      "source_ids": [
+        "S1"
+      ]
+    },
+    "ecosystem": {
+      "value": "以 VS Code 与 JetBrains 插件形式提供，暂无公开插件市场。",
+      "confidence": "medium",
+      "source_ids": [
+        "S1",
+        "S3"
+      ]
+    },
+    "limitations": {
+      "value": "第三方测评指出其对 5,000 行以上单文件的上下文召回不稳定；官方未回应。",
+      "confidence": "medium",
+      "source_ids": [
+        "S3"
+      ]
+    }
+  },
+  "sources": [
+    {
+      "id": "S1",
+      "title": "星图 Code 官方产品页与更新日志",
+      "publisher": "星图实验室（虚构）",
+      "source_type": "official",
+      "grade": "S",
+      "url": "https://example.com/xingtu-code/product",
+      "published_at": "2026-11-18",
+      "accessed_at": "2026-12-24",
+      "locator": "产品页 · 能力矩阵与 4.2 更新日志",
+      "quote": "4.2 版本新增跨文件重构与测试闭环：助手可读取失败用例、生成修复补丁并在本地终端运行测试，合并前仍需开发者确认。"
+    },
+    {
+      "id": "S2",
+      "title": "星图 Code 官方定价页",
+      "publisher": "星图实验室（虚构）",
+      "source_type": "official",
+      "grade": "S",
+      "url": "https://example.com/xingtu-code/pricing",
+      "published_at": "2026-12-01",
+      "accessed_at": "2026-12-24",
+      "locator": "Pricing · Team 档说明",
+      "quote": "Team 档按席位计费，每席位每月 199 元，年付享 8 折；个人版每席位每月 49 元。"
+    },
+    {
+      "id": "S3",
+      "title": "《开发者工具观察》2026 年 11 月刊",
+      "publisher": "开发者工具观察（虚构）",
+      "source_type": "industry_media",
+      "grade": "B",
+      "url": "https://example.com/devtools-monthly/2026-11",
+      "published_at": "2026-11-20",
+      "accessed_at": "2026-12-24",
+      "locator": "评测专栏 · 第 3 节「重构能力」",
+      "quote": "在 5,000 行以上单文件的重构测试中，星图 Code 的上下文召回出现波动，三组样本中有两组需要人工补充文件。"
+    }
+  ],
+  "claims": [
+    {
+      "id": "C1",
+      "claim": "星图 Code 4.2 版本于 2026-11-18 发布，新增跨文件重构与测试闭环。",
+      "source_ids": [
+        "S1"
+      ],
+      "confidence": "high",
+      "verified": "VERIFIED",
+      "evidence_type": "官方发布记录"
+    },
+    {
+      "id": "C2",
+      "claim": "Team 档为 199 元/席位/月、年付 8 折，属于按席位计费。",
+      "source_ids": [
+        "S2"
+      ],
+      "confidence": "high",
+      "verified": "VERIFIED",
+      "evidence_type": "官方定价页"
+    },
+    {
+      "id": "C3",
+      "claim": "第三方测评认为其对大文件的重构上下文召回不稳定。",
+      "source_ids": [
+        "S3"
+      ],
+      "confidence": "medium",
+      "verified": "MINOR",
+      "evidence_type": "第三方测评"
+    }
+  ],
+  "conflicts": [],
+  "counter_evidence": [
+    {
+      "claim": "第三方测评在部分大文件重构场景中观察到上下文召回波动，说明“跨文件重构”卖点存在适用边界。",
+      "source_ids": [
+        "S3"
+      ],
+      "impact": "限定“强于跨文件重构”的结论：只对拆分良好、单文件规模可控的代码库成立。"
+    }
+  ],
+  "gaps": [
+    "未获取第三方市场份额与付费客户数；官方未披露私有化报价。"
+  ],
+  "uncertain": []
+}

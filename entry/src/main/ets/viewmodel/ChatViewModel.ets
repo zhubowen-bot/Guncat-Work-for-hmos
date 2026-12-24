@@ -24,6 +24,7 @@ import { ShellCommandPolicy } from '../common/ShellCommandPolicy';
 import { WorkLoopStateMachine } from '../common/WorkLoopStateMachine';
 import { WorkLoopPlanner, WorkLoopTurnInfo, WorkLoopStep } from '../common/WorkLoopPlanner';
 import { WorkLoopStepInfoBuilder } from '../common/WorkLoopStepInfoBuilder';
+import { SkillRuntime } from '../common/SkillRuntime';
 import { SteerQueue } from '../common/SteerQueue';
 import { SessionLogAggregator } from '../common/SessionLogAggregator';
 import { AgentLoader } from '../service/AgentLoader';
@@ -4177,7 +4178,10 @@ if (this.abortSignal.aborted) {
     call.timeout = exec.timeout;
     call.cancelled = exec.cancelled;
     call.schemaError = exec.schemaError;
-    if (exec.output.length > Constants.WORK_RESULT_MAX_CHARS) {
+    // 技能正文是专家工作流，按独立的技能预算送回（1M 上下文模型无需在 12k 处腰斩）；
+    // 其它工具结果仍沿用通用上限与 spill 机制。
+    let resultLimit: number = SkillRuntime.resultLimit(call.name);
+    if (exec.output.length > resultLimit) {
       let root: string = WorkFileService.workspaceRoot(ctx, convId);
       // shell 工具可能已经在 .spill/iec-*.log 落了**完整**输出（exec.spillRel）。
       // 这时不能再把 exec.output（本身已是截断后的头段）存成"完整结果"——那会
