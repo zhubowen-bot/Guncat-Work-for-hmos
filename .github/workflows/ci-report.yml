@@ -27,6 +27,7 @@ permissions:
 concurrency:
   group: ci-report-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   report:
@@ -155,6 +156,19 @@ jobs:
 
           def api_get(url):
               return api_request("GET", url)
+
+          def api_get_all(url_base, max_pages):
+              items = []
+              for page in range(1, max_pages + 1):
+                  separator = "&" if "?" in url_base else "?"
+                  url = "%s%sper_page=100&page=%d" % (url_base, separator, page)
+                  batch = api_get(url)
+                  if not isinstance(batch, list):
+                      break
+                  items.extend(batch)
+                  if len(batch) < 100:
+                      return items, False
+              return items, True
 
           def describe_exc(exc):
               if isinstance(exc, urllib.error.HTTPError):
@@ -347,10 +361,12 @@ jobs:
               for ref in candidate_refs:
                   try:
                       analyses_url = (
-                          "https://api.github.com/repos/%s/code-scanning/analyses?ref=%s&per_page=100"
+                          "https://api.github.com/repos/%s/code-scanning/analyses?ref=%s"
                           % (repo_full, urllib.parse.quote(ref, safe=""))
                       )
-                      raw_analyses = api_get(analyses_url)
+                      raw_analyses, _analyses_truncated = api_get_all(
+                          analyses_url, max_pages=5
+                      )
                       analyses_refs_ok += 1
                   except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
                       analyses_errors.append("%s: %s" % (ref, describe_exc(exc)))
@@ -400,6 +416,15 @@ jobs:
               elif head_sha or merge_commit_sha:
                   run_info = find_codeql_run(head_sha, merge_commit_sha, pr_number)
 
+              run_status = ""
+              run_conclusion = ""
+              if isinstance(run_info, dict) and run_info:
+                  run_status = str(run_info.get("status") or "").strip().lower()
+                  run_conclusion = str(run_info.get("conclusion") or "").strip().lower()
+              run_unfinished = bool(run_status and run_status != "completed")
+              run_unsuccessful = bool(
+                  run_conclusion and run_conclusion not in {"success", "skipped", "neutral"}
+              )
               if latest_by_language:
                   languages = sorted(latest_by_language)
                   language_parts = []
@@ -412,11 +437,24 @@ jobs:
                           count = 0
                       total_results += count
                       language_parts.append("%s %d" % (language, count))
-                  meta["state"] = "done"
                   meta["total_results"] = total_results
                   meta["languages"] = language_parts
                   if isinstance(run_info, dict):
                       meta["run_url"] = str(run_info.get("html_url") or "")
+                  if run_unfinished:
+                      meta["state"] = "running"
+                      lines.append(
+                          "- 状态：CodeQL 扫描进行中（%s）；以下为已返回的部分结果，完成后会自动更新本评论。"
+                          % run_status
+                      )
+                  elif run_unsuccessful:
+                      meta["state"] = "failed"
+                      lines.append(
+                          "- 状态：本次 CodeQL 运行未成功（%s）；以下为已返回的部分结果，不能视为扫描通过。"
+                          % (run_conclusion or "unknown")
+                      )
+                  else:
+                      meta["state"] = "done"
                   if total_results == 0:
                       lines.append(
                           "- 结果：本次扫描未发现告警（%s）" % "、".join(language_parts)
@@ -431,13 +469,17 @@ jobs:
                       alerts_errors = []
                       alerts_refs_ok = 0
                       seen_alerts = set()
+                      alerts_truncated = False
                       for ref in candidate_refs:
                           try:
                               alerts_url = (
-                                  "https://api.github.com/repos/%s/code-scanning/alerts?state=open&ref=%s&per_page=100"
+                                  "https://api.github.com/repos/%s/code-scanning/alerts?state=open&ref=%s"
                                   % (repo_full, urllib.parse.quote(ref, safe=""))
                               )
-                              raw_alerts = api_get(alerts_url)
+                              raw_alerts, alerts_truncated_ref = api_get_all(
+                                  alerts_url, max_pages=10
+                              )
+                              alerts_truncated = alerts_truncated or alerts_truncated_ref
                               alerts_refs_ok += 1
                           except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
                               alerts_errors.append("%s: %s" % (ref, describe_exc(exc)))
@@ -509,6 +551,10 @@ jobs:
                                   "  - ……另有 %d 条开放告警，见 Code Scanning 页面。"
                                   % (len(alerts) - 10)
                               )
+                          if alerts_truncated:
+                              lines.append(
+                                  "  - 注意：开放告警超过单次最多读取的 1000 条，以上计数可能被截断。"
+                              )
                       else:
                           lines.append("- 当前没有返回这些 ref 的开放告警明细。")
               else:
@@ -565,19 +611,27 @@ jobs:
 
           def find_ci_comment(pr_number, head_sha):
               marker = sha_marker_for(head_sha)
-              for page in range(1, 6):
+              max_pages = 30
+              for page in range(1, max_pages + 1):
                   url = (
                       "https://api.github.com/repos/%s/issues/%s/comments"
-                      "?per_page=100&sort=created&direction=desc&page=%d"
-                      % (repo, pr_number, page)
+                      "?per_page=100&page=%d" % (repo, pr_number, page)
                   )
-                  try:
-                      batch = api_get(url)
-                  except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
-                      print("查询已有 Bot 评论失败: %s" % describe_exc(exc), file=sys.stderr)
-                      return None
-                  if not isinstance(batch, list):
-                      return None
+                  batch = None
+                  last_error = ""
+                  for attempt in range(1, 3):
+                      try:
+                          batch = api_get(url)
+                          last_error = ""
+                          break
+                      except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
+                          last_error = describe_exc(exc)
+                          if attempt < 2:
+                              time.sleep(1)
+                  if last_error or not isinstance(batch, list):
+                      return None, "查询已有 Bot 评论失败：%s" % (
+                          last_error or "接口返回格式异常"
+                      )
                   for comment in batch:
                       if not isinstance(comment, dict):
                           continue
@@ -586,10 +640,13 @@ jobs:
                       if login != "github-actions[bot]":
                           continue
                       if MARKER in body and marker in body:
-                          return comment
+                          return comment, ""
                   if len(batch) < 100:
-                      break
-              return None
+                      return None, ""
+              return None, (
+                  "已有评论超过 %d 页仍未找到同提交汇报，为避免重复未创建新评论"
+                  % max_pages
+              )
 
           def replace_codeql_section(body, section):
               text = str(body or "")
@@ -674,13 +731,21 @@ jobs:
               if not source_sha:
                   print("缺少可比较的提交 SHA，停止发布以免发出过期结果", file=sys.stderr)
                   sys.exit(1)
-              if current_head != source_sha:
+              source_is_merge_commit = bool(
+                  merge_commit_sha and source_sha == merge_commit_sha
+              )
+              if current_head != source_sha and not source_is_merge_commit:
                   current_short = re.sub(r"[^0-9a-fA-F]", "", current_head)[:7] or "?"
                   print(
                       "跳过过期提交的汇报：运行提交 %s，PR #%s 当前最新提交 %s"
                       % (display_sha, pr, current_short)
                   )
                   sys.exit(0)
+              if source_is_merge_commit:
+                  print(
+                      "运行提交 %s 是 PR #%s 的合并提交，按 PR 当前 head %s 汇报"
+                      % (display_sha, pr, current_head[:7])
+                  )
               head_sha_for_report = current_head
 
           if is_codeql:
@@ -733,13 +798,29 @@ jobs:
               codeql_section, codeql_meta = build_codeql_section(
                   repo, pr, head_sha_for_report, codeql_refs, merge_commit_sha, True
               )
-              existing = None
               if token:
-                  existing = find_ci_comment(pr, head_sha_for_report)
+                  latest_head, _latest_merge, _head_error = fetch_pr_info(pr)
+                  if latest_head and latest_head != head_sha_for_report:
+                      print(
+                          "跳过过期 CodeQL 汇报：运行提交 %s，PR #%s 当前最新提交 %s"
+                          % (display_sha, pr, latest_head[:7])
+                      )
+                      sys.exit(0)
+              existing = None
+              lookup_error = ""
+              if token:
+                  existing, lookup_error = find_ci_comment(pr, head_sha_for_report)
+              if lookup_error:
+                  print(lookup_error, file=sys.stderr)
+                  sys.exit(1)
               if existing is not None:
-                  summary_body = replace_codeql_section(
-                      existing.get("body"), codeql_section
-                  )
+                  existing_body = str(existing.get("body") or "")
+                  if "**汇总**：" in existing_body or "版本号同步点明细" in existing_body:
+                      summary_body = replace_codeql_section(existing_body, codeql_section)
+                  else:
+                      summary_body = build_codeql_only_body(
+                          head_sha_for_report, display_sha, codeql_section, codeql_meta
+                      )
                   if token:
                       api_request(
                           "PATCH",
@@ -963,6 +1044,13 @@ jobs:
               ]
               if head_sha_for_report:
                   wait_for_codeql_run(head_sha_for_report, merge_commit_sha, pr)
+                  latest_head, _latest_merge, _head_error = fetch_pr_info(pr)
+                  if latest_head and latest_head != head_sha_for_report:
+                      print(
+                          "等待 CodeQL 后 PR #%s 最新提交已变为 %s（原 %s），跳过过期汇报"
+                          % (pr, latest_head[:7], head_sha_for_report[:7])
+                      )
+                      sys.exit(0)
               codeql_section, codeql_meta = build_codeql_section(
                   repo, pr, head_sha_for_report, codeql_refs, merge_commit_sha, False
               )
@@ -1026,7 +1114,10 @@ jobs:
           if skip_reason:
               print(skip_reason, file=sys.stderr if skip_exit_code == 1 or "fork" in skip_reason else sys.stdout)
               sys.exit(skip_exit_code)
-          existing = find_ci_comment(pr, head_sha_for_report)
+          existing, lookup_error = find_ci_comment(pr, head_sha_for_report)
+          if lookup_error:
+              print(lookup_error, file=sys.stderr)
+              sys.exit(1)
           if existing is not None:
               api_request(
                   "PATCH",
