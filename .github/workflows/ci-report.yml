@@ -1,21 +1,30 @@
 name: CI Report
 
-# 由默认分支上的受信任工作流汇总 CI 结果并发布 Bot 评论：
+# 由默认分支上的受信任工作流汇总 CI 与 CodeQL 结果并发布 Bot 评论：
 # - workflow_run 只会在默认分支存在本工作流时触发，发布脚本与写令牌不受 PR 内
 #   工作流改动影响；
-# - 本工作流不检出、不执行任何 PR 代码，只读取 Actions jobs API 与 CI 运行上传的
-#   版本号检查文本产物；
-# - 同仓库 PR 上以 github-actions[bot] 身份在每次推送后新增一条汇报评论，
-#   fork PR 只写 step summary。
+# - 本工作流不检出、不执行任何 PR 代码，只读取 Actions jobs API、CodeQL 代码扫描
+#   API（analyses / alerts）与 CI 运行上传的版本号检查文本产物；
+# - 同仓库 PR 上以 github-actions[bot] 身份为每个提交维护一条汇报评论：CI 完成后写入
+#   CI 检查明细与当时的 CodeQL 状态；CodeQL 完成后再次触发并更新同一条评论中的 CodeQL
+#   扫描结果（找不到同提交评论时单独发布 CodeQL 汇报）。CI 完成时若 CodeQL 仍在运行，
+#   会短暂等待其完成（默认最多 180 秒）以便在同一条评论里给出扫描结果。fork PR 只写
+#   step summary。
 
 on:
   workflow_run:
-    workflows: ["CI"]
+    workflows: ["CI", "CodeQL"]
     types: [completed]
 
 permissions:
   actions: read
+  issues: write
   pull-requests: write
+  security-events: read
+
+concurrency:
+  group: ci-report-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
 
 jobs:
   report:
@@ -27,6 +36,7 @@ jobs:
           python-version: "3.12"
 
       - name: 下载版本号检查明细
+        if: ${{ github.event.workflow_run.path == '.github/workflows/ci.yml' }}
         uses: actions/download-artifact@v8
         continue-on-error: true
         with:
@@ -43,6 +53,9 @@ jobs:
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           EVENT_NAME: ${{ github.event.workflow_run.event }}
+          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           PR_HEAD_SHA: ${{ github.event.workflow_run.pull_requests[0].head.sha }}
@@ -56,9 +69,17 @@ jobs:
           import sys
           import time
           import urllib.error
+          import urllib.parse
           import urllib.request
 
           MARKER = "<!-- guncat-ci-bot -->"
+          SHA_MARKER_PREFIX = "<!-- guncat-ci-bot:sha:"
+          SHA_MARKER_SUFFIX = " -->"
+          CODEQL_START = "<!-- guncat-codeql:start -->"
+          CODEQL_END = "<!-- guncat-codeql:end -->"
+          CODEQL_WAIT_TIMEOUT_SECONDS = 180
+          CODEQL_POLL_INTERVAL_SECONDS = 10
+          FOOTER = "<sub>由 CI Report 工作流自动生成（github-actions[bot]）</sub>"
           JOB_ORDER = [
               "版本号一致性守护",
               "纯逻辑回归 + 类型检查",
@@ -102,18 +123,6 @@ jobs:
               value = re.sub(r"\s+", " ", str(text or "")).strip()
               return ESCAPE_RE.sub(r"\\\1", value)
 
-          def check_steps(job):
-              steps = []
-              for step in job.get("steps") or []:
-                  name = step.get("name", "")
-                  if name in NON_CHECK_STEPS:
-                      continue
-                  if name.startswith("Run actions/") or name.startswith("Post Run actions/"):
-                      continue
-                  steps.append(step)
-              steps.sort(key=lambda item: item.get("number", 0))
-              return steps
-
           token = os.environ.get("GH_TOKEN", "")
           repo = os.environ.get("GH_REPO", "")
           run_id = os.environ.get("RUN_ID", "")
@@ -125,10 +134,33 @@ jobs:
           if token:
               headers["Authorization"] = "Bearer " + token
 
+          def api_request(method, url, payload=None):
+              request_headers = dict(headers)
+              data = None
+              if payload is not None:
+                  data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                  request_headers["Content-Type"] = "application/json"
+              request = urllib.request.Request(
+                  url, data=data, headers=request_headers, method=method
+              )
+              with urllib.request.urlopen(request, timeout=30) as response:
+                  raw = response.read()
+                  if not raw:
+                      return None
+                  return json.loads(raw.decode("utf-8"))
+
           def api_get(url):
-              request = urllib.request.Request(url, headers=headers)
-              with urllib.request.urlopen(request, timeout=20) as response:
-                  return json.loads(response.read().decode("utf-8"))
+              return api_request("GET", url)
+
+          def describe_exc(exc):
+              if isinstance(exc, urllib.error.HTTPError):
+                  try:
+                      body = exc.read(300).decode("utf-8", errors="replace")
+                  except Exception:
+                      body = ""
+                  text = "HTTP %s %s" % (exc.code, body.replace("\n", " "))
+                  return re.sub(r"\s+", " ", text).strip()[:220]
+              return re.sub(r"\s+", " ", str(exc)).strip()[:220]
 
           def fetch_pr_head(pr_number):
               last_error = "未知错误"
@@ -142,10 +174,478 @@ jobs:
                           return head, ""
                       last_error = "PR API 未返回 head.sha"
                   except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
-                      last_error = str(exc)
+                      last_error = describe_exc(exc)
                   if attempt < 3:
                       time.sleep(2)
               return "", last_error
+
+          def check_steps(job):
+              steps = []
+              for step in job.get("steps") or []:
+                  name = step.get("name", "")
+                  if name in NON_CHECK_STEPS:
+                      continue
+                  if name.startswith("Run actions/") or name.startswith("Post Run actions/"):
+                      continue
+                  steps.append(step)
+              steps.sort(key=lambda item: item.get("number", 0))
+              return steps
+
+          def language_of_analysis(item):
+              environment = item.get("environment")
+              if isinstance(environment, str):
+                  try:
+                      environment = json.loads(environment)
+                  except ValueError:
+                      environment = None
+              if isinstance(environment, dict):
+                  language = environment.get("language") or ""
+                  if language:
+                      return str(language)
+              category = str(item.get("category") or "")
+              match = re.search(r"language:([A-Za-z0-9_+-]+)", category)
+              if match:
+                  return match.group(1)
+              return category or "unknown"
+
+          def find_codeql_run(head_sha):
+              try:
+                  payload = api_get(
+                      "https://api.github.com/repos/%s/actions/runs?head_sha=%s&per_page=100"
+                      % (repo, head_sha)
+                  )
+              except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
+                  print("查询 CodeQL 运行失败: %s" % describe_exc(exc), file=sys.stderr)
+                  return None
+              runs = payload.get("workflow_runs") if isinstance(payload, dict) else []
+              candidates = [
+                  run
+                  for run in (runs or [])
+                  if isinstance(run, dict)
+                  and "codeql" in str(run.get("path") or "").lower()
+                  and str(run.get("head_sha") or "") == head_sha
+              ]
+              if not candidates:
+                  return None
+              candidates.sort(key=lambda run: str(run.get("created_at") or ""), reverse=True)
+              return candidates[0]
+
+          def env_non_negative_int(name, default):
+              raw = os.environ.get(name, "").strip()
+              if not raw:
+                  return default
+              try:
+                  value = int(raw)
+              except ValueError:
+                  return default
+              return value if value >= 0 else default
+
+          def wait_for_codeql_run(head_sha):
+              timeout = env_non_negative_int(
+                  "CODEQL_WAIT_TIMEOUT_SECONDS", CODEQL_WAIT_TIMEOUT_SECONDS
+              )
+              interval = env_non_negative_int(
+                  "CODEQL_POLL_INTERVAL_SECONDS", CODEQL_POLL_INTERVAL_SECONDS
+              )
+              run = find_codeql_run(head_sha)
+              if (
+                  not isinstance(run, dict)
+                  or str(run.get("status") or "").strip().lower() == "completed"
+                  or timeout <= 0
+              ):
+                  return run
+              print("CodeQL 仍在运行，等待其完成（最多 %d 秒）" % timeout)
+              deadline = time.monotonic() + timeout
+              while True:
+                  remaining = deadline - time.monotonic()
+                  if remaining <= 0:
+                      break
+                  wait_seconds = min(float(interval), remaining) if interval > 0 else remaining
+                  if wait_seconds > 0:
+                      time.sleep(wait_seconds)
+                  run = find_codeql_run(head_sha)
+                  if not isinstance(run, dict) or str(
+                      run.get("status") or ""
+                  ).strip().lower() == "completed":
+                      break
+              return run
+
+          def build_codeql_section(repo_full, pr_number, head_sha, ref, trigger_is_codeql):
+              lines = [CODEQL_START, "**CodeQL 代码扫描**", ""]
+              meta = {
+                  "state": "missing",
+                  "total_results": 0,
+                  "languages": [],
+                  "open_alerts": 0,
+                  "run_url": "",
+              }
+              analyses_error = ""
+              try:
+                  analyses_url = (
+                      "https://api.github.com/repos/%s/code-scanning/analyses?ref=%s&per_page=100"
+                      % (repo_full, urllib.parse.quote(ref, safe=""))
+                  )
+                  raw_analyses = api_get(analyses_url)
+              except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
+                  raw_analyses = None
+                  analyses_error = describe_exc(exc)
+              analyses = []
+              if isinstance(raw_analyses, list):
+                  for item in raw_analyses:
+                      if not isinstance(item, dict):
+                          continue
+                      tool = item.get("tool") or {}
+                      if str(tool.get("name") or "") != "CodeQL":
+                          continue
+                      commit_sha = str(item.get("commit_sha") or "")
+                      if head_sha and commit_sha and commit_sha != head_sha:
+                          continue
+                      if item.get("error"):
+                          continue
+                      analyses.append(item)
+              latest_by_language = {}
+              for item in sorted(
+                  analyses, key=lambda entry: str(entry.get("created_at") or ""), reverse=True
+              ):
+                  language = language_of_analysis(item)
+                  if language in latest_by_language:
+                      continue
+                  latest_by_language[language] = item
+
+              run_info = None
+              if trigger_is_codeql:
+                  run_info = {
+                      "status": "completed",
+                      "conclusion": os.environ.get("RUN_CONCLUSION", "").strip().lower(),
+                      "html_url": os.environ.get("RUN_URL", "").strip(),
+                  }
+              elif head_sha:
+                  run_info = find_codeql_run(head_sha)
+
+              if latest_by_language:
+                  languages = sorted(latest_by_language)
+                  language_parts = []
+                  total_results = 0
+                  for language in languages:
+                      count = latest_by_language[language].get("results_count")
+                      try:
+                          count = int(count or 0)
+                      except (TypeError, ValueError):
+                          count = 0
+                      total_results += count
+                      language_parts.append("%s %d" % (language, count))
+                  meta["state"] = "done"
+                  meta["total_results"] = total_results
+                  meta["languages"] = language_parts
+                  if isinstance(run_info, dict):
+                      meta["run_url"] = str(run_info.get("html_url") or "")
+                  if total_results == 0:
+                      lines.append(
+                          "- 结果：本次扫描未发现告警（%s）" % "、".join(language_parts)
+                      )
+                  else:
+                      lines.append(
+                          "- 结果：本次扫描报告 %d 条结果（%s）"
+                          % (total_results, "、".join(language_parts))
+                      )
+                      alerts = []
+                      alerts_error = ""
+                      try:
+                          alerts_url = (
+                              "https://api.github.com/repos/%s/code-scanning/alerts?state=open&ref=%s&per_page=100"
+                              % (repo_full, urllib.parse.quote(ref, safe=""))
+                          )
+                          raw_alerts = api_get(alerts_url)
+                          if isinstance(raw_alerts, list):
+                              for alert in raw_alerts:
+                                  if not isinstance(alert, dict):
+                                      continue
+                                  tool = alert.get("tool") or {}
+                                  if str(tool.get("name") or "") == "CodeQL":
+                                      alerts.append(alert)
+                      except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
+                          alerts_error = describe_exc(exc)
+                      meta["open_alerts"] = len(alerts)
+                      if alerts_error:
+                          lines.append("- 告警明细：无法读取（%s）" % alerts_error)
+                      elif alerts:
+                          lines.append("- 当前开放告警：%d 条" % len(alerts))
+                          for alert in alerts[:10]:
+                              rule = alert.get("rule") or {}
+                              instance = alert.get("most_recent_instance") or {}
+                              location = instance.get("location") or {}
+                              severity = str(
+                                  rule.get("security_severity_level")
+                                  or rule.get("severity")
+                                  or "unknown"
+                              )
+                              rule_id = str(rule.get("id") or rule.get("name") or "unknown")
+                              path_text = str(location.get("path") or "?")
+                              line_number = location.get("start_line")
+                              location_text = "`%s%s`" % (
+                                  path_text,
+                                  ":%s" % line_number if line_number else "",
+                              )
+                              url = str(alert.get("html_url") or "")
+                              link = "（[查看](%s)）" % url if url else ""
+                              lines.append(
+                                  "  - [%s] **[%s]** `%s` — %s%s"
+                                  % (
+                                      alert.get("number") or "?",
+                                      severity,
+                                      rule_id,
+                                      location_text,
+                                      link,
+                                  )
+                              )
+                          if len(alerts) > 10:
+                              lines.append(
+                                  "  - ……另有 %d 条开放告警，见 Code Scanning 页面。"
+                                  % (len(alerts) - 10)
+                              )
+                      else:
+                          lines.append("- 当前没有返回该 ref 的开放告警明细。")
+              else:
+                  if analyses_error:
+                      meta["state"] = "error"
+                      lines.append("- 状态：无法读取 CodeQL 扫描结果（%s）" % analyses_error)
+                  elif isinstance(run_info, dict) and run_info:
+                      meta["run_url"] = str(run_info.get("html_url") or "")
+                      status = str(run_info.get("status") or "").strip().lower()
+                      conclusion = str(run_info.get("conclusion") or "").strip().lower()
+                      if status and status != "completed":
+                          meta["state"] = "running"
+                          lines.append(
+                              "- 状态：CodeQL 扫描进行中（%s），完成后会自动更新本评论。"
+                              % status
+                          )
+                      elif conclusion in {"success", "skipped", "neutral"}:
+                          meta["state"] = "missing"
+                          lines.append(
+                              "- 状态：CodeQL 运行已完成（%s），但尚未找到本次提交的代码扫描分析结果。"
+                              % conclusion
+                          )
+                      else:
+                          meta["state"] = "failed"
+                          lines.append(
+                              "- 状态：CodeQL 运行未成功（%s）。" % (conclusion or "unknown")
+                          )
+                  else:
+                      lines.append(
+                          "- 状态：未找到本次提交的 CodeQL 扫描记录（可能 CodeQL 未对本次提交运行）。"
+                      )
+              if meta.get("run_url"):
+                  lines.append("- 运行：[查看 CodeQL 运行](%s)" % meta["run_url"])
+              lines.append(CODEQL_END)
+              return "\n".join(lines), meta
+
+          def codeql_title(meta):
+              state = meta.get("state")
+              if state == "done":
+                  total = meta.get("total_results", 0)
+                  if total == 0:
+                      return "CodeQL 扫描汇报：未发现告警"
+                  return "CodeQL 扫描汇报：发现 %d 条结果" % total
+              if state == "running":
+                  return "CodeQL 扫描汇报：扫描进行中"
+              if state == "failed":
+                  return "CodeQL 扫描汇报：运行未成功"
+              if state == "error":
+                  return "CodeQL 扫描汇报：结果不可用"
+              return "CodeQL 扫描汇报：未找到扫描记录"
+
+          def sha_marker_for(head_sha):
+              return "%s%s%s" % (SHA_MARKER_PREFIX, head_sha, SHA_MARKER_SUFFIX)
+
+          def find_ci_comment(pr_number, head_sha):
+              marker = sha_marker_for(head_sha)
+              for page in range(1, 6):
+                  url = (
+                      "https://api.github.com/repos/%s/issues/%s/comments"
+                      "?per_page=100&sort=created&direction=desc&page=%d"
+                      % (repo, pr_number, page)
+                  )
+                  try:
+                      batch = api_get(url)
+                  except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
+                      print("查询已有 Bot 评论失败: %s" % describe_exc(exc), file=sys.stderr)
+                      return None
+                  if not isinstance(batch, list):
+                      return None
+                  for comment in batch:
+                      if not isinstance(comment, dict):
+                          continue
+                      body = str(comment.get("body") or "")
+                      login = str(((comment.get("user") or {}).get("login") or "")).lower()
+                      if login != "github-actions[bot]":
+                          continue
+                      if MARKER in body and marker in body:
+                          return comment
+                  if len(batch) < 100:
+                      break
+              return None
+
+          def replace_codeql_section(body, section):
+              text = str(body or "")
+              if CODEQL_START in text and CODEQL_END in text:
+                  start = text.index(CODEQL_START)
+                  end = text.index(CODEQL_END, start) + len(CODEQL_END)
+                  return text[:start] + section + text[end:]
+              if FOOTER in text:
+                  index = text.index(FOOTER)
+                  return text[:index].rstrip() + "\n\n" + section + "\n\n" + text[index:]
+              return text.rstrip() + "\n\n" + section
+
+          def build_codeql_only_body(head_sha, display_sha, section, meta):
+              subtitle = ["检查提交 <code>%s</code>" % display_sha]
+              if meta.get("run_url"):
+                  subtitle.append('<a href="%s">查看 CodeQL 运行</a>' % meta["run_url"])
+              lines = [
+                  MARKER,
+                  sha_marker_for(head_sha),
+                  "### " + codeql_title(meta),
+                  "",
+                  "<sub>" + " · ".join(subtitle) + "</sub>",
+                  "",
+                  section,
+                  "",
+                  FOOTER,
+              ]
+              return "\n".join(lines)
+
+          workflow_path = os.environ.get("WORKFLOW_PATH", "").strip()
+          workflow_name = os.environ.get("WORKFLOW_NAME", "").strip()
+          head_branch = os.environ.get("HEAD_BRANCH", "").strip()
+          is_codeql = (
+              "codeql" in workflow_path.lower() or "codeql" in workflow_name.lower()
+          )
+          event = os.environ.get("EVENT_NAME", "").strip()
+          sha = os.environ.get("HEAD_SHA", "").strip()
+          payload_head_sha = os.environ.get("PR_HEAD_SHA", "").strip()
+          source_sha = payload_head_sha or sha
+          display_sha = re.sub(r"[^0-9a-fA-F]", "", source_sha)[:7] or "?"
+          pr = os.environ.get("PR_NUMBER", "").strip()
+          head_repo = os.environ.get("HEAD_REPO", "").strip()
+          same_repo = bool(head_repo and repo and head_repo.lower() == repo.lower())
+          run_url = os.environ.get("RUN_URL", "").strip()
+
+          if not pr:
+              branch_match = re.match(r"^refs/pull/(\d+)/", head_branch)
+              if branch_match:
+                  pr = branch_match.group(1)
+          pr_run = (not is_codeql and event == "pull_request") or (
+              is_codeql and bool(pr) and head_branch.startswith("refs/pull/")
+          )
+          if pr_run and not pr and source_sha and not is_codeql:
+              try:
+                  pulls = api_get(
+                      "https://api.github.com/repos/%s/commits/%s/pulls" % (repo, source_sha)
+                  )
+                  if isinstance(pulls, list) and pulls:
+                      for item in pulls:
+                          if not isinstance(item, dict):
+                              continue
+                          head = item.get("head") or {}
+                          if str(head.get("sha") or "") == source_sha:
+                              pr = str(item.get("number") or "")
+                              break
+                      if not pr:
+                          pr = str(pulls[0].get("number") or "")
+              except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
+                  print("查询 PR 编号失败: %s" % describe_exc(exc), file=sys.stderr)
+
+          head_sha_for_report = source_sha or sha
+          if pr_run and pr:
+              current_head, head_error = fetch_pr_head(pr)
+              if not current_head:
+                  print(
+                      "无法确认 PR #%s 当前最新提交，停止发布以免发出过期结果：%s"
+                      % (pr, head_error),
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              if not source_sha:
+                  print("缺少可比较的提交 SHA，停止发布以免发出过期结果", file=sys.stderr)
+                  sys.exit(1)
+              if current_head != source_sha:
+                  current_short = re.sub(r"[^0-9a-fA-F]", "", current_head)[:7] or "?"
+                  print(
+                      "跳过过期提交的汇报：运行提交 %s，PR #%s 当前最新提交 %s"
+                      % (display_sha, pr, current_short)
+                  )
+                  sys.exit(0)
+              head_sha_for_report = current_head
+
+          if is_codeql:
+              codeql_ref = (
+                  "refs/pull/%s/head" % pr
+                  if pr_run and pr
+                  else (
+                      head_branch
+                      if head_branch.startswith("refs/")
+                      else "refs/heads/%s" % (head_branch or "main")
+                  )
+              )
+              codeql_section, codeql_meta = build_codeql_section(
+                  repo, pr if pr_run else "", head_sha_for_report, codeql_ref, True
+              )
+              if not pr_run:
+                  summary_body = build_codeql_only_body(
+                      head_sha_for_report, display_sha, codeql_section, codeql_meta
+                  )
+                  print(summary_body)
+                  summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+                  if summary_path:
+                      with open(summary_path, "a", encoding="utf-8") as handle:
+                          handle.write(summary_body + "\n")
+                  print("非 PR CodeQL 运行，不发布 PR 评论；完整结果已写入 step summary")
+                  sys.exit(0)
+              existing = None
+              if same_repo and token:
+                  existing = find_ci_comment(pr, head_sha_for_report)
+              if existing is not None:
+                  summary_body = replace_codeql_section(
+                      existing.get("body"), codeql_section
+                  )
+                  if token and same_repo:
+                      api_request(
+                          "PATCH",
+                          "https://api.github.com/repos/%s/issues/comments/%s"
+                          % (repo, existing.get("id")),
+                          {"body": summary_body},
+                      )
+                      print(
+                          "updated comment #%s on PR #%s with CodeQL results"
+                          % (existing.get("id"), pr)
+                      )
+                  else:
+                      print("缺少 GH_TOKEN，跳过更新 PR 评论", file=sys.stderr)
+                      sys.exit(1)
+              else:
+                  summary_body = build_codeql_only_body(
+                      head_sha_for_report, display_sha, codeql_section, codeql_meta
+                  )
+                  if not same_repo:
+                      print("fork PR 不发布 PR 评论；完整结果已写入 step summary", file=sys.stderr)
+                  elif not token:
+                      print("缺少 GH_TOKEN，跳过发布 PR 评论", file=sys.stderr)
+                      sys.exit(1)
+                  else:
+                      created = api_request(
+                          "POST",
+                          "https://api.github.com/repos/%s/issues/%s/comments" % (repo, pr),
+                          {"body": summary_body},
+                      )
+                      print(
+                          "created CodeQL comment #%s on PR #%s"
+                          % ((created or {}).get("id"), pr)
+                      )
+              print(summary_body)
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as handle:
+                      handle.write(summary_body + "\n")
+              sys.exit(0)
 
           try:
               raw_jobs = []
@@ -164,7 +664,7 @@ jobs:
                       if len(batch) < 100:
                           break
           except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
-              print("查询 Actions jobs 失败: %s" % exc, file=sys.stderr)
+              print("查询 Actions jobs 失败: %s" % describe_exc(exc), file=sys.stderr)
               sys.exit(1)
 
           jobs = list(raw_jobs)
@@ -299,13 +799,20 @@ jobs:
           version_match = re.search(r"版本基准:\s*([^\s(]+)", detail)
           raw_version = version_match.group(1) if version_match else ""
           version = re.sub(r"[^0-9A-Za-z._+-]", "", raw_version) or "?"
-          sha = os.environ.get("HEAD_SHA", "").strip()
-          payload_head_sha = os.environ.get("PR_HEAD_SHA", "").strip()
-          source_sha = payload_head_sha or sha
-          display_sha = re.sub(r"[^0-9a-fA-F]", "", source_sha)[:7] or "?"
-          run_url = os.environ.get("RUN_URL", "").strip()
 
-          lines = [MARKER, "### " + title, ""]
+          codeql_ref = "refs/pull/%s/head" % pr if pr else "refs/heads/main"
+          if head_sha_for_report:
+              wait_for_codeql_run(head_sha_for_report)
+          codeql_section, codeql_meta = build_codeql_section(
+              repo, pr if pr_run else "", head_sha_for_report, codeql_ref, False
+          )
+
+          lines = [
+              MARKER,
+              sha_marker_for(head_sha_for_report),
+              "### " + title,
+              "",
+          ]
           subtitle = [
               "检查提交 <code>" + display_sha + "</code>",
               "版本 <code>" + version + "</code>",
@@ -332,6 +839,8 @@ jobs:
                       lines.append(
                           "  - %s：%s" % (item["name"], status_text(item["conclusion"]))
                       )
+          lines.append("")
+          lines.append(codeql_section)
           lines.extend(
               [
                   "",
@@ -343,7 +852,7 @@ jobs:
                   "",
                   "</details>",
                   "",
-                  "<sub>由 CI Report 工作流自动生成（github-actions[bot]）</sub>",
+                  FOOTER,
               ]
           )
           body = "\n".join(lines)
@@ -354,45 +863,25 @@ jobs:
               with open(summary_path, "a", encoding="utf-8") as handle:
                   handle.write(body + "\n")
 
-          event = os.environ.get("EVENT_NAME", "").strip()
-          pr = os.environ.get("PR_NUMBER", "").strip()
-          head_repo = os.environ.get("HEAD_REPO", "").strip()
-          same_repo = bool(head_repo and repo and head_repo.lower() == repo.lower())
-          lookup_sha = source_sha or sha
-          if event == "pull_request" and not pr and lookup_sha:
-              try:
-                  pulls = api_get(
-                      "https://api.github.com/repos/%s/commits/%s/pulls" % (repo, lookup_sha)
-                  )
-                  if isinstance(pulls, list) and pulls:
-                      pr = str(pulls[0].get("number") or "")
-              except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
-                  print("查询 PR 编号失败: %s" % exc, file=sys.stderr)
-
-          if event == "pull_request" and pr:
-              current_head, head_error = fetch_pr_head(pr)
-              if not current_head:
-                  print(
-                      "无法确认 PR #%s 当前最新提交，停止发布以免发出过期结果：%s"
-                      % (pr, head_error),
-                      file=sys.stderr,
-                  )
-                  sys.exit(1)
-              if not source_sha:
-                  print("缺少可比较的提交 SHA，停止发布以免发出过期结果", file=sys.stderr)
-                  sys.exit(1)
-              if current_head != source_sha:
-                  current_short = re.sub(r"[^0-9a-fA-F]", "", current_head)[:7] or "?"
-                  print(
-                      "跳过过期提交的汇报：运行提交 %s，PR #%s 当前最新提交 %s"
-                      % (display_sha, pr, current_short)
-                  )
-                  sys.exit(0)
-
-          if event == "pull_request" and pr and same_repo:
-              if not token:
-                  print("缺少 GH_TOKEN，跳过发布 PR 评论", file=sys.stderr)
-                  sys.exit(1)
+          if not pr_run or not pr:
+              print("非 PR 运行，不发布 PR 评论；完整结果已写入 step summary")
+              sys.exit(0)
+          if not same_repo:
+              print("fork PR 不发布 PR 评论；完整结果已写入 step summary", file=sys.stderr)
+              sys.exit(0)
+          if not token:
+              print("缺少 GH_TOKEN，跳过发布 PR 评论", file=sys.stderr)
+              sys.exit(1)
+          existing = find_ci_comment(pr, head_sha_for_report)
+          if existing is not None:
+              api_request(
+                  "PATCH",
+                  "https://api.github.com/repos/%s/issues/comments/%s"
+                  % (repo, existing.get("id")),
+                  {"body": body},
+              )
+              print("updated comment #%s on PR #%s" % (existing.get("id"), pr))
+          else:
               request = urllib.request.Request(
                   "https://api.github.com/repos/%s/issues/%s/comments" % (repo, pr),
                   data=json.dumps({"body": body}).encode("utf-8"),
@@ -400,14 +889,10 @@ jobs:
                   method="POST",
               )
               try:
-                  with urllib.request.urlopen(request, timeout=20) as response:
+                  with urllib.request.urlopen(request, timeout=30) as response:
                       created = json.loads(response.read().decode("utf-8") or "null")
               except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError) as exc:
-                  print("发表 PR 评论失败: %s" % exc, file=sys.stderr)
+                  print("发表 PR 评论失败: %s" % describe_exc(exc), file=sys.stderr)
                   sys.exit(1)
-              print("created comment #%s on PR #%s" % (created.get("id"), pr))
-          elif event == "pull_request" and pr and not same_repo:
-              print("fork PR 不发布 PR 评论；完整结果已写入 step summary", file=sys.stderr)
-          else:
-              print("非 PR 运行，不发布 PR 评论；完整结果已写入 step summary")
+              print("created comment #%s on PR #%s" % ((created or {}).get("id"), pr))
           PY

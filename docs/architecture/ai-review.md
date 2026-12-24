@@ -11,7 +11,10 @@
 重新评估。非阻塞建议转成 issue 跟踪，PR 解决已有 issue 后自动关闭。对白名单内、不涉及
 应用底层代码的维护类问题（文档、测试等），AI 可以在当前 PR 内自动修复并推送，或另开 issue
 与修复 PR 走独立审核轮次；应用底层代码、随包资源、构建配置以及可执行 / CI 信任边界路径
-绝不自动修改。本文说明这套流程的边界、判定规则与运维方式。
+绝不自动修改。PR 合并或关闭后，讨论区的新评论 / 评审仍会触发 AI 跟进：回答原因与问题、
+关闭已被合并 PR 解决的 issue、按需创建跟进 issue，或对独立维护类问题走 `new_pr` 自动修复。
+CI Report Bot 在每次 CI / CodeQL 完成后汇总检查结果并报告 CodeQL 扫描结果。本文说明这套
+流程的边界、判定规则与运维方式。
 
 ## 流程
 
@@ -43,6 +46,18 @@ tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
         ├─ CI 未通过：发总结评论 → 不合并
         └─ 无阻塞且 CI success：直接调用 GitHub 合并接口（merge）→ 删除 head 分支
              → 关闭被本次 PR 解决的 issue → 发总结评论
+
+PR 合并 / 关闭后的新评论或评审
+        │
+        ▼
+AI Review 进入「合并后跟进」模式（不等待 CI、不再合并）
+        │ 读取完整讨论区、开放 issue 与 PR 改动
+        ▼
+DeepSeek 以讨论参与者身份回应并决定后续动作
+        ├─ 回答维护者 / 其他参与者 / 机器人的提问与解释（写在「讨论回应」）
+        ├─ 合并后的 PR 确实解决的开放 issue → 复核后关闭并注明依据
+        ├─ 需要跟踪的后续事项 → 创建 [AI 跟进] issue 跟踪
+        └─ 独立维护类问题 → 只允许 auto_fix.new_pr 走 issue + ai-fix 修复 PR 独立审核
 ```
 
 - 不使用 GitHub 原生 auto-merge，不要求人工批准，也不要求人工复审；AI 是最终判定标准。
@@ -53,6 +68,32 @@ tooling/ai-review.py → DeepSeek API（deepseek-flash / low）
   `CONTRIBUTING.md` 等可执行或 CI 信任边界文件；这些阻塞问题需要维护者人工处理，底层代码
   还需要在本地改完、完成本地构建后重新推送，新一轮 CI 完成后会自动再次审核。
 - 外部贡献者与 fork PR 不进入自动审核与合并，仍由维护者人工处理。
+
+## CI Report 与 CodeQL 汇报
+
+`.github/workflows/ci-report.yml` 监听 `CI` 与 `CodeQL` 两个工作流的 `workflow_run`，在默认
+分支上下文以 `github-actions[bot]` 身份在同仓库 PR 下维护汇报评论：
+
+- **每个提交一条评论**：评论正文带 `<!-- guncat-ci-bot:sha:<提交 SHA> -->` 隐藏标记；同一提交
+  后续的 CI 重跑或 CodeQL 完成事件会更新同一条评论，而不是重复刷屏。
+- **CI 检查明细**：沿用原有汇总（各 job 步骤结论、版本号同步点明细）；CI 完成时若该提交的
+  CodeQL 运行仍在进行，会短暂等待其完成（默认最多 180 秒，可用环境变量
+  `CODEQL_WAIT_TIMEOUT_SECONDS` / `CODEQL_POLL_INTERVAL_SECONDS` 调整），随后把扫描结果写进
+  同一条评论。
+- **CodeQL 代码扫描**：通过 GitHub 代码扫描 API 读取该 PR 提交的 CodeQL analyses 与开放
+  alerts，按语言汇总结果数量，并列出开放告警的规则、严重级别、位置与链接；未发现结果时写明
+  「未发现告警」。CodeQL 单独完成时会再次触发 CI Report，定位同提交评论并用最新的 CodeQL
+  小节替换其中的 `<!-- guncat-codeql:start -->` / `<!-- guncat-codeql:end -->` 区块；找不到
+  同提交评论时单独发布一条 CodeQL 汇报评论。CodeQL 运行失败、仍在进行或无扫描记录时也会
+  如实标注，不把「没有结果」写成「通过」。
+- **CodeQL 默认配置适配**：GitHub 默认设置的 CodeQL 动态工作流运行名可能是 `PR #80` /
+  `Push on main`，事件为 `dynamic`；脚本按 `dynamic/github-code-scanning/codeql` 路径识别，
+  并从 `workflow_run.head_branch`（`refs/pull/<n>/head`）解析 PR 编号。推送到 `main` 的
+  CodeQL 运行与 fork PR 只写 step summary，不发 PR 评论。
+- **权限与安全**：工作流申请 `actions: read`、`issues: write`、`pull-requests: write` 与
+  `security-events: read`；不检出、不执行任何 PR 代码，只读取 Actions / 代码扫描 API 与
+  CI 上传的版本号检查文本产物。并发组按提交 SHA 串行化，避免 CI 与 CodeQL 同时更新产生重复
+  评论。
 
 ## 讨论区、插话与事件驱动复审
 
@@ -83,7 +124,8 @@ AI 审核开始后会通过 GitHub API 读取 PR 的完整讨论区，不按来�
    `pull_request_review`（submitted）、`pull_request_review_comment`（created）事件先经
    `triage` 预检；只跳过 AI 审核自身（`github-actions[bot]`）新发的评论 / 行内意见（避免
    自我循环）以及自身评论的普通编辑（勾选手动重审复选框除外）。非成员的人类评论同样会唤醒
-   审核——本仓库协作者不多，不按 `author_association` 过滤讨论参与者。
+   审核——本仓库协作者不多，不按 `author_association` 过滤讨论参与者。PR 已合并或关闭时，
+   这些评论 / 评审事件不会因为 PR 已关闭而被跳过，而是进入下面的「合并后跟进」模式。
 4. **插话（interrupt）**：每次模型调用结束后、写入任何评论与合并之前，脚本重新读取讨论区并
    与送入模型时的快照比较。出现新发言（新增评论 / 评审 / 行内意见，或已有评论被编辑）时，
    不会直接合并旧结论，而是把上一条模型回复作为 `assistant` 消息、把新发言作为 `<interrupt>`
@@ -105,6 +147,34 @@ AI 审核开始后会通过 GitHub API 读取 PR 的完整讨论区，不按来�
    GitHub 会以 `issue_comment` 的 `edited` 事件触发新一轮审核：脚本识别勾选标记，用事件
    `sender` 作为操作者并通过协作者权限接口确认其权限为 `admin` / `write` / `maintain`；
    手动重审只重新审核当前提交与讨论区，不把整条总结评论当作新意见交给模型。取消勾选不会触发。
+
+## 合并后跟进
+
+PR 合并或关闭后，自动合并流程已经完成，但讨论区里的新意见仍会被利用，AI 继续作为参与者
+「有问必答」：
+
+- **触发条件**：PR 状态为已合并或已关闭时，`issue_comment`（created / edited）、
+  `pull_request_review`（submitted）、`pull_request_review_comment`（created）以及手动
+  `workflow_dispatch`（填写 PR 编号）都会进入合并后跟进模式；由 CI 完成触发的
+  `workflow_run`（`RUN_EVENT=pull_request`）在 PR 已关闭时仍按旧逻辑跳过，避免合并后重复审核。
+  触发者仍受原有规则约束：只处理受信任作者 / 带标记的 AI 修复 PR；`github-actions[bot]` 自身
+  新评论继续跳过以防自循环，其他机器人（如 Copilot）与任何人类的新发言都会响应。
+- **不等待 CI、不再合并**：合并后模式不轮询 CI 结论，不写行内评审意见，不调用合并接口，
+  也不要求 HAP 构建证明；`approved` 缺省按 true 处理，`requires_hap_build` 强制为 false。
+- **回应**：模型读取完整讨论区、开放 issue、PR 改动与提交信息，针对触发发言与未回应的提问
+  在 `reply` 中给出原因、核实结果或下一步动作，总结评论标题为「AI 合并后跟进回复」/
+  「AI 关闭后跟进回复」；评论同样带 AI 审核标记与「手动重新审核」复选框，供维护者按需重跑。
+- **关闭已解决 issue**：模型可在 `resolved_issues` 中列出被已合并 PR 改动确实解决的开放
+  issue，脚本复核其仍在开放列表后关闭并注明依据（`merge commit` 与原因）。PR 仅关闭但未
+  合并时不会自动关闭任何 issue，并在评论中说明。
+- **创建跟进 issue**：`issues` 中的后续事项（新缺陷、遗漏清理、改进建议等）统一按建议处理，
+  脚本以 `[AI 跟进]` 前缀创建 GitHub issue 跟踪，沿用指纹去重与单轮数量上限。
+- **独立维护类自动修复**：合并后只允许 `auto_fix.mode = "new_pr"`，脚本会新建 issue 与
+  `ai-fix/<指纹>` 修复 PR 走独立审核合并轮次；`same_pr` 不再可用（原 PR 已合并或关闭），
+  会被忽略并在评论中注明「自动修复未生效」。应用底层代码、可执行与 CI 信任边界路径仍绝不
+  自动修改。
+- **失败处理**：模型异常或非法 JSON 时发布「AI 合并后跟进异常」评论（不写「不合并」），
+  不影响已合并结果；后续新评论可再次触发。
 
 ## 维护类问题自动修复
 
@@ -167,6 +237,8 @@ AI 审核开始后会通过 GitHub API 读取 PR 的完整讨论区，不按来�
   不再自动修复，照常留下阻塞意见并转 suggestion issue。
 - AI 自己创建的修复 PR 只允许 `same_pr` 继续修正，不再派生新的 `new_pr` 修复，避免跨 PR
   的链式循环。
+- 合并后跟进中的 `new_pr` 不计入原 PR 的 2 轮上限（原 PR 已结束），依靠 issue 指纹与已有
+  修复分支去重避免重复创建。
 - 修复过程中任何一步失败（读取文件、模型异常、校验不通过、GitHub API 失败、触发 CI 失败）
   都只会记录日志并在总结评论写明「自动修复未生效」或「触发新一轮 CI 失败」，不会影响原 PR
   的阻塞判定与后续人工处理。
@@ -177,12 +249,16 @@ AI 审核开始后会通过 GitHub API 读取 PR 的完整讨论区，不按来�
 
 - 审核结论里的 `suggestion`（非阻塞建议）不影响合并，脚本会自动新建 GitHub issue 跟踪：
   标题带 `[AI 审核建议]` 前缀，正文带 `<!-- guncat-ai-suggestion:<指纹> -->` 机读标记。
+- 合并后跟进中的后续事项同样按指纹去重，标题改用 `[AI 跟进]` 前缀、正文标注
+  「AI 合并后跟进事项」；模型在合并后把 `issues` 标为 blocking 时也按跟进建议处理。
 - 指纹由「文件路径 + 建议标题」生成；如果已有开放 issue 带相同标记，不会重复创建。单个 PR
   最多创建 10 个建议 issue；创建失败只记日志，不阻塞合并。
 - 每轮审核都会读取当前开放 issue（不含 PR，最多 50 个）并放进提示词。模型输出的
   `resolved_issues` 只能引用这份列表中的编号，脚本还会再校验一次，未知编号直接丢弃。
 - 只有 PR 合并成功后，脚本才会给被解决的 issue 发一条说明评论，并以
   `state=closed, state_reason=completed` 关闭；PR 未合并或合并失败时不会关闭任何 issue。
+  合并后跟进中确认被已合并 PR 解决的 issue 也走同一关闭流程，并注明 `merge commit` 与依据；
+  PR 仅关闭未合并时跳过关闭并在评论中说明。
 - `same_pr` 自动修复成功的轮次不会为本次的 suggestion 创建 issue，下一轮审核会针对新提交
   重新给出结论；`new_pr` 模式自己创建的 issue 与修复 PR 走独立的合并轮次。
 
@@ -212,6 +288,9 @@ AI 审核开始后会通过 GitHub API 读取 PR 的完整讨论区，不按来�
   本次不合并，并会在 PR 上留下异常说明评论。审核后重新读取讨论区失败、或讨论持续更新超过
   插话上限时，本轮同样不合并（后者交由后续事件触发的审核继续）。审核期间 PR head 变化时，
   本轮结果直接作废，不写评论也不合并，等待新提交触发的下一轮审核。
+- **合并后跟进边界**：PR 已合并或关闭时的跟进不再有合并门禁，模型异常会发布「AI 合并后跟进
+  异常」评论；跟进期间 PR 被重新打开或 head 变化时本轮结果作废，不写评论。自动修复只接受
+  `new_pr` 模式并沿用原有维护类路径白名单与精确片段校验。
 - **同仓库限制**：只处理 `OWNER` / `MEMBER` / `COLLABORATOR` 且 head 仓库为本仓库的 PR，
   以及 Guncat AI Review 自己创建、带 `<!-- guncat-ai-fix-pr:... -->` 标记的修复 PR；
   恶意 fork PR 无法触发模型调用、评论或合并。
@@ -256,6 +335,7 @@ AI 审核开始后会通过 GitHub API 读取 PR 的完整讨论区，不按来�
   新发的评论 / 行内意见以及自身评论的普通编辑（避免自我循环）；有仓库写权限的用户勾选 AI
   总结评论里的「手动重新审核」复选框会走手动重审分支。审核期间讨论区出现新发言时，由脚本
   在模型调用结束后的安全边界作为 `<interrupt>` 插话并入当前运行（最多 3 轮）。
+  PR 已合并或关闭时，这些评论 / 评审事件改走「合并后跟进」模式，不等待 CI、不再合并。
 - 自动修复推送的提交由 `workflow_dispatch` 显式触发 `ci.yml` 与 `ai-review.yml`（携带
   `pr_number` / `head_sha` 输入）；被 dispatch 的 AI 审核在默认分支上下文运行，轮询对应
   提交的 CI 结论后再审核与合并，不依赖 `workflow_run` 级联。手动在 Actions 页面运行
@@ -275,12 +355,15 @@ AI 审核开始后会通过 GitHub API 读取 PR 的完整讨论区，不按来�
   审核不被打断，排队中的旧运行会被更新的有效事件替换；过期结果由 `HEAD_SHA` 校验与合并前
   重读 PR head 丢弃。
 - 合并后不经过人工操作；如 AI 漏判导致问题，维护者按普通 PR 或直接 revert 处理。
+- PR 合并或关闭后的新评论 / 评审仍会触发 AI 跟进（见「合并后跟进」）；如 AI 漏判导致问题
+  且无法在后续跟进中补救，维护者按普通 PR 或直接 revert 处理。
 
 ## 文件与配置
 
 | 位置 | 作用 |
 | --- | --- |
 | `.github/workflows/ai-review.yml` | CI 完成、机器人 / 维护者评论或评审后触发的 AI 审核与合并工作流 |
+| `.github/workflows/ci-report.yml` | CI / CodeQL 完成后的 Bot 汇报：同一提交一条评论，汇总 CI 检查与 CodeQL 扫描结果 |
 | `tooling/ai-review.py` | 审核脚本：构造 diff 上下文、调用模型、落评论、决定合并 |
 | `test/ai-review-harness/test_ai_review.py` | 离线单测（纯逻辑与流程模拟，不访问网络），CI 每次运行 |
 | `AGENTS.md` / `CONTRIBUTING.md` | 协作流程说明 |

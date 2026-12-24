@@ -396,6 +396,15 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   评估；达到上限仍有新发言时本轮不合并，交由后续事件触发的审核继续。工作流先由独立的
   `triage` job 做来源预检，通过的事件才进入按 PR 串行的 `review` job 并发组
   （`cancel-in-progress: false`），避免无关事件占掉排队中的有效复审。
+- **合并后继续跟进**：PR 合并或关闭后，讨论区的新评论 / 评审（人类或其他机器人）不会被
+  跳过，而是进入「合并后跟进」模式：不等待 CI、不再合并，AI 继续作为参与者回应问题与解释；
+  已合并 PR 确实解决的开放 issue 会复核后关闭并注明依据，需要跟踪的后续事项会创建为
+  `[AI 跟进]` issue，独立维护类问题只允许走 `new_pr` 自动修复（新建 issue 与 ai-fix 修复 PR），
+  `same_pr` 会被忽略。合并后跟进评论仍带「手动重新审核」复选框。
+- **CI 与 CodeQL 汇报**：CI Report Bot 在同仓库 PR 下为每个提交维护一条汇报评论，汇总 CI
+  检查明细与 CodeQL 扫描结果（按语言结果数、开放告警规则 / 严重级别 / 位置与链接）；CI
+  完成时若 CodeQL 仍在运行会短暂等待，CodeQL 单独完成时更新同一条评论，运行失败或无结果时
+  如实标注。
 - **空内容与解析失败会重试**：DeepSeek 偶发返回空内容、缺少 `choices`、超时或限流时会自动
   重试（单次超时 300 秒、最多 4 次，首次空内容后关闭思考模式重试），结论 JSON 解析失败也会
   追加纠正提示再试一次；不会把偶发空内容直接当成审核不通过卡住。重试全部失败才发布异常说明
@@ -405,8 +414,9 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   Actions 页面手动运行 `ai-review.yml`，只需填 PR 编号。模型输出上限按 384K 的约 17%
   设为 `MAX_TOKENS = 65536`，不再用 8192 这种会被思考过程一次耗尽的预算。
 - **建议转 issue 与关闭已解决 issue**：非阻塞建议会自动新建 GitHub issue 跟踪（按指纹去重）；
-  AI 审核时会读取开放 issue，PR 合并后把被本次 PR 解决的 issue 自动关闭。自动修复成功的
-  同 PR 轮次不再重复建建议 issue，由新一轮审核重新给出结论。
+  AI 审核时会读取开放 issue，PR 合并后把被本次 PR 解决的 issue 自动关闭；合并后跟进中确认
+  被已合并 PR 解决的 issue 同样关闭，新的后续事项以 `[AI 跟进]` 前缀创建 issue（PR 仅关闭
+  未合并时不关闭 issue）。自动修复成功的同 PR 轮次不再重复建建议 issue，由新一轮审核重新给出结论。
 - **HAP 构建证明按改动性质判断**：只有改到应用底层代码（ArkTS 实质逻辑、原生层、随包库、
   Python 运行库、构建配置等）时，AI 才要求本地 `tools/build-check.ps1` 已通过的证据（写在
   PR 描述 / 提交信息，勾选 PR 模板里的「真实 ArkTS 编译」，或加 `hap-built` 标签）；纯文档、
