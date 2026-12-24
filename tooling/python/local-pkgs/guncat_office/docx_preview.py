@@ -64,6 +64,26 @@ def line_height_pt(size_pt, spacing=1.5):
     return float(size_pt) * LINE_FACTOR * float(spacing)
 
 
+def norm_line_spacing(value, default=1.55):
+    """行距倍率安全收敛：空值/非法值回退默认，非有限值回退默认，下限 1.0。"""
+    if value is None or value == "":
+        value = default
+    v = float(value)
+    if not math.isfinite(v):
+        return float(max(1.0, default))
+    return max(1.0, v)
+
+
+def norm_nonneg(value, default=0.0):
+    """非负排版量（pt / 字符数）安全收敛：空值/非法值回退默认，非有限值回退默认，下限 0。"""
+    if value is None or value == "":
+        value = default
+    v = float(value)
+    if not math.isfinite(v):
+        return float(max(0.0, default))
+    return max(0.0, v)
+
+
 def line_height_px(size_px, spacing=1.5):
     return float(size_px) * LINE_FACTOR * float(spacing)
 
@@ -3007,9 +3027,9 @@ class _Paginator:
         self.dark = dark
         self.fb = fb
         self.base_size = float(cfg.get("body_size_pt", 11.0))
-        self.base_ls = float(cfg.get("body_line_spacing", 1.55))
-        self.base_after = float(cfg.get("body_space_after_pt", 7.0))
-        self.first_indent_chars = float(cfg.get("body_first_indent_chars", 2.0))
+        self.base_ls = norm_line_spacing(cfg.get("body_line_spacing", 1.55))
+        self.base_after = norm_nonneg(cfg.get("body_space_after_pt", 7.0))
+        self.first_indent_chars = norm_nonneg(cfg.get("body_first_indent_chars", 2.0))
         self.toc_n = 0
         if cover_ctx:
             self.pages.append({"kind": "cover", "ops": self._cover_ops(cover_ctx)})
@@ -3116,8 +3136,8 @@ class _Paginator:
             indent = (not lead) and align in ("left", "justify") and has_cjk
         first_indent_pt = float(b.get("first_indent_pt")) if b.get("first_indent_pt") is not None else (self.first_indent_chars * size if indent else 0.0)
         space_before = float(b.get("space_before_pt") if b.get("space_before_pt") is not None else 0.0)
-        space_after = float(b.get("space_after_pt") if b.get("space_after_pt") is not None else (11.0 if lead else self.base_after))
-        ls = float(b.get("line_spacing") or (1.62 if lead else self.base_ls))
+        space_after = norm_nonneg(b.get("space_after_pt") if b.get("space_after_pt") is not None else (11.0 if lead else self.base_after))
+        ls = norm_line_spacing(b.get("line_spacing") or (1.62 if lead else self.base_ls))
         spans = parse_inline(text)
         op, lines, lh = self._rich_op(spans, self.x0, self.y, self.cw, "body", size, color, align=align,
                                       line_spacing=ls, first_indent=px_pt(first_indent_pt))
@@ -3491,7 +3511,7 @@ class _Paginator:
         pad_x = px_cm(pad_x_cm)
         pad_y = px_cm(pad_y_cm)
         pad_hy = px_cm(pad_hy_cm)
-        tls = float(b.get("line_spacing") or 1.38)
+        tls = norm_line_spacing(b.get("line_spacing") or 1.38)
         lh = px_pt(line_height_pt(fs, tls))
         hlh = px_pt(line_height_pt(hfs, 1.32))
         align_param = b.get("align")
@@ -3922,7 +3942,7 @@ class _Paginator:
         numbered = bool(b.get("numbered"))
         start = int(b.get("start") or 1)
         size = float(b.get("size") or 10.6)
-        ls = float(b.get("line_spacing") or 1.55)
+        ls = norm_line_spacing(b.get("line_spacing") or 1.55)
         lh = px_pt(line_height_pt(size, ls))
         color = b.get("color") or self.ink
         prefix_w = px_cm(0.72) if numbered else px_cm(0.52)
