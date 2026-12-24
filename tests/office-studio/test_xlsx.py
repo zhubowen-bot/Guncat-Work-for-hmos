@@ -1341,6 +1341,36 @@ class TestChartsAndConditionalPreview(unittest.TestCase):
         self.assertTrue(primary)
         self.assertLess(max(y for (_, y), _, _ in secondary), min(y for (_, y), _ in primary))
 
+    def test_horizontal_secondary_axis_reserves_bar_label_width(self):
+        wb = Workbook(title="图表", theme="editorial-ivory", aigc=False)
+        ws = wb.sheet("S")
+        ws.chart("combo", 1, 1, categories=["A", "B"], series=[
+            {"name": "p", "values": [9250000, 4625000], "color": "#FF0000", "type": "bar"},
+            {"name": "s", "values": [0.1, 0.2], "color": "#0000FF", "type": "bar", "axis": "secondary"},
+        ], width_px=400, height_px=240, legend=False, show_values=True,
+            num_format="#,##0", secondary_num_format="0.0%")
+        spec = wb.sheets[0].charts[0]
+        labels = []
+        original_text = ImageDraw.ImageDraw.text
+
+        def capture_text(draw_self, xy, text, *args, **kwargs):
+            anchor = kwargs.get("anchor")
+            if anchor == "lm":
+                bbox = draw_self.textbbox(xy, text, font=kwargs.get("font"), anchor=anchor)
+                labels.append((text, bbox, draw_self.im.size[0]))
+            return original_text(draw_self, xy, text, *args, **kwargs)
+
+        with mock.patch.object(ImageDraw.ImageDraw, "text", capture_text):
+            xp.render_chart_image(spec, wb.theme, 1.0)
+        texts = [text for text, _, _ in labels]
+        self.assertEqual(texts.count("9,250,000"), 1)
+        self.assertEqual(texts.count("4,625,000"), 1)
+        self.assertEqual(texts.count("10.0%"), 1)
+        self.assertEqual(texts.count("20.0%"), 1)
+        for _, bbox, canvas_w in labels:
+            self.assertGreaterEqual(bbox[0], 0)
+            self.assertLessEqual(bbox[2], canvas_w - 10)
+
     def test_conditional_preview_engine(self):
         d = _workdir("cf")
         try:

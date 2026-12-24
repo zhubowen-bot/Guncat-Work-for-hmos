@@ -1336,6 +1336,35 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
         except Exception:
             return len(text) * 8.0 * u
 
+    def _series_fmt(sec_axis: bool, kind_: str) -> str:
+        base_fmt = sec_fmt if sec_axis else num_fmt
+        if pct_stack and kind_ in ("column", "bar", "area"):
+            return base_fmt if "%" in base_fmt else "0%"
+        return base_fmt
+
+    def _bar_label_texts(s_: dict) -> list[str]:
+        kind_ = str(s_["type"] or base_kind).lower()
+        if kind_ not in ("column", "bar", "line", "area"):
+            kind_ = base_kind
+        if kind_ != "bar":
+            return []
+        sec_axis = s_["axis"] == "secondary"
+        lab_fmt = _series_fmt(sec_axis, kind_)
+        group: list[dict] = []
+        if pct_stack:
+            axis_group = sec if sec_axis else prim
+            group = [s2 for s2 in axis_group if str(s2["type"] or "").lower() == "bar"] or axis_group
+        labels: list[str] = []
+        for i, value in enumerate(s_["values"]):
+            if value is None:
+                continue
+            label_value = value
+            if group:
+                denom = sum(abs(x) for x in [s3["values"][i] for s3 in group] if x is not None) or 1.0
+                label_value = value / denom
+            labels.append(format_display(label_value, lab_fmt))
+        return labels
+
     # 布局：先量出坐标轴占位
     plot_h_guess = max(10.0, plot_bottom - plot_top)
     plot_w_guess = max(10.0, plot_right - plot_left)
@@ -1359,10 +1388,12 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
                 cat_lines_max = min(2, len(lines))
         bottom_h += (cat_lines_max - 1) * cat_size * PX_PER_PT * u * 1.35
     right_w = (max([_tw(axfont, t) for t in slabels] + [0.0]) + 12 * u) if (sec and not horizontal) else 0.0
-    if horizontal and spec.get("show_values", True) and not sec:
-        # 横向条形的数值标签画在条形末端右侧，预留标签宽度避免贴边裁切
-        lab_w = max([_tw(labfont, format_display(v, p_fmt)) for s_ in prim for v in s_["values"] if v is not None] + [0.0]) + 10 * u
-        right_w = max(right_w, lab_w)
+    if horizontal and spec.get("show_values", True):
+        # 横向条形的数值标签画在条形末端右侧，预留所有主轴 / 次轴条形系列的标签宽度避免贴边裁切
+        bar_labels = [label for s_ in series_all for label in _bar_label_texts(s_)]
+        if bar_labels:
+            lab_w = max(_tw(labfont, label) for label in bar_labels) + 10 * u
+            right_w = max(right_w, lab_w)
     pl = plot_left + left_w
     pr = plot_right - right_w
     pt = plot_top + top_h
@@ -1468,12 +1499,6 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
     zero_x = px_(0.0) if p_lo <= 0.0 <= p_hi else (pl if p_hi <= 0 else pr)
     zero_y2 = sy(0.0) if s_lo <= 0.0 <= s_hi else (pb if s_hi <= 0 else pt)
     zero_x2 = sx(0.0) if s_lo <= 0.0 <= s_hi else (pl if s_hi <= 0 else pr)
-
-    def _series_fmt(sec_axis: bool, kind_: str) -> str:
-        base_fmt = sec_fmt if sec_axis else num_fmt
-        if pct_stack and kind_ in ("column", "bar", "area"):
-            return base_fmt if "%" in base_fmt else "0%"
-        return base_fmt
 
     def _draw_point_series(s_: dict, axis_vals: tuple[float, float, float], kind_: str, draw_labels: bool = True) -> None:
         color = s_["color"]
