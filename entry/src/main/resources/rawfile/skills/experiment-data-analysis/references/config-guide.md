@@ -15,7 +15,7 @@ python3 .skills/experiment-data-analysis/scripts/exp_analysis.py --help
 cd <工作目录> && python3 .skills/experiment-data-analysis/scripts/exp_analysis.py config.json
 ```
 
-路径规则：配置里的 `data_file` 先按当前工作目录（cwd）相对路径解析；找不到时回退到**配置文件所在目录**相对路径；`output_dir` 相对 cwd（默认 `experiment_output`），不存在会自动创建。报告中数据文件名只显示相对路径或文件名，不泄露本地绝对路径。
+路径规则：配置里的 `data_file` 先按当前工作目录（cwd）相对路径解析；找不到时回退到**配置文件所在目录**相对路径；`output_dir` 相对 cwd（默认 `experiment_output`），不存在会自动创建；命令行显式传 `--output-dir DIR` 时覆盖配置里的 `output_dir`（类型1 主流程与 ICC/RM/混合有限 CLI 均适用）。报告中数据文件名只显示相对路径或文件名，不泄露本地绝对路径。
 
 ## 2. 配置字段（类型1 主流程）
 
@@ -24,7 +24,7 @@ cd <工作目录> && python3 .skills/experiment-data-analysis/scripts/exp_analys
 | 字段 | 类型 | 必需 | 说明 |
 |---|---|---|---|
 | `data_file` | string | 是 | 数据文件路径（CSV/TSV/XLSX；见路径规则） |
-| `output_dir` | string | 否 | 报告输出目录，默认 `experiment_output`（相对 cwd） |
+| `output_dir` | string | 否 | 报告输出目录，默认 `experiment_output`（相对 cwd）；命令行 `--output-dir` 优先 |
 | `factors` | object | 是 | 自变量定义，见下；1–4 个（>4 会报错，需简化模型） |
 | `scales` | object | 否 | 量表题项：`{量表名: [题项列, ...]}`；自动生成均值列并计算 α |
 | `manipulation_checks` | array | 否 | 操纵检验题，见下 |
@@ -130,13 +130,13 @@ python3 .skills/experiment-data-analysis/scripts/exp_analysis.py --rm-anova rm.c
 python3 .skills/experiment-data-analysis/scripts/exp_analysis.py --mixed-anova mixed.csv --subject 被试 --within 时间 --between 组别 --dv 因变量 [--output-dir out]
 ```
 
-- 有限 CLI（icc/rm/mixed）把 Markdown 报告打印到 stdout；给 `--output-dir DIR` 时另写 `icc_results.json`+`icc_report.md` / `rm_anova_*` / `mixed_anova_*`（JSON 为清洗后的结构化结果）。
+- 有限 CLI（icc/rm/mixed）把 Markdown 报告打印到 stdout；给 `--output-dir DIR` 时另写 `icc_results.json`+`icc_report.md` / `rm_anova_*` / `mixed_anova_*`（JSON 为清洗后的结构化结果）。类型1 主流程也接受 `--output-dir DIR`：它优先于配置中的 `output_dir`，产物路径以 stdout JSON 的 `output_dir`/`results`/`report`/`plot` 为准。
 - 类型1 支持 `--no-plot`、`--plot-lang auto|zh|en`；`--version` 显示版本。
 - 退出码：`0` 成功；`1` 配置/输入错误（缺字段、映射后水平不足、文件不存在、变量校验失败等）；`2` 数据格式或依赖错误（.sav、无法读取、numpy 缺失等）；`3` 统计执行错误（空单元、奇异、样本不足、全部 DV 失败等）。错误信息输出到 stderr，中文可读；调试可用环境变量 `EXP_ANALYSIS_DEBUG=1` 打印 traceback（不影响正常结果）。
 
 ## 4. 输出结构
 
-类型1 在 `output_dir` 写：`analysis_results.json`、`analysis_report.md`、`interaction_plot.png`（≥2 因素且成功时）。
+类型1 在最终生效的 `output_dir`（命令行 `--output-dir` 优先于配置）写：`analysis_results.json`、`analysis_report.md`、`interaction_plot.png`（≥2 因素且成功时）。
 
 `analysis_results.json` 顶层：
 

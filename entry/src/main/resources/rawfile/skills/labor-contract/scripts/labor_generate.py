@@ -11,7 +11,7 @@
 输出：
   <out-dir>/<name>.md    策略判断卡 + 完整合同正文 + 已重点处理事项 + 待补充字段清单
   <out-dir>/<name>.docx  仅合同正文（标题、主体信息、条款、签署区），关键条款标题与待填占位符高亮
-  <out-dir>/<name>_meta.json  非敏感生成参数、策略判断与条款统计（便于复核；不含当事人/薪资/日期原文）
+  <out-dir>/<name>_meta.json  仅非敏感结构字段（合同类型/岗位/期限/试用期/竞业/工时/地区/发薪日/条款数）与策略判断卡；不含原始命令行参数、当事人、证件号、薪资或日期原文
 
 边界：仅生成中国大陆标准劳动合同；不编造主体、证件、日期、工资等事实，缺失值统一用占位符；不生成劳务/实习/外包/返聘协议；不含股权激励计划、专项培训协议、竞业限制协议正文（以另行签署协议承接，竞业限制基础条款可选用）。
 """
@@ -756,7 +756,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
             return 1
         write_docx(contract_text, docx_path)
         lines.append("合同 DOCX（仅合同正文，不含策略卡）：%s" % docx_path)
-    lines.append("生成参数与策略：%s" % meta_out)
+    lines.append("结构字段与策略卡：%s" % meta_out)
     print("\n".join(lines))
     return 0
 

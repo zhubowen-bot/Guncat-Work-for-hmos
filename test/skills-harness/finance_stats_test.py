@@ -756,6 +756,33 @@ class ExperimentEndToEndTest(unittest.TestCase):
         self.assertIn("Holm", " ".join(loaded["limitations"]))
         self.assertTrue(any("内置正则化不完全 Beta/Gamma" in l or "scipy.stats" in l for l in loaded["limitations"]))
 
+    def test_cli_output_dir_overrides_config_and_reports_actual_paths(self):
+        import subprocess
+        tmp = _tmpdir(self)
+        sample = EXP / "assets" / "sample"
+        shutil.copy(sample / "data.csv", tmp / "data.csv")
+        cfg = json.loads((sample / "config.json").read_text(encoding="utf-8"))
+        cfg["data_file"] = "data.csv"
+        cfg["output_dir"] = str(tmp / "config_out")
+        cfg["mediation"]["n_boot"] = 1000
+        (tmp / "config.json").write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
+        proc = subprocess.run(
+            [sys.executable, str(EXP / "scripts" / "exp_analysis.py"), "config.json", "--output-dir", "cli_out"],
+            cwd=tmp, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=180,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout[-2000:] + proc.stderr[-2000:])
+        summary = json.loads(proc.stdout)
+        cli_out = (tmp / "cli_out").resolve()
+        self.assertEqual(Path(summary["output_dir"]).resolve(), cli_out)
+        self.assertEqual(Path(summary["results"]).resolve(), cli_out / "analysis_results.json")
+        self.assertEqual(Path(summary["report"]).resolve(), cli_out / "analysis_report.md")
+        self.assertEqual(Path(summary["plot"]).resolve(), cli_out / "interaction_plot.png")
+        self.assertTrue((cli_out / "analysis_results.json").is_file())
+        self.assertTrue((cli_out / "analysis_report.md").is_file())
+        self.assertTrue((cli_out / "interaction_plot.png").is_file())
+        self.assertFalse((tmp / "config_out").exists(), "显式 --output-dir 时不得再写配置里的旧目录")
+
     def test_sav_rejected_and_missing_column_errors(self):
         tmp = _tmpdir(self)
         sav = tmp / "fake.sav"

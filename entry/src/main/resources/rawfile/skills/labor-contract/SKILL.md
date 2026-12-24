@@ -68,7 +68,7 @@ python3 .skills/labor-contract/scripts/labor_review.py review \
    - 漏报：脚本未覆盖的 LCR002 主体资格、LCR016/017 解释与附件、特殊岗位专项、行业口径、扩展风险（EXTENDED-xx）→ 写入 `analyst_issues.json`。
    - 定级与谈判边界是否合理；空白模板待填是否被误当风险。
 3. **逐规则补充**（对照 `review-rules.md`）：主体资格与证照、岗位/地点/调岗、工时与加班认定、薪酬/绩效/提成、社保、试用期、保密/知识产权/竞业、服务期、解除终止、交接与赔偿、送达、规章制度、特殊岗位（持证/轮班/停岗）、女职工保护、个人信息。
-4. **补充 issues 写入 `analyst_issues.json`**（工作区 UTF-8），格式见 `review-playbook.md` `5：`rule_id`（缺失则自动 `EXTENDED-01` 起）、`risk_level`（高/中/低）、`risk_type`、`risk_title`、`clause_title`、`clause_position`、`original_excerpt`（逐字原文）、`risk_message`（风险提示）、`risk_analysis`（后果分析）、`revision_suggestion`（落地改法）、`revised_text_example`（示例文本，优先可执行/AI 方口径）、`legal_basis`、`negotiation`、`confidence`。每条须原子化、原文锚定、不过度推断。
+4. **补充 issues 写入 `analyst_issues.json`**（工作区 UTF-8），格式见 `review-playbook.md` 第 5 节：`rule_id`（缺失则自动 `EXTENDED-01` 起）、`risk_level`（高/中/低）、`risk_type`、`risk_title`、`clause_title`、`clause_position`、`original_excerpt`（逐字原文）、`risk_message`（风险提示）、`risk_analysis`（后果分析）、`revision_suggestion`（落地改法）、`revised_text_example`（示例文本，优先可执行/AI 方口径）、`legal_basis`、`negotiation`、`confidence`。每条须原子化、原文锚定、不过度推断。
 5. **合并重渲染并生成批注**：
 
 ```bash
@@ -81,7 +81,7 @@ python3 .skills/labor-contract/scripts/labor_review.py review \
 
 ### A4 · 质量门控与交付
 
-逐项自查（详见 `review-playbook.md` `7）：
+逐项自查（详见 `review-playbook.md` 第 7 节）：
 
 | # | 检查 | 通过标准 |
 |---|---|---|
@@ -124,18 +124,18 @@ python3 .skills/labor-contract/scripts/labor_generate.py generate \
 ```
 
 - 关键参数：`--term fixed|open|task`；`--position general|sales|tech|executive|medical|factory|field`；`--years`（固定期限年数，默认 3；支持 0.5）；`--start/--end`（缺省占位符；固定期限给 `--start` 按 `--years` 自动算终止日）；`--task-name`；`--trial N`（缺省自动建议且不超法定上限；超限自动降到上限并提示；`0` 或 `--no-trial` 不约定）；`--noncompete`/`--no-noncompete`（缺省按岗位：高管/技术/销售纳入，其余不纳入）；`--work-hours standard|comprehensive|irregular`（特殊工时须先经审批，条款已写明）；`--hours-period`；`--region`（业务区域/竞业地域）；`--position-name/--department/--location`；`--salary/--salary-basic/--trial-salary/--payday`；`--party-a*/--party-b*/--emergency-*`；`--sign-date`；`--field-location/--field-duration`；`--name` 输出前缀；`--no-docx` 仅 Markdown。
-- 输出（默认 `labor_contract_output/`）：`<name>.md`（策略判断卡 + 完整合同正文 + 已重点处理事项 + 待补充字段清单 + 导出说明）、`<name>.docx`（仅合同正文：标题、主体信息、条款、签署区；关键条款标题绿色高亮、待填占位符黄色高亮）、`<name>_meta.json`（参数/策略/警告，便于复现）。
+- 输出（默认 `labor_contract_output/`）：`<name>.md`（策略判断卡 + 完整合同正文 + 已重点处理事项 + 待补充字段清单 + 导出说明）、`<name>.docx`（仅合同正文：标题、主体信息、条款、签署区；关键条款标题绿色高亮、待填占位符黄色高亮）、`<name>_meta.json`（仅非敏感结构字段与策略判断卡，便于复核；不含原始命令行参数、当事人、证件号、薪资或日期原文）。
 - **首次生成回复必须先呈现策略判断卡五字段**（推荐合同类型 / 是否建议试用期 / 是否建议竞业限制 / 用工风险等级 / 推荐模板版本），即使在用户未要求预览时；然后给合同正文（可直接展示或指向 Markdown/ DOCX 文件），再给已处理合规点与待补充字段清单。若参数超限（如 ×× 岗位强制竞业、试用期超上限）在“生成提示”与回复中如实说明。
 - **生成后自检**：对生成的 docx 运行审查脚本，基线应为 0 条风险（或仅有可解释的低风险/待确认）；若出现高/中风险，检查是条款文本问题还是审查误报，修正后重新生成，不交付带未解释高风险的生成稿。用 `docx.Document` 验证 DOCX 可打开、标题/条款/占位符高亮/签署区存在。
 - **仅转 DOCX**：用户已确认正文时，用 `labor_generate.py docx --input 确认稿.md --output out/劳动合同.docx`；输入须含 `# 劳动合同` 起始行，脚本自动剔除策略卡/待补充/导出说明，仅保留合同正文；空字段自动补占位符。
 - **多轮局部修改**：优先用同一 CLI 以新参数重新生成整份合同（保证编号与联动条款一致），再给变更摘要；联动检查期限/试用期、薪酬/绩效/提成、岗位模板、竞业/培训、地点/外派。不要手工碎片化补丁导致编号错乱或条款矛盾。
-- 交付：用 `present`/产物清单附上实际 `.docx` 与 `.md`；回复说明待补充字段、需另行签署的专项协议、地方口径与律师复核建议。
+- 交付：调用 `select_artifacts(paths=[...])` 登记实际生成的 `.docx` 与 `.md`（交互模式无该工具时在回复中给出实际路径）；回复说明待补充字段、需另行签署的专项协议、地方口径与律师复核建议。
 
 ## 输出契约要点
 
-**审查报告（MD/Word）**：六部分固定——一、核心结论（风险等级/能否签/统计/摘要）；二、关键风险（精简版前 10）；三、完整审查明细（`1 按合同条款顺序的风险卡片`、`2 整体修改建议`、`3 谈判与签署建议`）；四、其他合规提示；五、需用户确认或文本无法确定事项；六、附件下载。每个风险卡片为两列表格（规则编号/条款主题/风险等级/原文位置/原文摘要/风险说明/修改建议/修改后文本示例/法律依据/谈判边界/来源与置信度）。格式细则见 `review-playbook.md` `4。
+**审查报告（MD/Word）**：六部分固定——一、核心结论（风险等级/能否签/统计/摘要）；二、关键风险（精简版前 10）；三、完整审查明细（`1 按合同条款顺序的风险卡片`、`2 整体修改建议`、`3 谈判与签署建议`）；四、其他合规提示；五、需用户确认或文本无法确定事项；六、附件下载。每个风险卡片为两列表格（规则编号/条款主题/风险等级/原文位置/原文摘要/风险说明/修改建议/修改后文本示例/法律依据/谈判边界/来源与置信度）。格式细则见 `review-playbook.md` 第 4 节。
 
-**结构化 JSON**：`issues[]` 字段见 `review-playbook.md` `4；`meta.overall_risk` = 高/中/低；`pending_items` 为待确认/待填清单。`report_markdown` 随 review JSON 保存。
+**结构化 JSON**：`issues[]` 字段见 `review-playbook.md` 第 4 节；`meta.overall_risk` = 高/中/低；`pending_items` 为待确认/待填清单。`report_markdown` 随 review JSON 保存。
 
 **批注版**：仅对 `.docx` 原件生成副本；通过 OOXML 追加 `w:comments` 批注并锚定原文片段，**仅批注，不改原文、不写 Track Changes、不支持 Word 插件/宏**；作者 `劳动合同审查助手`。批注正文：`【风险等级】高风险/中风险/低风险`、`【风险说明】…`、`【修改建议】…`、`【修改后文本示例】…`（如有）。定位不到锚点的 issues 跳过并在 stdout/警告计数；无命中风险不生成批注版（提示“合同无风险，无需生成批注版”）。PDF 不支持批注且本脚本不解析 PDF（先转 docx）；txt 仅报告。
 

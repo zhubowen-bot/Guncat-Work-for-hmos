@@ -69,7 +69,7 @@ python3 .skills/contract-review/scripts/contract_review.py review \
 
 ### Step 2 · 审查人语义复核（必须做，脚本不能替代）
 
-脚本只覆盖可机检子集；**直接拿脚本输出交付是不合格的**。先读 `references/review-playbook.md`（`2–`4）与 `references/risk-rules.md`，然后：
+脚本只覆盖可机检子集；**直接拿脚本输出交付是不合格的**。先读 `references/review-playbook.md`（第 2–4 节）与 `references/risk-rules.md`，然后：
 
 1. **通读全文条款**（`_clauses.json` 或报告中的条款清单，不是只看 findings）。做交易本质四问（钱/标的/权利怎么流动、核心给付、交易模块、我方最易被动点），判定交易类型与需加载的专项规则（买卖/服务/租赁/IP/合作开发/软件开发/金融担保/建工等）。
 2. **核对脚本结果**：
@@ -84,7 +84,7 @@ python3 .skills/contract-review/scripts/contract_review.py review \
    - 定义与使用、同一事项多处矛盾、附件/SOW/报价单/补充协议与正文冲突、条款序号/错别字/单位缺失；
    - 涉外适用法律/仲裁地/语言/外汇制裁；行业资质与审批（金融、医疗、建筑、教育、数据等）；
    - 交易实质是否名实不符（名为买卖实为借贷/融资/劳动/合作）。
-4. **补充意见写入 `analyst_findings.json`**（工作区，UTF-8），格式见 `review-playbook.md` `4.1：`rule_id`、`level`、`category`、`title`、`clause_position`、`paragraph_id`（可省）、`quote`（逐字原文）、`explanation`（具体后果）、`suggestion`、`revised_text`（可选）、`negotiation`、`legal_basis`、`confidence`。每条方向敏感补充同样先过立场闸门：当前受益方=我方→不写。
+4. **补充意见写入 `analyst_findings.json`**（工作区，UTF-8），格式见 `review-playbook.md` 第 4.1 节：`rule_id`、`level`、`category`、`title`、`clause_position`、`paragraph_id`（可省）、`quote`（逐字原文）、`explanation`（具体后果）、`suggestion`、`revised_text`（可选）、`negotiation`、`legal_basis`、`confidence`。每条方向敏感补充同样先过立场闸门：当前受益方=我方→不写。
 5. **合并重渲染**：
 
 ```bash
@@ -97,7 +97,7 @@ python3 .skills/contract-review/scripts/contract_review.py review \
 
 ### Step 3 · 质量门控与定稿
 
-逐项自查（详见 `review-playbook.md` `7）：
+逐项自查（详见 `review-playbook.md` 第 7 节）：
 
 | # | 检查 | 通过标准 |
 |---|---|---|

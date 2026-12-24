@@ -117,7 +117,7 @@ metadata:
 
 ### 工作模式工具映射（重要）
 
-- `web_search(...)`：本环境的首选联网搜索入口（服务端联网搜索）。Step 2 起的定向检索/对称检索都用它，按需多轮。
+- 联网搜索（服务端优先，本机 `local_web_search` 兜底）：服务端联网搜索开启时由服务商在请求内执行（工具名 `web_search`，不是本机函数工具；交互模式不需要也不能手动调用），服务端不可用或未开启时用 `local_web_search` 兜底。Step 2 起的定向检索/对称检索都优先走这条链路，按需多轮。
 - `web_fetch(url)`：读取 Model Card、榜单原始页面、技术报告等 Tier 1-2 信源的原文，核对分数/日期/版本。**引用 benchmark 分数前必须 fetch 原始页面确认。**
 - `download_file(url, path?)`：把技术报告/PDF 等下载到工作区再解析（≤20MB）。
 - 用户上传的截图/文档：用工作区文件工具读取（`view_image` / `read_file` / `parse_document` 等），按需调用。
@@ -215,7 +215,7 @@ metadata:
 
 ## 交付形态（工作模式）
 
-- 长对比/评估报告默认**写入工作区文件**：`write_file("模型对比分析.md", …)`；如需 Word 用 `write_docx`（先 `load_skill("docx")`）。
+- 长对比/评估报告默认**写入工作区文件**：`write_file("模型对比分析.md", …)`；如需正式 Word，工作模式走 `docx` 技能（先 `load_skill("docx")`，按 Office Studio 用 `guncat_office.Doc` 构建并 QA，再 `select_artifacts`），交互模式简化导出或简单草稿才用 `write_docx`。
 - 对话中给「推荐结论 + 关键依据 + 文件路径」。
 - benchmark 分数写入文件时必须带基准版本/评测日期/模型版本/来源，禁止裸引分数。
 

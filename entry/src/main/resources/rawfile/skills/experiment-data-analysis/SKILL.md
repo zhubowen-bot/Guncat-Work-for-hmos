@@ -86,7 +86,7 @@ python3 .skills/experiment-data-analysis/scripts/exp_analysis.py --help
 }
 ```
 
-- `data_file` 先按 cwd 相对路径解析，找不到回退到配置文件所在目录；`output_dir` 相对 cwd（默认 `experiment_output`）。
+- `data_file` 先按 cwd 相对路径解析，找不到回退到配置文件所在目录；`output_dir` 相对 cwd（默认 `experiment_output`）；命令行显式传 `--output-dir DIR` 时覆盖配置里的 `output_dir`。
 - `factors` 1–4 个；`levels` 为原始值→分析编码（0/1）映射；不写则保留原值。`level_labels` 对应排序后的水平。
 - `scales` 生成可用题项均值的量表得分并算 Cronbach's α；反向题须先重编码。
 - 连续型操纵检验：单因素 2 水平 → t + 方向（必须写 `expected_direction`：high = 编码 1 组更高；low = 编码 0 组更高）；单因素 3+ 水平 → ANOVA + Holm；多因素 → 对每个检验题跑全因素 ANOVA（目标主效应精准命中 + 其它主效应不显著 + 交互不显著）。分类型 → 各组正确率 + 卡方（`correct_values` 按编码后水平写）。
@@ -106,7 +106,7 @@ python3 .skills/experiment-data-analysis/scripts/exp_analysis.py analysis_work/c
 python3 .skills/experiment-data-analysis/scripts/exp_analysis.py analysis_work/config.json
 ```
 
-默认在 `output_dir` 生成 `analysis_results.json`、`analysis_report.md` 与 `interaction_plot.png`（≥2 因素且 matplotlib/字体可用时）。运行后**必须读** `analysis_results.json` 的 `warnings`、`limitations`、`quality`、`manipulation_checks[].passed`、各 DV 的 `decision`、`mediation.outcomes[].index_of_moderated_mediation`，而不是只看退出码。若需可复现，在交付说明中记录命令、数据文件、config、numpy/scipy 版本、`n_boot` 与 seed。
+默认在 `output_dir` 生成 `analysis_results.json`、`analysis_report.md` 与 `interaction_plot.png`（≥2 因素且 matplotlib/字体可用时）；若命令行给了 `--output-dir`，以覆盖后的目录为准，最终路径以 stdout JSON 的 `output_dir`/`results`/`report`/`plot` 字段为准，不要按配置旧值猜路径。运行后**必须读** `analysis_results.json` 的 `warnings`、`limitations`、`quality`、`manipulation_checks[].passed`、各 DV 的 `decision`、`mediation.outcomes[].index_of_moderated_mediation`，而不是只看退出码。若需可复现，在交付说明中记录命令、数据文件、config、numpy/scipy 版本、`n_boot` 与 seed。
 
 ### Step 4 有限 CLI（仅当设计匹配窄范围）
 

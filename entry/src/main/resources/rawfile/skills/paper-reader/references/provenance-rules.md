@@ -180,7 +180,7 @@
 - `claims[].reason` 速查：`ok`、`page_mismatch`、`text_mismatch`、`page_missing`、`page_out_of_range`、`page_invalid_for_unpaginated`、`unanchored_strong_claim`、`unanchored_claim`、`anchors_only`、`anchor_mismatch`、`paraphrase_needs_review`、`weak_page_invalid`、`no_paper_index`。
 - `no_paper_index`：`--papers` 数量/顺序与 `result.papers` 对不上（或 compare 单元格 label 找不到对应论文）。strong 会被移除；先修顺序/数量再跑。
 - `match_details.found_pages` 只在 `page_supported is not true` 时计算，最多 8 页。
-- `--in-place` 同时写 `result.provenance_summary`：`total_claims`、`scored_claims`、`with_page_citation`、`ngram_match`、`hallucination_risk_flags`、`risk_distribution`、`page_required`、`page_grounded`、`page_mismatch```@/page_missing/page_invalid/page_unknown`、`page_grounded_ratio`、`removed_claims`、`flagged_for_review`、`confidence_degraded`。报告只读这份 summary，不直接读 audit。
+- `--in-place` 同时写 `result.provenance_summary`：`total_claims`、`scored_claims`、`with_page_citation`、`ngram_match`、`hallucination_risk_flags`、`risk_distribution`、`page_required`、`page_grounded`、`page_mismatch`、`page_missing`、`page_invalid`、`page_unknown`、`page_grounded_ratio`、`removed_claims`、`flagged_for_review`、`confidence_degraded`。报告只读这份 summary，不直接读 audit。
 
 ## 10. 审计不能证明什么（向用户诚实披露）
 

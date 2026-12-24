@@ -1045,23 +1045,100 @@ PLACEHOLDER_RES = [
 BARE_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])(NaN|Infinity|-Infinity|undefined)(?![A-Za-z0-9_])")
 
 
+_OPEN_TAG_RES = {
+    "script": re.compile(r"<script(?=[\s/>])", re.I),
+    "style": re.compile(r"<style(?=[\s/>])", re.I),
+    "svg": re.compile(r"<svg(?=[\s/>])", re.I),
+}
+_CLOSE_TAG_RES = {
+    "script": re.compile(r"</script(?=[\s/>])", re.I),
+    "style": re.compile(r"</style(?=[\s/>])", re.I),
+    "svg": re.compile(r"</svg(?=[\s/>])", re.I),
+}
+_EMBEDDED_DATA_TYPE_RE = re.compile(r'(?<![\w-])type\s*=\s*["\']application/json["\']', re.I)
+_EMBEDDED_DATA_ID_RE = re.compile(r'(?<![\w-])id\s*=\s*["\']report-data["\']', re.I)
+
+
+def _iter_open_tags(html: str, tag: str):
+    """线性扫描开始标签，产出 (tag_start, tag_text)；缺 > 或畸形标签不会反复回扫。
+
+    标签名后只接受空白、/ 或 > 作为分隔符，避免把 <script-x> 之类误当开始标签。
+    """
+    pattern = _OPEN_TAG_RES[tag]
+    pos = 0
+    while True:
+        match = pattern.search(html, pos)
+        if not match:
+            return
+        gt = html.find(">", match.end())
+        if gt < 0:
+            return
+        yield match.start(), html[match.start():gt + 1]
+        pos = gt + 1
+
+
+def _find_matching_close(html: str, tag: str, start: int):
+    """从 start 起找最早的合法结束标签，返回 (标签起点, > 下标) 或 None。
+
+    结束标签名后只接受空白、/ 或 >（允许 </script >、标签名后带空白等变体）；
+    </script->、</script:...> 不算结束标签。用非回溯的前缀定位 + str.find(">")，
+    对大量畸形前缀或始终缺少 > 的输入保持线性扫描。
+    """
+    match = _CLOSE_TAG_RES[tag].search(html, start)
+    if not match:
+        return None
+    gt = html.find(">", match.end())
+    if gt < 0:
+        return None
+    return match.start(), gt
+
+
+def _strip_tag_blocks(html: str, tag: str) -> str:
+    """去掉一类原始文本块（script/style/svg）；单遍扫描，不依赖跨块回溯正则。"""
+    open_pattern = _OPEN_TAG_RES[tag]
+    pieces = []
+    pos = 0
+    while True:
+        open_match = open_pattern.search(html, pos)
+        if not open_match:
+            break
+        open_gt = html.find(">", open_match.end())
+        if open_gt < 0:
+            break
+        close = _find_matching_close(html, tag, open_gt + 1)
+        if close is None:
+            break
+        close_start, close_gt = close
+        pieces.append(html[pos:open_match.start()])
+        pieces.append(" ")
+        pos = close_gt + 1
+    pieces.append(html[pos:])
+    return "".join(pieces)
+
+
 def _strip_for_text(html: str) -> str:
     """可见文本：去掉 script/style/svg 及标签。"""
-    # 结束标签允许属性/空白变体（</script >、</script\t\n bar> 等）
-    text = re.sub(r"<script\b[^>]*>.*?</script\b[^>]*>", " ", html, flags=re.S | re.I)
-    text = re.sub(r"<style\b[^>]*>.*?</style\b[^>]*>", " ", text, flags=re.S | re.I)
-    text = re.sub(r"<svg\b[^>]*>.*?</svg\b[^>]*>", " ", text, flags=re.S | re.I)
+    text = html
+    for tag in ("script", "style", "svg"):
+        text = _strip_tag_blocks(text, tag)
     text = re.sub(r"<[^>]+>", " ", text)
     return html_lib.unescape(text)
 
 
 def _parse_embedded_data(html: str):
-    match = re.search(r'<script\b[^>]*type\s*=\s*["\']application/json["\'][^>]*id\s*=\s*["\']report-data["\'][^>]*>(.*?)</script\b[^>]*>', html, flags=re.S | re.I)
-    if not match:
-        match = re.search(r'<script\b[^>]*id\s*=\s*["\']report-data["\'][^>]*type\s*=\s*["\']application/json["\'][^>]*>(.*?)</script\b[^>]*>', html, flags=re.S | re.I)
-    if not match:
+    raw = None
+    for tag_start, tag_text in _iter_open_tags(html, "script"):
+        if not (_EMBEDDED_DATA_TYPE_RE.search(tag_text) and _EMBEDDED_DATA_ID_RE.search(tag_text)):
+            continue
+        open_gt = tag_start + len(tag_text) - 1
+        close = _find_matching_close(html, "script", open_gt + 1)
+        if close is None:
+            continue
+        close_start, _close_gt = close
+        raw = html[open_gt + 1:close_start].strip()
+        break
+    if raw is None:
         return None, "缺少内联数据块 <script type=\"application/json\" id=\"report-data\">"
-    raw = match.group(1).strip()
     if re.search(r"(?<![A-Za-z0-9_])(NaN|Infinity|-Infinity)(?![A-Za-z0-9_])", raw):
         return None, "内联 JSON 含裸 NaN/Infinity（JSON.parse 会失败）"
     try:

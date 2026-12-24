@@ -137,7 +137,7 @@ python3 .skills/business-plan/scripts/business_plan_model.py --input plan_assump
 - `unit_economics`：`inputs`、`targets`、`derived`、`checks[]`、`formula`、`note`。
 - `forecast`：`years`、`customers`（customers 模式为数组 {begin,churned,new,end,average}，direct 为 null）、`revenue`、`revenue_growth`、`cogs`、`gross_profit`、`gross_margin_series`、`opex`、`total_opex`、`ebitda`、`ebitda_margin`、`da`、`ebit`、`taxable_income`、`taxes`、`net_income`、`loss_carryforward_end`、`receivables`、`inventory`、`payables`、`nwc`、`delta_nwc`、`cfo`、`capex`、`fcf`（各年列表与 years 对齐）。
 - `financing`：`starting_cash`、`minimum_cash`、`planned_equity`、`planned_equity_total`、`cash_before_planned_financing`、`cash_after_planned_financing`、`funding_gap`、`ending_cash`、`cumulative_funding_gap`、`total_external_financing_required`。
-- `sensitivity`：`steps`、`base`（四个指标）、`rows[]`（`driver,label,delta,change,scenario,`delta_vs_base`）。
+- `sensitivity`：`steps`、`base`（四个指标）、`rows[]`（字段：`driver`、`label`、`delta`、`change`、`scenario`、`delta_vs_base`）。
 - `warnings`：自动警示（市场 checks attention、末年收入 > SOM、单位经济未达参考门槛、融资缺口 > 0）；**为空不等于假设合理**，仍需人工复核。
 - `method_notes`：公式、口径与限制说明；写 BP 的假设/口径章节时可直接引用其意，不要删掉限制只留结论。
 

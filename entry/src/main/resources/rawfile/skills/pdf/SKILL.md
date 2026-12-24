@@ -61,6 +61,27 @@ PDF 任务先分清三件事：**读内容、改结构、造新文件**。读内
 4. 检查封面/标题层级/表格宽度/分页是否合理；问题在 Markdown 或参数上修，不靠掩饰。
 5. 轻量排版器能力边界见 playbook；正式长篇优先 `docx` 技能或用户模板，不要硬承诺 Word 级版式。
 
+## 命令速查（释放后在 `.skills/pdf/scripts/`，脚本路径可按工作区位置调整）
+
+| 目标 | 命令 |
+| --- | --- |
+| 页数/加密/文本层 | `python3 .skills/pdf/scripts/pdf_ops.py info in.pdf --verbose` |
+| 合并 / 抽页 | `... merge a.pdf b.pdf -o out/merged.pdf`；`... extract in.pdf --pages 2-4,8 -o out/excerpt.pdf` |
+| 拆分 / 旋转 | `... split in.pdf --each -o out/pages`；`... rotate in.pdf --degrees 90 --pages 2-3 -o out/rot.pdf` |
+| 水印 / 元数据 | `... watermark in.pdf -o out/wm.pdf --text '内部资料' --opacity 0.12`；`... meta in.pdf -o out/meta.pdf --title '报告'` |
+| 表单 / 文本 | `... fields form.pdf`；`... fields form.pdf --set name=张三 -o out/filled.pdf`；`... text in.pdf -o out/text.json` |
+| 生成后校验 | `python3 .skills/pdf/scripts/pdf_ops.py check out/report.pdf --require-text` |
+
+输出默认写到新路径（如 `out/`），不覆盖原件；合并、拆分或旋转后要抽查页序、页数与文本。水印不替代脱敏或权限控制，也不能阻止复制；AcroForm 填充后必须提示用户用 PDF 阅读器核对，XFA/动态字段或复杂计算字段不保证。更多配方见 `references/operations-playbook.md`。
+
+## 常见故障与排障
+
+- **文件已加密**：脚本不做解密/破解；请用户提供已解密副本或其授权工具处理的版本，不要声称已经读取内容。
+- **没有文本层**：`check --require-text` 会失败，多为扫描件或纯图片 PDF；改用 `pdf_to_images` + `view_image` 逐页阅读，不要把无文本层说成已提取全文。
+- **中文字体不可嵌入**：`pdf_create.py` 会遍历 `PDF_CJK_FONT`、设备系统字体与常见 TrueType 候选；含中日韩文字却找不到可嵌入 TTF 时默认报错退出（退出码 2，不会悄悄生成缺字 PDF），可设 `PDF_CJK_FONT` 指向可用 TTF/TTC，或在确认只输出英文时显式加 `--allow-helvetica-fallback`。`pdf_ops.py watermark` 遇到中文但无可嵌入字体也会直接报错，可改用英文水印或指定字体；生成后仍须用 `text` / `check --require-text` 抽查中文、数字、表格无缺字。
+- **shell 的 python3 加载 pypdf 失败**：属于设备执行通道差异；PDF 脚本优先通过 `run_python` 运行（与随包 site-packages 同一解释器），或按报错切换通道，不要改用未随包的 PyPDF2，也不要因此声称 PDF 不可处理。
+- **版式能力有限**：轻量生成器不支持脚注、目录域、复杂分栏、公式排版或精确定页；需要这些能力时改用 `docx` 技能或用户模板，不承诺 Word 级版式。
+
 ## 交付前自检
 
 - [ ] 扫描件/文本层判断正确；没有把“无文本层”说成已提取全文。

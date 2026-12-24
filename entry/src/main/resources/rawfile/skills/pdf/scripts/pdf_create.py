@@ -2,7 +2,8 @@
 """Guncat Skills · Markdown → 排版 PDF（reportlab）。
 
 支持：#/##/### 标题、段落、-/* 无序列表、1. 有序列表、> 引用、``` 代码块、| 表格 |、--- 分隔线、**粗体**、`行内代码`。
-自动使用可用中文字体（设备 /system/fonts 或 Windows 微软雅黑/黑体），无则英文 Helvetica。
+自动使用可用中文字体（设备 /system/fonts 或 Windows 微软雅黑/黑体）；纯英文无字体时用 Helvetica。
+含中日韩文字但找不到可嵌入的 TrueType 字体时默认报错退出，只有显式传 --allow-helvetica-fallback 才允许回退（会缺字）。
 示例：
   python3 pdf_create.py report.md -o output/report.pdf --title "季度分析报告" --page-numbers
 """
@@ -52,6 +53,16 @@ def register_cjk_font(name: str) -> str | None:
         except Exception:
             continue
     return None
+
+
+def _needs_cjk(text: str) -> bool:
+    """文本是否含中日韩文字/全角标点；这些字符不能依赖 Helvetica 回退。"""
+    for ch in text:
+        cp = ord(ch)
+        if (0x2E80 <= cp <= 0x9FFF or 0xAC00 <= cp <= 0xD7AF or 0xF900 <= cp <= 0xFAFF
+                or 0xFE30 <= cp <= 0xFE4F or 0xFF00 <= cp <= 0xFFEF or 0x20000 <= cp <= 0x2FA1F):
+            return True
+    return False
 
 
 def esc(s: str) -> str:
@@ -170,15 +181,20 @@ def main() -> int:
     ap.add_argument('--page-size', choices=['A4', 'LETTER'], default='A4')
     ap.add_argument('--margin', type=float, default=20, help='页边距 mm')
     ap.add_argument('--page-numbers', action='store_true', help='页脚页码')
+    ap.add_argument('--allow-helvetica-fallback', action='store_true', help='含中日韩文字但缺可嵌入 TTF 时仍回退 Helvetica（会缺字；默认拒绝生成）')
     args = ap.parse_args()
     src = Path(args.input)
     if not src.is_file():
         print(f"[pdf_create] 输入不存在: {src}", file=sys.stderr); return 1
     md = src.read_text(encoding='utf-8-sig')
+    needs_cjk = _needs_cjk('\n'.join((md, args.title, args.subtitle, args.author)))
     fp = register_cjk_font('GuncatPDF')
+    if not fp and needs_cjk and not args.allow_helvetica_fallback:
+        print("[pdf_create] 未找到可嵌入的 TrueType 中文字体（可用 PDF_CJK_FONT 指定 TTF/TTC 路径）；中文会缺字，已拒绝生成。确需回退 Helvetica 时显式加 --allow-helvetica-fallback", file=sys.stderr)
+        return 2
     font = 'GuncatPDF' if fp else 'Helvetica'
-    if not fp:
-        print("[pdf_create] 未找到可嵌入的 TTF 中文字体（可用 PDF_CJK_FONT 指定），中文将回退 Helvetica 缺字", file=sys.stderr)
+    if not fp and needs_cjk:
+        print("[pdf_create] 警告：按 --allow-helvetica-fallback 回退 Helvetica，中日韩文字会缺字", file=sys.stderr)
     styles = make_styles(font, args.font_size, args.leading, args.accent)
     pagesize = A4 if args.page_size == 'A4' else LETTER
     out = Path(args.output); out.parent.mkdir(parents=True, exist_ok=True)

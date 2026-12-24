@@ -29,8 +29,8 @@ metadata:
 不适用于全面系统综述、纯文献计量分析、从零到一的科研选题/idea 生成、单纯论文润色、法律/医疗/财务等高风险结论判断。
 
 - 立项/基金/开题报告交付→本 Skill
-- 需要完整领域调研，应配合本项目的 `research`（深度研究/多轮验证）技能
-- 需要语言润色、论文正文撰写，使用本项目的 `humanizer`（去 AI 味/可读性）或 `paper`（论文改写/学术化写作）
+- 需要完整领域调研，应配合本项目的 `deep-research`（深度研究/多轮验证）技能
+- 需要语言润色、论文正文撰写，使用本项目的 `academic-writing`（论文改写/学术化写作）或 `humanizer`（去 AI 味/可读性）
 - 想法价值/投稿评审→可参考本项目的 `paper-reviewer`（学术论文审稿）
 
 本 Skill 需要用户已具备一定研究基础（对应课题的论文、研究计划、实验数据或初步成果等），提供的研究计划/内容需有一定雏形，作为扩写和优化的基础。从零到一的科研选题与 idea 生成不在本 Skill 范围内。
@@ -69,7 +69,7 @@ metadata:
 - `TODO_LIST.md`：待补齐的事实清单、模板字段、逻辑增强建议。
 - `REVIEW_FIX_LOG.md`：模拟评审发现的问题、已执行的正文修订、仍需用户决策的问题。
 - `references.bib`：经过核验的参考文献。
-- （本项目定制，可选）事实台账与参考文献清单可另交付 `load_skill("xlsx")` + `write_xlsx` 生成的 `.xlsx`（workbook-dsl：列结构=信息分层/来源/状态/是否采纳），便于筛选排序；正式提案/任务书需要 Word 时，用 `load_skill("docx")` + `write_docx` 按 Doc JSON 生成（标题层级、表格、`【待补充：...】` 占位符均保留）。
+- （本项目定制，可选）事实台账与参考文献清单可另交付 `.xlsx`（列结构=信息分层/来源/状态/是否采纳）：工作模式按 `xlsx` 技能用 `guncat_office.Workbook` 生成，交互模式简化导出才用 `write_xlsx`；正式提案/任务书需要 Word 时，工作模式按 `docx` 技能用 `guncat_office.Doc` 构建（保留标题层级、表格、`【待补充：...】` 占位符，预览/QA 回读后 `select_artifacts`），交互模式简化导出或简单草稿才用 `write_docx`。
 
 **输出前检查**：交付前必须查阅 [output-and-validation.md](references/output-and-validation.md) 查缺补漏，重点核对输出结构、参考文献同步、系统来源链接清理、任务书一致性、重复内容、统计学错误和终稿说明。
 
@@ -77,10 +77,10 @@ metadata:
 输出说明附加提示：最终交付说明中必须提醒用户：
 
 本 Skill 不是用于从零到一生成科研 idea，主要适用于用户已有研究成果、研究基础或明确雏形的场景；若用户只有主题没有基础，仅能产出框架性草稿，需用户补充对应论文、研究计划或初步成果。
-文献调研不是本 Skill 的重点，内置的文献检索能力仅用于补充真实可核验材料，可能无法全面覆盖相关领域。若用户需要更完整的领域调研，可提供已有文献库、核心论文清单、检索关键词或综述材料，也可调用本项目的 `research` 技能进一步补充并提供。
+文献调研不是本 Skill 的重点，内置的文献检索能力仅用于补充真实可核验材料，可能无法全面覆盖相关领域。若用户需要更完整的领域调研，可提供已有文献库、核心论文清单、检索关键词或综述材料，也可调用本项目的 `deep-research` 技能进一步补充并提供。
 所有用户未提供内容均以占位符格式填写，待用户手动填充，坚守诚信底线不虚构内容。
 
-如用户有输出格式要求时优先遵守用户要求。否则检查并输出结束后，默认用 `write_file` 生成 Markdown 交付（用户要求 Word 时用 `write_docx`，涉及 Mermaid 逻辑图时 Markdown 保留 Mermaid 代码块即可）。原平台文档交付已改为本地文件交付。
+如用户有输出格式要求时优先遵守用户要求。否则检查并输出结束后，默认用 `write_file` 生成 Markdown 交付（用户要求 Word 时，工作模式按 `docx` 技能走 Office Studio，交互模式简化导出或简单草稿才用 `write_docx`；涉及 Mermaid 逻辑图时 Markdown 保留 Mermaid 代码块即可）。原平台文档交付已改为本地文件交付。
 
 ## 模板
 
@@ -110,4 +110,4 @@ metadata:
 
 ---
 
-> 本项目适配（不替代原文）：原技能以云端文档交付，本环境改为 `write_file`/`write_docx`（正式文档用 `guncat_office`）文件交付；原 `assets/templates/*.doc/.docx` 二进制模板未移植，请使用官方最新模板或用户提供模板；相邻豆包技能引用已改为本项目技能映射（deep-research / academic-writing / humanizer / paper-reviewer）。Word 正式提案用 `load_skill("docx")` + `write_docx`（Doc JSON），事实台账/参考文献清单可用 `load_skill("xlsx")` + `write_xlsx`。原文的信息分层、分阶段确认流程、输出文件清单与输出前检查全部保留。
+> 本项目适配（不替代原文）：原技能以云端文档交付，本环境改为本地文件交付——`write_file` 生成 Markdown，工作模式正式 Word/Excel 按 `docx`/`xlsx` 技能走 Office Studio（`guncat_office`），交互模式简化导出或简单草稿才用 `write_docx`/`write_xlsx`；原 `assets/templates/*.doc/.docx` 二进制模板未移植，请使用官方最新模板或用户提供模板；相邻豆包技能引用已改为本项目技能映射（deep-research / academic-writing / humanizer / paper-reviewer）。原文的信息分层、分阶段确认流程、输出文件清单与输出前检查全部保留。

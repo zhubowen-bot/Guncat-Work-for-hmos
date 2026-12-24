@@ -323,6 +323,18 @@ class TimeWindowAndGuardsTest(unittest.TestCase):
         self.assertIn("实际配置未知", proc.stdout)
         self.assertIn("relative_change", proc.stdout)
 
+    def test_decision_guard_imports_sibling_from_other_launch_cwd(self):
+        plan = self._base_plan()
+        (self.dir / "runpy_plan.json").write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
+        proc = subprocess.run(
+            [sys.executable, "-c",
+             "import runpy, sys; sys.argv=[sys.argv[1], sys.argv[2]]; runpy.run_path(sys.argv[0], run_name='__main__')",
+             str(DA / "decision_guard.py"), "runpy_plan.json"],
+            cwd=self.dir, capture_output=True, text=True, encoding="utf-8", errors="replace", env=ENV, timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+        self.assertIn("PASS", proc.stdout)
+
     def test_final_advice_guard(self):
         plan = self._base_plan()
         plan["actions"] = [{
@@ -843,6 +855,48 @@ class DataReportTest(unittest.TestCase):
         self.assertIn("percent_string", html) if "percent_string" in html else self.assertIn("百分比", html)
         check = run_json(DR / "browser_check.py", "traps.html", cwd=self.dir)
         self.assertTrue(check["ok"], msg=check.get("issues"))
+
+    def test_html_report_end_tags_follow_delimiter_and_malformed_input_is_linear(self):
+        import importlib.util
+        import time
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location("html_report_under_test", DR / "html_report.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        # 结束标签名后必须是空白、/ 或 >；内嵌 JSON 字符串里的 </script-> 或 </script: 不能提前截断。
+        stripped = mod._strip_for_text('<script>var x="</script->"; var y="{leak}"; var z="</script:no>";</script><p>可见</p>')
+        self.assertIn("可见", stripped)
+        self.assertNotIn("leak", stripped)
+        self.assertEqual(mod._strip_for_text("<script>var a=1;</script ><p>可见</p>").strip(), "可见")
+        self.assertEqual(mod._strip_for_text("<style>x{color:red}</style-><b>hidden</b></style ><p>可见</p>").strip(), "可见")
+        self.assertEqual(mod._strip_for_text("<svg><g/></svg-><text>hidden</text></svg\t\n bar><p>可见</p>").strip(), "可见")
+
+        payload = '{"v":"</script->", "sep":"</script:no>", "ok":true}'
+        data, err = mod._parse_embedded_data("<script type=\"application/json\" id=\"report-data\">" + payload + "</script>")
+        self.assertIsNone(err)
+        self.assertEqual(data["v"], "</script->")
+        self.assertEqual(data["sep"], "</script:no>")
+        data2, err2 = mod._parse_embedded_data("<script id='report-data' type='application/json'>{\"ok\": true}</script >")
+        self.assertIsNone(err2)
+        self.assertEqual(data2, {"ok": True})
+        missing, missing_err = mod._parse_embedded_data("<script type='application/json' id='report-data'>{\"ok\": true}")
+        self.assertIsNone(missing)
+        self.assertIn("缺少内联数据块", missing_err)
+
+        # 畸形输入下结束标签查找不得退化为二次扫描：大量无效前缀或无 > 的候选都应在毫秒级完成。
+        noise = "</script-" * 24000
+        start = time.perf_counter()
+        out = mod._strip_for_text(noise + "<p>tail</p>")
+        elapsed_bad_prefix = time.perf_counter() - start
+        self.assertIn("tail", out)
+        self.assertLess(elapsed_bad_prefix, 0.5, f"畸形 </script- 前缀耗时 {elapsed_bad_prefix:.3f}s")
+
+        start = time.perf_counter()
+        out2 = mod._strip_for_text("<script>ok</script " * 12000 + "</script ")
+        elapsed_unclosed = time.perf_counter() - start
+        self.assertIsInstance(out2, str)
+        self.assertLess(elapsed_unclosed, 0.5, f"缺少 > 的结束标签候选耗时 {elapsed_unclosed:.3f}s")
 
     def test_validator_detects_breakage(self):
         (self.dir / "auto.html").exists() or run_json(DR / "html_report.py", "build", "analysis.json", "--output", "auto.html", "--force", cwd=self.dir)
