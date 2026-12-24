@@ -65,6 +65,15 @@
         "infra",
         "tool"
       ]
+    },
+    {
+      "login": "tianxingleo",
+      "name": "tianxingleo",
+      "avatar_url": "https://avatars.githubusercontent.com/u/237200863?v=4",
+      "profile": "http://tianxingleo.top",
+      "contributions": [
+        "ideas"
+      ]
     }
   ],
   "contributorsPerLine": 7,
