@@ -14,7 +14,7 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1
 
 0. `test/guncat-harness/check-setup.mjs` + `tsc -p check/tsconfig.json` —— **与 CI 完全一致**的
    服务层类型检查（失败 `exit 7`）。不跑这一步就会出现“本地通过、GitHub 报 TS2339”的来回。
-1. `tooling/docs-check.py --strict` —— 文档相对链接/锚点检查（坏链 `exit 4`）；
+1. `tooling/docs-check.py --strict` —— 文档相对链接/锚点与审核注入护栏（坏链 `exit 4`）；
 2. `tooling/python/check-sonames.py --strict` —— **随包 `.so` 依赖闭合**：soname 齐全、
    Python 扩展都带 `libpython3.12.so`、无 glibc 泄漏（失败 `exit 6`）；
 3. `tooling/license-check.py --strict` —— 随包组件是否都有许可声明（缺失 `exit 5`）；
@@ -66,7 +66,7 @@ libs 里的 `.py`，所以 `.py` 必须在 extras 或 zip 里）。
 - 用户可见的能力变化 → 更新 `docs/features.md`、`docs/guides/usage.md` 与 README（中英）；
 - 版本相关 → 同步 `CHANGELOG.md`；三端发布说明与对照文档只在三端仓库齐备且实际同步时处理
   （见 `AGENTS.md` §3.1）；
-- 文档改完跑 `python3 tooling/docs-check.py --strict`，坏链会让 CI 失败。
+- 文档改完跑 `python3 tooling/docs-check.py --strict`，坏链或疑似审核注入会让 CI 失败。
 
 ## 4. 版本号与发布物
 

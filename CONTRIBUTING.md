@@ -59,7 +59,7 @@ bash scripts/check-all.sh --list   # 只看检查项清单
 ```
 
 按顺序执行 19 项：纯逻辑单测（760 项）、服务层 `tsc`、界面文案可复制护栏、
-Markdown 相对链接、随包许可、版本号一致性、共享库 soname、`py_runner` 宿主协议、
+Markdown 链接与审核注入护栏、随包许可、版本号一致性、共享库 soname、`py_runner` 宿主协议、
 IEC 命令集宿主测试、IEC hexdump 属性对拍（200 组随机输入）、IEC nc 属性/边界、
 IEC diff 属性/边界对拍、mksh 64 位算术回归、toybox applet 解析交叉验证、
 IEC 原生代码宿主回归、IEC exec 会话压测、存在时才跑的 `tools/check-iec-libs.py`、
