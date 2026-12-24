@@ -1339,11 +1339,14 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
     # 布局：先量出坐标轴占位
     plot_h_guess = max(10.0, plot_bottom - plot_top)
     plot_w_guess = max(10.0, plot_right - plot_left)
+    top_h = 0.0
     if horizontal:
         slot_h = plot_h_guess / max(1, ncat)
         cat_lines_max = 1
         left_w = max([_tw(catfont, c) for c in cats] + [0.0]) + 12 * u
         bottom_h = axis_size * PX_PER_PT * u * 1.5 + 8 * u
+        if sec:
+            top_h = axis_size * PX_PER_PT * u * 1.5 + 8 * u
     else:
         slot_w = plot_w_guess / max(1, ncat)
         cat_lines_max = 1
@@ -1355,14 +1358,14 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
             if len(lines) > cat_lines_max:
                 cat_lines_max = min(2, len(lines))
         bottom_h += (cat_lines_max - 1) * cat_size * PX_PER_PT * u * 1.35
-    right_w = (max([_tw(axfont, t) for t in slabels] + [0.0]) + 12 * u) if sec else 0.0
+    right_w = (max([_tw(axfont, t) for t in slabels] + [0.0]) + 12 * u) if (sec and not horizontal) else 0.0
     if horizontal and spec.get("show_values", True) and not sec:
         # 横向条形的数值标签画在条形末端右侧，预留标签宽度避免贴边裁切
         lab_w = max([_tw(labfont, format_display(v, p_fmt)) for s_ in prim for v in s_["values"] if v is not None] + [0.0]) + 10 * u
         right_w = max(right_w, lab_w)
     pl = plot_left + left_w
     pr = plot_right - right_w
-    pt = plot_top
+    pt = plot_top + top_h
     pb = plot_bottom - bottom_h
     if pr - pl < 10 * u or pb - pt < 10 * u:
         _draw_legend()
@@ -1414,6 +1417,13 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
             except Exception:
                 pass
         d.line([(pl, pt), (pl, pb)], fill=line, width=axis_w)
+        if sec:
+            for t in s_ticks:
+                xx = sx(t)
+                try:
+                    d.text((xx, pt - 8 * u), format_display(t, s_fmt), font=axfont, fill=muted, anchor="mb")
+                except Exception:
+                    pass
     slot_w = (pr - pl) / max(1, ncat)
     slot_h = (pb - pt) / max(1, ncat)
     # 类别标签

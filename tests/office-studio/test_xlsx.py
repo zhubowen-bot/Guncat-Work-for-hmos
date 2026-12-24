@@ -25,6 +25,7 @@ import unittest
 import zipfile
 from datetime import date, datetime
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -1313,6 +1314,32 @@ class TestChartsAndConditionalPreview(unittest.TestCase):
         self.assertGreater(len(red), 500)
         self.assertGreater(len(blue), 500)
         self.assertAlmostEqual(x_span(red), x_span(blue), delta=6)
+
+    def test_horizontal_secondary_axis_draws_top_tick_labels(self):
+        wb = Workbook(title="图表", theme="editorial-ivory", aigc=False)
+        ws = wb.sheet("S")
+        ws.chart("combo", 1, 1, categories=["A", "B"], series=[
+            {"name": "p", "values": [1000, 2000], "color": "#FF0000", "type": "bar"},
+            {"name": "s", "values": [0.1, 0.2], "color": "#0000FF", "type": "bar", "axis": "secondary"},
+        ], width_px=400, height_px=240, legend=False, show_values=False,
+            num_format="#,##0", secondary_num_format="0.0%")
+        spec = wb.sheets[0].charts[0]
+        calls = []
+        original_text = ImageDraw.ImageDraw.text
+
+        def capture_text(draw_self, xy, text, *args, **kwargs):
+            calls.append((xy, text, kwargs.get("anchor")))
+            return original_text(draw_self, xy, text, *args, **kwargs)
+
+        with mock.patch.object(ImageDraw.ImageDraw, "text", capture_text):
+            xp.render_chart_image(spec, wb.theme, 1.0)
+        secondary = [(xy, text, anchor) for xy, text, anchor in calls if "%" in text]
+        primary = [(xy, text) for xy, text, anchor in calls if anchor == "mt"]
+        self.assertGreaterEqual(len(secondary), 2)
+        self.assertTrue(all(anchor == "mb" for _, _, anchor in secondary))
+        self.assertGreater(max(x for (x, _), _, _ in secondary) - min(x for (x, _), _, _ in secondary), 100)
+        self.assertTrue(primary)
+        self.assertLess(max(y for (_, y), _, _ in secondary), min(y for (_, y), _ in primary))
 
     def test_conditional_preview_engine(self):
         d = _workdir("cf")
