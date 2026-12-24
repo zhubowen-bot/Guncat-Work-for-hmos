@@ -101,9 +101,12 @@ DeepSeek 以讨论参与者身份回应并决定后续动作
   `<!-- guncat-codeql:start -->` / `<!-- guncat-codeql:end -->` 区块；若已有评论是 CodeQL
   单独汇报（不含 CI 汇总正文），会按最新结果重建标题与副标题 / 运行链接，避免重跑成功后
   仍显示旧的失败标题；找不到同提交评论时单独发布一条 CodeQL 汇报评论。CodeQL 运行失败、
-  仍在进行或无扫描记录时也会如实标注，不把「没有结果」写成「通过」：即使已返回部分语言
-  的 analyses，进行中会标为「扫描进行中（部分结果）」，失败会标为「运行未成功（部分结果）
-  且不能视为通过」，只有本次运行已完成且结论为 success / skipped / neutral 时才标为完成。
+  仍在进行、运行记录缺失或状态 / 结论不完整时也会如实标注，不把「没有结果」写成「通过」：
+  即使已返回部分语言的 analyses，进行中会标为「扫描进行中（部分结果）」，失败会标为「运行
+  未成功（部分结果）且不能视为通过」，其余缺失或不完整状态会标为「状态未知」，并注明当前
+  为部分结果且不能视为扫描通过。只有运行记录存在、状态为 completed 且结论为 success /
+  skipped / neutral 时才标为完成；非完成状态即使 analyses 计数为 0，也只写「已返回部分结果
+  0 条，不能视为扫描通过」，仅确认完成后才写「未发现告警」。
 - **CodeQL 默认配置适配**：GitHub 默认设置的 CodeQL 动态工作流运行名可能是 `PR #80` /
   `Push on main`，事件为 `dynamic`；脚本按 `dynamic/github-code-scanning/codeql` 路径识别，
   并从 `workflow_run.head_branch`（`refs/pull/<n>/head`）解析 PR 编号。推送到 `main` 的

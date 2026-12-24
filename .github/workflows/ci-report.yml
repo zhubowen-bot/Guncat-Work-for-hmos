@@ -329,6 +329,19 @@ jobs:
                       break
               return run
 
+          def classify_codeql_run(run_info):
+              if not isinstance(run_info, dict) or not run_info:
+                  return "unknown", "", ""
+              status = str(run_info.get("status") or "").strip().lower()
+              conclusion = str(run_info.get("conclusion") or "").strip().lower()
+              if status and status != "completed":
+                  return "running", status, conclusion
+              if conclusion and conclusion not in {"success", "skipped", "neutral"}:
+                  return "failed", status, conclusion
+              if status == "completed" and conclusion in {"success", "skipped", "neutral"}:
+                  return "done", status, conclusion
+              return "unknown", status, conclusion
+
           def build_codeql_section(
               repo_full, pr_number, head_sha, refs, merge_commit_sha, trigger_is_codeql
           ):
@@ -416,15 +429,7 @@ jobs:
               elif head_sha or merge_commit_sha:
                   run_info = find_codeql_run(head_sha, merge_commit_sha, pr_number)
 
-              run_status = ""
-              run_conclusion = ""
-              if isinstance(run_info, dict) and run_info:
-                  run_status = str(run_info.get("status") or "").strip().lower()
-                  run_conclusion = str(run_info.get("conclusion") or "").strip().lower()
-              run_unfinished = bool(run_status and run_status != "completed")
-              run_unsuccessful = bool(
-                  run_conclusion and run_conclusion not in {"success", "skipped", "neutral"}
-              )
+              run_state, run_status, run_conclusion = classify_codeql_run(run_info)
               if latest_by_language:
                   languages = sorted(latest_by_language)
                   language_parts = []
@@ -441,24 +446,35 @@ jobs:
                   meta["languages"] = language_parts
                   if isinstance(run_info, dict):
                       meta["run_url"] = str(run_info.get("html_url") or "")
-                  if run_unfinished:
+                  if run_state == "running":
                       meta["state"] = "running"
                       lines.append(
                           "- 状态：CodeQL 扫描进行中（%s）；以下为已返回的部分结果，完成后会自动更新本评论。"
                           % run_status
                       )
-                  elif run_unsuccessful:
+                  elif run_state == "failed":
                       meta["state"] = "failed"
                       lines.append(
                           "- 状态：本次 CodeQL 运行未成功（%s）；以下为已返回的部分结果，不能视为扫描通过。"
                           % (run_conclusion or "unknown")
                       )
-                  else:
+                  elif run_state == "done":
                       meta["state"] = "done"
-                  if total_results == 0:
+                  else:
+                      meta["state"] = "unknown"
                       lines.append(
-                          "- 结果：本次扫描未发现告警（%s）" % "、".join(language_parts)
+                          "- 状态：运行记录缺失/状态或结论不完整，当前为部分结果且不能视为扫描通过。"
                       )
+                  if total_results == 0:
+                      if run_state == "done":
+                          lines.append(
+                              "- 结果：本次扫描未发现告警（%s）" % "、".join(language_parts)
+                          )
+                      else:
+                          lines.append(
+                              "- 结果：已返回部分结果 0 条，不能视为扫描通过（%s）"
+                              % "、".join(language_parts)
+                          )
                   else:
                       lines.append(
                           "- 结果：本次扫描报告 %d 条结果（%s）"
@@ -563,24 +579,28 @@ jobs:
                       lines.append("- 状态：无法读取 CodeQL 扫描结果（%s）" % analyses_error)
                   elif isinstance(run_info, dict) and run_info:
                       meta["run_url"] = str(run_info.get("html_url") or "")
-                      status = str(run_info.get("status") or "").strip().lower()
-                      conclusion = str(run_info.get("conclusion") or "").strip().lower()
-                      if status and status != "completed":
+                      if run_state == "running":
                           meta["state"] = "running"
                           lines.append(
                               "- 状态：CodeQL 扫描进行中（%s），完成后会自动更新本评论。"
-                              % status
+                              % run_status
                           )
-                      elif conclusion in {"success", "skipped", "neutral"}:
+                      elif run_state == "failed":
+                          meta["state"] = "failed"
+                          lines.append(
+                              "- 状态：CodeQL 运行未成功（%s）。"
+                              % (run_conclusion or "unknown")
+                          )
+                      elif run_state == "done":
                           meta["state"] = "missing"
                           lines.append(
                               "- 状态：CodeQL 运行已完成（%s），但尚未找到本次提交的代码扫描分析结果。"
-                              % conclusion
+                              % run_conclusion
                           )
                       else:
-                          meta["state"] = "failed"
+                          meta["state"] = "unknown"
                           lines.append(
-                              "- 状态：CodeQL 运行未成功（%s）。" % (conclusion or "unknown")
+                              "- 状态：运行记录状态或结论不完整，尚未找到本次提交的代码扫描分析结果，不能视为扫描通过。"
                           )
                   else:
                       lines.append(
@@ -602,6 +622,8 @@ jobs:
                   return "CodeQL 扫描汇报：扫描进行中"
               if state == "failed":
                   return "CodeQL 扫描汇报：运行未成功"
+              if state == "unknown":
+                  return "CodeQL 扫描汇报：状态未知"
               if state == "error":
                   return "CodeQL 扫描汇报：结果不可用"
               return "CodeQL 扫描汇报：未找到扫描记录"

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import base64
 import importlib.util
 import io
@@ -11,6 +12,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import textwrap
 import unittest
 import urllib.error
 import urllib.parse
@@ -71,6 +73,48 @@ CODERABBIT_CLOSED_PR_FAILURE_BODY = (
     "> <!-- failure_reason_end -->\n\n"
     "<!-- end of auto-generated comment: failure by coderabbit.ai -->\n"
 )
+
+
+def load_ci_report_functions():
+    workflow_path = ROOT / ".github" / "workflows" / "ci-report.yml"
+    lines = workflow_path.read_text(encoding="utf-8").splitlines()
+    try:
+        start = next(
+            index
+            for index, line in enumerate(lines)
+            if line.strip() == "python3 - <<'PY'"
+        )
+        end = next(
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].strip() == "PY"
+        )
+    except StopIteration as exc:
+        raise AssertionError("ci-report.yml 中未找到 Python heredoc") from exc
+
+    script = textwrap.dedent("\n".join(lines[start + 1 : end]))
+    tree = ast.parse(script, filename=str(workflow_path))
+    function_nodes = [
+        node for node in tree.body if isinstance(node, ast.FunctionDef)
+    ]
+    if not function_nodes:
+        raise AssertionError("ci-report.yml 的 Python heredoc 中没有函数")
+    first_function_line = min(node.lineno for node in function_nodes)
+    selected = [
+        node
+        for node in tree.body
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        or (
+            isinstance(node, ast.Assign)
+            and node.lineno < first_function_line
+        )
+        or isinstance(node, ast.FunctionDef)
+    ]
+    safe_tree = ast.Module(body=selected, type_ignores=[])
+    ast.fix_missing_locations(safe_tree)
+    namespace = {"__name__": "guncat_ci_report_test"}
+    exec(compile(safe_tree, str(workflow_path), "exec"), namespace)
+    return namespace
 
 
 def make_pr(**overrides):
@@ -3277,6 +3321,237 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(code, 0)
         deepseek.assert_not_called()
         self.assertEqual(fake.issue_comments, [])
+
+
+class CiReportCodeQLTests(unittest.TestCase):
+    def setUp(self):
+        self.namespace = load_ci_report_functions()
+        self.find_codeql_run = mock.Mock(return_value=None)
+        self.api_get_all = mock.Mock(return_value=([], False))
+        self.namespace["find_codeql_run"] = self.find_codeql_run
+        self.namespace["api_get_all"] = self.api_get_all
+
+    def build_section(self, run_info, analyses=None, trigger_is_codeql=False):
+        if analyses is None:
+            analyses = [make_codeql_analysis(0)]
+        self.api_get_all.return_value = (analyses, False)
+        self.find_codeql_run.return_value = run_info
+        args = (
+            REPO,
+            "42",
+            SHA,
+            ["refs/pull/42/head"],
+            "",
+            trigger_is_codeql,
+        )
+        return self.namespace["build_codeql_section"](*args)
+
+    def test_missing_or_incomplete_run_info_marks_partial_results_unknown(self):
+        cases = [
+            ("missing_run", None),
+            ("empty_conclusion", {"status": "completed", "conclusion": ""}),
+            ("null_conclusion", {"status": "completed", "conclusion": None}),
+            ("missing_status", {"conclusion": "success"}),
+        ]
+        for name, run_info in cases:
+            with self.subTest(name=name):
+                section, meta = self.build_section(run_info)
+                self.assertEqual(meta["state"], "unknown")
+                self.assertEqual(meta["total_results"], 0)
+                self.assertEqual(
+                    self.namespace["codeql_title"](meta),
+                    "CodeQL 扫描汇报：状态未知",
+                )
+                self.assertIn(
+                    "- 状态：运行记录缺失/状态或结论不完整，当前为部分结果且不能视为扫描通过。",
+                    section,
+                )
+                self.assertIn(
+                    "- 结果：已返回部分结果 0 条，不能视为扫描通过（python 0）",
+                    section,
+                )
+                self.assertNotIn("本次扫描未发现告警", section)
+
+    def test_codeql_trigger_with_empty_conclusion_is_unknown(self):
+        with mock.patch.dict(
+            self.namespace["os"].environ,
+            {"RUN_CONCLUSION": "", "RUN_URL": "https://example.invalid/run/7"},
+            clear=False,
+        ):
+            section, meta = self.build_section(None, trigger_is_codeql=True)
+        self.assertEqual(meta["state"], "unknown")
+        self.assertEqual(meta["run_url"], "https://example.invalid/run/7")
+        self.assertIn(
+            "当前为部分结果且不能视为扫描通过",
+            section,
+        )
+
+    def test_unfinished_run_keeps_running_priority(self):
+        cases = [
+            ("queued", {"status": "queued", "conclusion": None}),
+            ("in_progress", {"status": "in_progress", "conclusion": None}),
+            (
+                "queued_with_failure_conclusion",
+                {"status": "queued", "conclusion": "failure"},
+            ),
+        ]
+        for name, run_info in cases:
+            with self.subTest(name=name):
+                section, meta = self.build_section(run_info)
+                self.assertEqual(meta["state"], "running")
+                self.assertEqual(
+                    self.namespace["codeql_title"](meta),
+                    "CodeQL 扫描汇报：扫描进行中",
+                )
+                self.assertIn(
+                    "CodeQL 扫描进行中（%s）" % run_info["status"],
+                    section,
+                )
+                self.assertIn(
+                    "已返回部分结果 0 条，不能视为扫描通过",
+                    section,
+                )
+                self.assertNotIn("本次扫描未发现告警", section)
+
+    def test_failed_conclusions_mark_partial_results_failed(self):
+        for conclusion in ("failure", "cancelled", "timed_out"):
+            with self.subTest(conclusion=conclusion):
+                section, meta = self.build_section(
+                    {"status": "completed", "conclusion": conclusion}
+                )
+                self.assertEqual(meta["state"], "failed")
+                self.assertEqual(
+                    self.namespace["codeql_title"](meta),
+                    "CodeQL 扫描汇报：运行未成功",
+                )
+                self.assertIn(
+                    "本次 CodeQL 运行未成功（%s）" % conclusion,
+                    section,
+                )
+                self.assertIn(
+                    "已返回部分结果 0 条，不能视为扫描通过",
+                    section,
+                )
+                self.assertNotIn("本次扫描未发现告警", section)
+
+    def test_completed_successful_conclusions_mark_done(self):
+        for conclusion in ("success", "skipped", "neutral"):
+            with self.subTest(conclusion=conclusion):
+                section, meta = self.build_section(
+                    {
+                        "status": "completed",
+                        "conclusion": conclusion,
+                        "html_url": "https://example.invalid/run/42",
+                    }
+                )
+                self.assertEqual(meta["state"], "done")
+                self.assertEqual(meta["total_results"], 0)
+                self.assertEqual(
+                    meta["run_url"], "https://example.invalid/run/42"
+                )
+                self.assertEqual(
+                    self.namespace["codeql_title"](meta),
+                    "CodeQL 扫描汇报：未发现告警",
+                )
+                self.assertIn(
+                    "- 结果：本次扫描未发现告警（python 0）",
+                    section,
+                )
+                self.assertNotIn("已返回部分结果 0 条", section)
+
+    def test_zero_results_only_reported_clean_when_done(self):
+        cases = [
+            (
+                "done",
+                {"status": "completed", "conclusion": "success"},
+                True,
+            ),
+            (
+                "running",
+                {"status": "in_progress", "conclusion": None},
+                False,
+            ),
+            (
+                "failed",
+                {"status": "completed", "conclusion": "failure"},
+                False,
+            ),
+            ("unknown", None, False),
+        ]
+        for name, run_info, expected_done in cases:
+            with self.subTest(name=name):
+                section, meta = self.build_section(run_info)
+                self.assertEqual(meta["state"] == "done", expected_done)
+                if expected_done:
+                    self.assertIn(
+                        "本次扫描未发现告警（python 0）",
+                        section,
+                    )
+                    self.assertNotIn("已返回部分结果 0 条", section)
+                else:
+                    self.assertIn(
+                        "已返回部分结果 0 条，不能视为扫描通过（python 0）",
+                        section,
+                    )
+                    self.assertNotIn("本次扫描未发现告警", section)
+
+    def test_no_analyses_keeps_run_state_mapping(self):
+        cases = [
+            (
+                "not_found",
+                None,
+                "missing",
+                "CodeQL 扫描汇报：未找到扫描记录",
+                "未找到本次提交的 CodeQL 扫描记录",
+            ),
+            (
+                "completed",
+                {"status": "completed", "conclusion": "success"},
+                "missing",
+                "CodeQL 扫描汇报：未找到扫描记录",
+                "运行已完成（success），但尚未找到本次提交的代码扫描分析结果",
+            ),
+            (
+                "running",
+                {"status": "queued", "conclusion": None},
+                "running",
+                "CodeQL 扫描汇报：扫描进行中",
+                "CodeQL 扫描进行中（queued）",
+            ),
+            (
+                "failed",
+                {"status": "completed", "conclusion": "failure"},
+                "failed",
+                "CodeQL 扫描汇报：运行未成功",
+                "CodeQL 运行未成功（failure）",
+            ),
+            (
+                "incomplete",
+                {"status": "completed", "conclusion": ""},
+                "unknown",
+                "CodeQL 扫描汇报：状态未知",
+                "运行记录状态或结论不完整，尚未找到本次提交的代码扫描分析结果，不能视为扫描通过",
+            ),
+        ]
+        for name, run_info, state, title, expected_text in cases:
+            with self.subTest(name=name):
+                section, meta = self.build_section(run_info, analyses=[])
+                self.assertEqual(meta["state"], state)
+                self.assertEqual(meta["total_results"], 0)
+                self.assertEqual(self.namespace["codeql_title"](meta), title)
+                self.assertIn(expected_text, section)
+                self.assertNotIn("未发现告警", section)
+
+
+def make_codeql_analysis(results_count=0, language="python"):
+    return {
+        "id": 101,
+        "tool": {"name": "CodeQL"},
+        "commit_sha": SHA,
+        "created_at": "2026-12-24T00:00:00Z",
+        "environment": {"language": language},
+        "results_count": results_count,
+    }
 
 
 class WorkflowConfigTests(unittest.TestCase):
