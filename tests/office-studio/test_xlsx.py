@@ -531,6 +531,25 @@ class TestFormulaEngine(unittest.TestCase):
         self.assertEqual(fx.evaluate("=IFERROR(1/0,0)", ctx), 0)
         self.assertEqual(fx.evaluate("=IF(FALSE,1/0,5)", ctx), 5)
 
+    def test_info_functions_catch_errors_and_check_arity(self):
+        ctx = fx.EvalContext(lambda sh, r, c: None, current_sheet="S", max_row_hint=3)
+        for formula in ("=ISBLANK(1/0)", "=ISNUMBER(1/0)", "=ISTEXT(1/0)", "=ISLOGICAL(1/0)"):
+            with self.subTest(formula=formula):
+                self.assertFalse(fx.evaluate(formula, ctx))
+        self.assertTrue(fx.evaluate("=ISNUMBER(2)", ctx))
+        self.assertTrue(fx.evaluate("=ISERROR(1/0)", ctx))
+        self.assertFalse(fx.evaluate("=ISERROR(1)", ctx))
+        self.assertTrue(fx.evaluate("=ISNA(#N/A)", ctx))
+        self.assertTrue(fx.evaluate("=ISERR(1/0)", ctx))
+        self.assertFalse(fx.evaluate("=ISERR(#N/A)", ctx))
+        with self.assertRaises(fx.UnsupportedFormula):
+            fx.evaluate("=ISNUMBER(no_such_name)", ctx)
+        for formula in ("=ABS()", "=ISNUMBER()", "=POWER(2)", '=MID("abc",1)', "=SIGN()",
+                        "=LEN()", "=LEFT()", "=FIND()", "=ABS(1,2)", "=ISBLANK(1,2)"):
+            with self.subTest(formula=formula):
+                with self.assertRaises(fx.FormulaSyntaxError):
+                    fx.evaluate(formula, ctx)
+
     def test_analyze_formula_and_shift(self):
         info = fx.analyze_formula("=IFERROR(明细!$C$5/假设!$C$5-1,0)+ROUND(B5*0.15,2)+B6*100", "明细")
         self.assertTrue(info.ok)
@@ -876,6 +895,28 @@ class TestWorkbookCore(unittest.TestCase):
         self.assertEqual(js["summary"]["公式总数"], 13)
         self.assertEqual(js["summary"]["循环引用"], 0)
 
+    def test_formula_arity_and_nested_subtotal_build(self):
+        d = _workdir("formula_fixes")
+        try:
+            wb = Workbook(title="公式边界", theme="editorial-ivory", aigc=False)
+            ws = wb.sheet("S")
+            ws.write_cell(1, 1, 10)
+            ws.formula("A2", "=SUBTOTAL(9,A1:A1)")
+            ws.formula("A3", "=SUBTOTAL(9,A1:A2)")
+            ws.formula("A4", "=SUBTOTAL(9,A2)")
+            ws.formula("B1", "=ABS()")
+            res = wb.build(d / "f.xlsx", preview_dir=d / "prev")
+            cells = wb.sheets[0].cells
+            self.assertEqual(cells[(1, 0)].cached, 10)
+            self.assertEqual(cells[(2, 0)].cached, 10)
+            self.assertEqual(cells[(3, 0)].cached, 0)
+            self.assertFalse(res["ok"])
+            msgs = "\n".join(res["errors"])
+            self.assertIn("公式语法错误", msgs)
+            self.assertIn("B1", msgs)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
 
 # ===========================================================================
 # 4. QA 审计：错误值 / 循环 / 魔法数 / 百分比尺度 / 截断 / 空表 / 未验证
@@ -1158,6 +1199,120 @@ class TestChartsAndConditionalPreview(unittest.TestCase):
             # 堆叠 / 百分比堆叠
             self.assertIn('<c:grouping val="stacked"/>', xmls[6])
             self.assertIn('<c:grouping val="percentStacked"/>', xmls[7])
+
+    def test_color_scale_two_color_honors_thresholds(self):
+        wb = Workbook(title="CF 阈值", theme="editorial-ivory", aigc=False)
+        ws = wb.sheet("S")
+        vals = [0, 10, 20, 50, 80, 100]
+        for i, v in enumerate(vals, start=1):
+            ws.write_cell(i, 1, v, format="int")
+        ws.conditional("A1:A6", kind="color_scale", colors=["#FF0000", "#0000FF"],
+                       min_type="num", min_value=20, max_type="num", max_value=80)
+        eng = xp._CFEngine(wb, ws)
+
+        def fill(row):
+            return [e for e in eng.effects(row, 0) if e["type"] == "fill"][0]["color"].lstrip("#").upper()
+
+        self.assertEqual(fill(0), "FF0000")   # 0 低于下限 → 夹到最小色
+        self.assertEqual(fill(2), "FF0000")   # 20 = 下限
+        self.assertEqual(fill(3), "800080")   # 50 正好在中点
+        self.assertEqual(fill(4), "0000FF")   # 80 = 上限
+        self.assertEqual(fill(5), "0000FF")   # 100 高于上限 → 夹到最大色
+
+    def test_stacked_and_secondary_axis_preview_geometry(self):
+        def make(kind, cats, series, **kw):
+            wb = Workbook(title="图表", theme="editorial-ivory", aigc=False)
+            ws = wb.sheet("S")
+            ws.chart(kind, 1, 1, categories=cats, series=series, width_px=400, height_px=240,
+                     legend=False, show_values=False, **kw)
+            return wb, wb.sheets[0].charts[0]
+
+        def color_pts(img, rgb, tol=6):
+            rgb_img = img.convert("RGB")
+            w, h = rgb_img.size
+            px = rgb_img.load()
+            return [(x, y) for y in range(h) for x in range(w)
+                    if all(abs(px[x, y][i] - rgb[i]) <= tol for i in range(3))]
+
+        def x_span(pts):
+            return max(x for x, _ in pts) - min(x for x, _ in pts)
+
+        def y_span(pts):
+            return max(y for _, y in pts) - min(y for _, y in pts)
+
+        # 横向堆叠条：第二段从第一段末端接续，不覆盖前面系列
+        wb, spec = make("bar", ["A", "B"], [
+            {"name": "s1", "values": [60, 20], "color": "#FF0000"},
+            {"name": "s2", "values": [40, 80], "color": "#0000FF"},
+        ], stacked=True)
+        img = xp.render_chart_image(spec, wb.theme, 1.0)
+        red = color_pts(img, (255, 0, 0))
+        blue = color_pts(img, (0, 0, 255))
+        self.assertTrue(red and blue)
+        ys = sorted({y for _, y in red} | {y for _, y in blue})
+        bands = [[ys[0]]]
+        for y in ys[1:]:
+            if y - bands[-1][-1] <= 1:
+                bands[-1].append(y)
+            else:
+                bands.append([y])
+        self.assertEqual(len(bands), 2)
+        for band in bands:
+            by = set(band)
+            rx = [x for x, y in red if y in by]
+            bx = [x for x, y in blue if y in by]
+            self.assertTrue(rx and bx)
+            self.assertLessEqual(abs(min(bx) - max(rx)), 3)
+            self.assertGreater(max(bx), max(rx))
+
+        # 百分比堆叠柱：按占比绘制在 0..1 内，红色约 60%、蓝色约 40%
+        wb, spec = make("column", ["A"], [
+            {"name": "s1", "values": [60], "color": "#FF0000"},
+            {"name": "s2", "values": [40], "color": "#0000FF"},
+        ], percent_stacked=True)
+        img = xp.render_chart_image(spec, wb.theme, 1.0)
+        red = color_pts(img, (255, 0, 0))
+        blue = color_pts(img, (0, 0, 255))
+        self.assertGreater(len(red), 500)
+        self.assertGreater(len(blue), 300)
+        self.assertAlmostEqual(len(red) / float(len(red) + len(blue)), 0.6, delta=0.03)
+        self.assertLessEqual(abs(max(y for _, y in blue) - min(y for _, y in red)), 3)
+
+        # 次坐标轴柱：蓝柱按自身坐标轴缩放，与未缩放红柱形状比例一致
+        wb, spec = make("combo", ["A", "B"], [
+            {"name": "p", "values": [1000, 2000], "color": "#FF0000", "type": "column"},
+            {"name": "s", "values": [10, 20], "color": "#0000FF", "type": "column", "axis": "secondary"},
+        ])
+        img = xp.render_chart_image(spec, wb.theme, 1.0)
+        red = color_pts(img, (255, 0, 0))
+        blue = color_pts(img, (0, 0, 255))
+        self.assertGreater(len(red), 500)
+        self.assertGreater(len(blue), 500)
+        self.assertAlmostEqual(x_span(red), x_span(blue), delta=6)
+        self.assertAlmostEqual(y_span(red), y_span(blue), delta=6)
+
+        # 次坐标轴面积：蓝色折线描边按次轴高度展开，而不是贴在主轴的基线附近
+        wb, spec = make("combo", ["A", "B"], [
+            {"name": "p", "values": [1000, 2000], "color": "#FF0000", "type": "column"},
+            {"name": "s", "values": [10, 20], "color": "#0000FF", "type": "area", "axis": "secondary"},
+        ])
+        img = xp.render_chart_image(spec, wb.theme, 1.0)
+        blue = color_pts(img, (0, 0, 255))
+        self.assertTrue(blue)
+        self.assertGreater(y_span(blue), 20)
+        self.assertGreater(x_span(blue), 80)
+
+        # 次坐标轴横向条：蓝色条按次轴缩放，长度量级与红条一致
+        wb, spec = make("combo", ["A", "B"], [
+            {"name": "p", "values": [1000, 2000], "color": "#FF0000", "type": "bar"},
+            {"name": "s", "values": [10, 20], "color": "#0000FF", "type": "bar", "axis": "secondary"},
+        ])
+        img = xp.render_chart_image(spec, wb.theme, 1.0)
+        red = color_pts(img, (255, 0, 0))
+        blue = color_pts(img, (0, 0, 255))
+        self.assertGreater(len(red), 500)
+        self.assertGreater(len(blue), 500)
+        self.assertAlmostEqual(x_span(red), x_span(blue), delta=6)
 
     def test_conditional_preview_engine(self):
         d = _workdir("cf")

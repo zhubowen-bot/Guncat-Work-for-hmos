@@ -881,13 +881,13 @@ def _place_anims(anims: list) -> list:
     """把一组（已按点击分组的）动画排进时间线分组；返回 groups（副本）。"""
     groups = []
     grp_count: dict[int, int] = {}
-    prev_start = prev_end = 0
+    prev_start = group_end = 0
     for a in anims:
         trig = a["trigger"]
         if trig == "onClick" or not groups:
             groups.append({"auto": trig != "onClick", "items": []})
-            prev_start = prev_end = 0
-        base = prev_end if trig == "afterPrev" else (prev_start if trig == "withPrev" else 0)
+            prev_start = group_end = 0
+        base = group_end if trig == "afterPrev" else (prev_start if trig == "withPrev" else 0)
         start = base + max(0, int(a.get("delayMs", 0)))
         gid = grp_count.get(a["spid"], 0)
         grp_count[a["spid"]] = gid + 1
@@ -895,7 +895,8 @@ def _place_anims(anims: list) -> list:
         a["startMs"] = start
         groups[-1]["items"].append({"a": a, "startMs": start, "grpId": gid})
         prev_start = start
-        prev_end = start + max(1, int(a.get("durationMs", 500)))
+        end = start + max(1, int(a.get("durationMs", 500)))
+        group_end = max(group_end, end)
     return groups
 
 

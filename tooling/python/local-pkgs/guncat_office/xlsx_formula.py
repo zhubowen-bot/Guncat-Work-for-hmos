@@ -575,6 +575,7 @@ class EvalContext:
     current_sheet: Optional[str] = None
     max_row_hint: int = 1000
     max_range_cells: int = 200000
+    get_formula: Optional[Callable[[str, int, int], Optional[str]]] = None
 
 
 def _range_nodes(node: Any) -> tuple[bool, Any]:
@@ -585,6 +586,30 @@ def _check_error(v: Any) -> Any:
     if isinstance(v, str) and v in ERROR_LITERALS:
         raise FormulaError(v)
     return v
+
+
+def _require_arity(name: str, args: Sequence[Any], minimum: int, maximum: Optional[int] = None) -> None:
+    n = len(args)
+    if n < minimum:
+        raise FormulaSyntaxError(f"{name} 至少需要 {minimum} 个参数")
+    if maximum is not None and n > maximum:
+        raise FormulaSyntaxError(f"{name} 最多接受 {maximum} 个参数")
+
+
+def _cell_is_subtotal(ctx: EvalContext, sheet: Optional[str], row: int, col: int) -> bool:
+    if not sheet or ctx.get_formula is None:
+        return False
+    try:
+        formula = ctx.get_formula(sheet, row, col)
+    except Exception:
+        return False
+    if not isinstance(formula, str) or not formula.strip():
+        return False
+    try:
+        ast = parse_formula(formula, sheet)
+    except Exception:
+        return False
+    return isinstance(ast, Call) and ast.name == "SUBTOTAL"
 
 
 def _to_number(v: Any) -> float | int:
@@ -929,6 +954,48 @@ def _eval_call(node: Call, ctx: EvalContext) -> Any:
     name = node.name
     args = node.args
     # ---- 惰性/短路函数 ----
+    if name == "SUBTOTAL":
+        if len(args) < 2:
+            raise FormulaSyntaxError("SUBTOTAL 至少需要 2 个参数")
+        code = int(_to_number(_scalar(_eval_node(args[0], ctx))))
+        base = code - 100 if code > 100 else code
+        mapping = {1: "AVERAGE", 2: "COUNT", 3: "COUNTA", 4: "MAX", 5: "MIN", 6: "PRODUCT",
+                   7: "STDEV", 8: "STDEVP", 9: "SUM"}
+        if base not in mapping:
+            raise UnsupportedFormula(f"不支持的 SUBTOTAL 功能号 {code}")
+        rest_vals: list[Any] = []
+        for a in args[1:]:
+            if a is None:
+                rest_vals.append(None)
+            elif isinstance(a, Range):
+                sheet = a.sheet if a.sheet is not None else ctx.current_sheet
+                if not sheet:
+                    raise FormulaError("#REF!", "缺少工作表上下文")
+                r2 = a.r2
+                if a.whole_col:
+                    r2 = min(MAX_ROW, max(1, int(ctx.max_row_hint or 1)))
+                n = max(0, r2 - a.r1 + 1) * max(0, a.c2 - a.c1 + 1)
+                if n > ctx.max_range_cells:
+                    raise UnsupportedFormula(f"区域过大（{n} 个单元格），超出本地求值上限")
+                vals: list[Any] = []
+                for r in range(a.r1, r2 + 1):
+                    for c in range(a.c1, a.c2 + 1):
+                        if _cell_is_subtotal(ctx, sheet, r, c):
+                            vals.append(None)
+                        else:
+                            vals.append(ctx.get_value(sheet, r, c))
+                rest_vals.append(vals)
+            elif isinstance(a, Cell):
+                sheet = a.sheet if a.sheet is not None else ctx.current_sheet
+                if not sheet:
+                    raise FormulaError("#REF!", "缺少工作表上下文")
+                if _cell_is_subtotal(ctx, sheet, a.row, a.col):
+                    rest_vals.append(None)
+                else:
+                    rest_vals.append(_check_error(ctx.get_value(sheet, a.row, a.col)))
+            else:
+                rest_vals.append(_eval_node(a, ctx))
+        return _apply_function(mapping[base], rest_vals)
     if name == "IF":
         if len(args) < 2:
             raise FormulaSyntaxError("IF 至少需要 2 个参数")
@@ -987,28 +1054,48 @@ def _eval_call(node: Call, ctx: EvalContext) -> Any:
             raise FormulaError("#VALUE!", "CHOOSE 索引越界")
         return _eval_node(args[idx], ctx)
     if name == "ISBLANK":
-        return _scalar(_eval_node(args[0], ctx)) is None
+        _require_arity(name, args, 1, 1)
+        try:
+            return _scalar(_eval_node(args[0], ctx)) is None
+        except FormulaError:
+            return False
     if name == "ISNUMBER":
-        v = _scalar(_eval_node(args[0], ctx))
+        _require_arity(name, args, 1, 1)
+        try:
+            v = _scalar(_eval_node(args[0], ctx))
+        except FormulaError:
+            return False
         return isinstance(v, (int, float)) and not isinstance(v, bool)
     if name == "ISTEXT":
-        v = _scalar(_eval_node(args[0], ctx))
+        _require_arity(name, args, 1, 1)
+        try:
+            v = _scalar(_eval_node(args[0], ctx))
+        except FormulaError:
+            return False
         return isinstance(v, str)
     if name == "ISLOGICAL":
-        return isinstance(_scalar(_eval_node(args[0], ctx)), bool)
+        _require_arity(name, args, 1, 1)
+        try:
+            v = _scalar(_eval_node(args[0], ctx))
+        except FormulaError:
+            return False
+        return isinstance(v, bool)
     if name == "ISERROR":
+        _require_arity(name, args, 1, 1)
         try:
             _eval_node(args[0], ctx)
             return False
         except FormulaError:
             return True
     if name == "ISNA":
+        _require_arity(name, args, 1, 1)
         try:
             _eval_node(args[0], ctx)
             return False
         except FormulaError as exc:
             return exc.code == "#N/A"
     if name == "ISERR":
+        _require_arity(name, args, 1, 1)
         try:
             _eval_node(args[0], ctx)
             return False
@@ -1073,29 +1160,34 @@ def _apply_function(name: str, args: list[Any]) -> Any:
         m = sum(nums) / len(nums)
         return _norm_num(math.sqrt(sum((x - m) ** 2 for x in nums) / len(nums)))
     if name in ("ROUND", "ROUNDUP", "ROUNDDOWN"):
-        if len(args) < 1:
-            raise FormulaSyntaxError(f"{name} 至少需要 1 个参数")
+        _require_arity(name, args, 1, 2)
         x = _to_number(_scalar(args[0]))
         digits = int(_to_number(_scalar(args[1]))) if len(args) > 1 and args[1] is not None else 0
         mode = {"ROUND": "round", "ROUNDUP": "up", "ROUNDDOWN": "down"}[name]
         return _excel_round(x, digits, mode)
     if name == "INT":
+        _require_arity(name, args, 1, 1)
         return math.floor(_to_number(_scalar(args[0])))
     if name == "TRUNC":
+        _require_arity(name, args, 1, 2)
         x = _to_number(_scalar(args[0]))
         digits = int(_to_number(_scalar(args[1]))) if len(args) > 1 and args[1] is not None else 0
         return _excel_round(x, digits, "down")
     if name == "ABS":
+        _require_arity(name, args, 1, 1)
         return _norm_num(abs(_to_number(_scalar(args[0]))))
     if name == "SIGN":
+        _require_arity(name, args, 1, 1)
         x = _to_number(_scalar(args[0]))
         return 1 if x > 0 else (-1 if x < 0 else 0)
     if name == "SQRT":
+        _require_arity(name, args, 1, 1)
         x = _to_number(_scalar(args[0]))
         if x < 0:
             raise FormulaError("#NUM!")
         return _norm_num(math.sqrt(x))
     if name == "POWER":
+        _require_arity(name, args, 2, 2)
         a = _to_number(_scalar(args[0]))
         b = _to_number(_scalar(args[1]))
         try:
@@ -1103,32 +1195,39 @@ def _apply_function(name: str, args: list[Any]) -> Any:
         except (OverflowError, ValueError):
             raise FormulaError("#NUM!")
     if name == "MOD":
+        _require_arity(name, args, 2, 2)
         a = _to_number(_scalar(args[0]))
         b = _to_number(_scalar(args[1]))
         if b == 0:
             raise FormulaError("#DIV/0!")
         return _norm_num(a - b * math.floor(a / b))
     if name == "EXP":
+        _require_arity(name, args, 1, 1)
         return _norm_num(math.exp(_to_number(_scalar(args[0]))))
     if name == "LN":
+        _require_arity(name, args, 1, 1)
         x = _to_number(_scalar(args[0]))
         if x <= 0:
             raise FormulaError("#NUM!")
         return _norm_num(math.log(x))
     if name == "LOG10":
+        _require_arity(name, args, 1, 1)
         x = _to_number(_scalar(args[0]))
         if x <= 0:
             raise FormulaError("#NUM!")
         return _norm_num(math.log10(x))
     if name == "LOG":
+        _require_arity(name, args, 1, 2)
         x = _to_number(_scalar(args[0]))
         base = _to_number(_scalar(args[1])) if len(args) > 1 and args[1] is not None else 10
         if x <= 0 or base <= 0 or base == 1:
             raise FormulaError("#NUM!")
         return _norm_num(math.log(x, base))
     if name == "PI":
+        _require_arity(name, args, 0, 0)
         return math.pi
     if name in ("CEILING", "FLOOR"):
+        _require_arity(name, args, 1, 2)
         x = _to_number(_scalar(args[0]))
         sig = _to_number(_scalar(args[1])) if len(args) > 1 and args[1] is not None else 1
         if sig == 0:
@@ -1230,20 +1329,24 @@ def _apply_function(name: str, args: list[Any]) -> Any:
     if name in ("CONCAT", "CONCATENATE"):
         return "".join(_to_text(v) for v in _flat(args))
     if name == "LEN":
+        _require_arity(name, args, 1, 1)
         return len(_to_text(_scalar(args[0])))
     if name == "LEFT":
+        _require_arity(name, args, 1, 2)
         s = _to_text(_scalar(args[0]))
         n = int(_to_number(_scalar(args[1]))) if len(args) > 1 and args[1] is not None else 1
         if n < 0:
             raise FormulaError("#VALUE!")
         return s[:n]
     if name == "RIGHT":
+        _require_arity(name, args, 1, 2)
         s = _to_text(_scalar(args[0]))
         n = int(_to_number(_scalar(args[1]))) if len(args) > 1 and args[1] is not None else 1
         if n < 0:
             raise FormulaError("#VALUE!")
         return s[-n:] if n else ""
     if name == "MID":
+        _require_arity(name, args, 3, 3)
         s = _to_text(_scalar(args[0]))
         start = int(_to_number(_scalar(args[1])))
         num = int(_to_number(_scalar(args[2])))
@@ -1251,14 +1354,19 @@ def _apply_function(name: str, args: list[Any]) -> Any:
             raise FormulaError("#VALUE!")
         return s[start - 1:start - 1 + num]
     if name == "LOWER":
+        _require_arity(name, args, 1, 1)
         return _to_text(_scalar(args[0])).lower()
     if name == "UPPER":
+        _require_arity(name, args, 1, 1)
         return _to_text(_scalar(args[0])).upper()
     if name == "TRIM":
+        _require_arity(name, args, 1, 1)
         return re.sub(r" +", " ", _to_text(_scalar(args[0])).strip())
     if name == "EXACT":
+        _require_arity(name, args, 2, 2)
         return _to_text(_scalar(args[0])) == _to_text(_scalar(args[1]))
     if name == "SUBSTITUTE":
+        _require_arity(name, args, 3, 4)
         s = _to_text(_scalar(args[0]))
         old = _to_text(_scalar(args[1]))
         new = _to_text(_scalar(args[2]))
@@ -1274,6 +1382,7 @@ def _apply_function(name: str, args: list[Any]) -> Any:
             return s[:pos] + new + s[pos + len(old):]
         return s.replace(old, new)
     if name == "REPLACE":
+        _require_arity(name, args, 4, 4)
         s = _to_text(_scalar(args[0]))
         start = int(_to_number(_scalar(args[1])))
         num = int(_to_number(_scalar(args[2])))
@@ -1282,6 +1391,7 @@ def _apply_function(name: str, args: list[Any]) -> Any:
             raise FormulaError("#VALUE!")
         return s[:start - 1] + new + s[start - 1 + num:]
     if name in ("FIND", "SEARCH"):
+        _require_arity(name, args, 2, 3)
         needle = _to_text(_scalar(args[0]))
         hay = _to_text(_scalar(args[1]))
         start = int(_to_number(_scalar(args[2]))) if len(args) > 2 and args[2] is not None else 1
@@ -1295,6 +1405,7 @@ def _apply_function(name: str, args: list[Any]) -> Any:
             raise FormulaError("#VALUE!")
         return pos + 1
     if name == "VALUE":
+        _require_arity(name, args, 1, 1)
         s = _to_text(_scalar(args[0])).strip().replace(",", "")
         if s.startswith("¥") or s.startswith("$"):
             s = s[1:]

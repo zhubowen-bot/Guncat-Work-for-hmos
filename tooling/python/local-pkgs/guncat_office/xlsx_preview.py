@@ -626,8 +626,8 @@ class _CFEngine:
                         cols = opts.get("colors") or [opts.get("min_color"), opts.get("mid_color"), opts.get("max_color")]
                         cols = [x for x in cols if x]
                         if len(cols) == 2:
-                            lo = _cf_threshold("min", opts.get("min_value"), vals, min(vals))
-                            hi = _cf_threshold("max", opts.get("max_value"), vals, max(vals))
+                            lo = _cf_threshold(opts.get("min_type") or "min", opts.get("min_value"), vals, min(vals))
+                            hi = _cf_threshold(opts.get("max_type") or "max", opts.get("max_value"), vals, max(vals))
                             t = 0.0 if hi == lo else (float(value) - lo) / (hi - lo)
                             t = max(0.0, min(1.0, t))
                             col = mix(cols[0], cols[1], t)
@@ -1296,9 +1296,27 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
     stacked_eff = stacked or pct_stack
     num_fmt = spec.get("num_format") or "#,##0"
     sec_fmt = spec.get("secondary_num_format") or num_fmt
+    p_fmt = num_fmt if ("%" in num_fmt or not pct_stack) else "0%"
+    sec_has_stack = stacked_eff and any(str(x["type"]).lower() in ("column", "bar", "area") for x in sec)
+    sec_pct_stack = pct_stack and any(str(x["type"]).lower() in ("column", "bar", "area") for x in sec)
+    s_fmt = sec_fmt if ("%" in sec_fmt or not sec_pct_stack) else "0%"
+
+    def _axis_range_for(group: list[dict], stacked_flag: bool, pct_flag: bool) -> tuple[float, float, list[float]]:
+        stackable = ("column", "bar", "area")
+        st = [x for x in group if str(x["type"]).lower() in stackable]
+        rest = [x for x in group if str(x["type"]).lower() not in stackable]
+        if stacked_flag and st:
+            lo_, hi_, ticks_ = _axis_range(st, True, pct_flag)
+            if rest:
+                lo2, hi2, _t2 = _axis_range(rest, False, False)
+                if lo2 < lo_ or hi2 > hi_:
+                    return _nice_ticks(min(lo_, lo2), max(hi_, hi2), 4)
+            return lo_, hi_, ticks_
+        return _axis_range(group, False, False)
+
     p_lo, p_hi, p_ticks = _axis_range(prim, stacked_eff, pct_stack)
     if sec:
-        s_lo, s_hi, s_ticks = _axis_range(sec, False, False)
+        s_lo, s_hi, s_ticks = _axis_range_for(sec, sec_has_stack, sec_pct_stack)
     else:
         s_lo, s_hi, s_ticks = 0.0, 1.0, []
     axis_size = max(7.5, body_size - 1.0)
@@ -1309,8 +1327,8 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
     labfont = _font(body_family, lab_size, u, False)
     zfont = _font(body_family, lab_size, u, True)
     # 轴刻度文本
-    plabels = [format_display(t, num_fmt) for t in p_ticks]
-    slabels = [format_display(t, sec_fmt) for t in s_ticks] if sec else []
+    plabels = [format_display(t, p_fmt) for t in p_ticks]
+    slabels = [format_display(t, s_fmt) for t in s_ticks] if sec else []
 
     def _tw(font: Any, text: str) -> float:
         try:
@@ -1340,7 +1358,7 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
     right_w = (max([_tw(axfont, t) for t in slabels] + [0.0]) + 12 * u) if sec else 0.0
     if horizontal and spec.get("show_values", True) and not sec:
         # 横向条形的数值标签画在条形末端右侧，预留标签宽度避免贴边裁切
-        lab_w = max([_tw(labfont, format_display(v, num_fmt)) for s_ in prim for v in s_["values"] if v is not None] + [0.0]) + 10 * u
+        lab_w = max([_tw(labfont, format_display(v, p_fmt)) for s_ in prim for v in s_["values"] if v is not None] + [0.0]) + 10 * u
         right_w = max(right_w, lab_w)
     pl = plot_left + left_w
     pr = plot_right - right_w
@@ -1363,6 +1381,9 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
     def sy(v: float) -> float:
         return pt + (s_hi - v) / (s_hi - s_lo) * (pb - pt)
 
+    def sx(v: float) -> float:
+        return pl + (v - s_lo) / (s_hi - s_lo) * (pr - pl)
+
     grid_w = max(1, int(round(0.65 * u)))
     axis_w = max(1, int(round(0.9 * u)))
     # 网格与刻度
@@ -1372,7 +1393,7 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
             if spec.get("grid", True):
                 d.line([(pl, yy), (pr, yy)], fill=grid_color, width=grid_w)
             try:
-                d.text((pl - 7 * u, yy), format_display(t, num_fmt), font=axfont, fill=muted, anchor="rm")
+                d.text((pl - 7 * u, yy), format_display(t, p_fmt), font=axfont, fill=muted, anchor="rm")
             except Exception:
                 pass
         d.line([(pl, pb), (pr, pb)], fill=line, width=axis_w)
@@ -1380,7 +1401,7 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
             for t in s_ticks:
                 yy = sy(t)
                 try:
-                    d.text((pr + 7 * u, yy), format_display(t, sec_fmt), font=axfont, fill=muted, anchor="lm")
+                    d.text((pr + 7 * u, yy), format_display(t, s_fmt), font=axfont, fill=muted, anchor="lm")
                 except Exception:
                     pass
     else:
@@ -1389,7 +1410,7 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
             if spec.get("grid", True):
                 d.line([(xx, pt), (xx, pb)], fill=grid_color, width=grid_w)
             try:
-                d.text((xx, pb + 8 * u), format_display(t, num_fmt), font=axfont, fill=muted, anchor="mt")
+                d.text((xx, pb + 8 * u), format_display(t, p_fmt), font=axfont, fill=muted, anchor="mt")
             except Exception:
                 pass
         d.line([(pl, pt), (pl, pb)], fill=line, width=axis_w)
@@ -1435,12 +1456,34 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
 
     zero_y = py(0.0) if p_lo <= 0.0 <= p_hi else (pb if p_hi <= 0 else pt)
     zero_x = px_(0.0) if p_lo <= 0.0 <= p_hi else (pl if p_hi <= 0 else pr)
+    zero_y2 = sy(0.0) if s_lo <= 0.0 <= s_hi else (pb if s_hi <= 0 else pt)
+    zero_x2 = sx(0.0) if s_lo <= 0.0 <= s_hi else (pl if s_hi <= 0 else pr)
+
+    def _series_fmt(sec_axis: bool, kind_: str) -> str:
+        base_fmt = sec_fmt if sec_axis else num_fmt
+        if pct_stack and kind_ in ("column", "bar", "area"):
+            return base_fmt if "%" in base_fmt else "0%"
+        return base_fmt
 
     def _draw_point_series(s_: dict, axis_vals: tuple[float, float, float], kind_: str, draw_labels: bool = True) -> None:
         color = s_["color"]
         vals = s_["values"]
         lo_, hi_, _t = axis_vals
         sec_axis = s_["axis"] == "secondary"
+        axis_group = sec if sec_axis else prim
+        ymap = sy if sec_axis else py
+        xmap = sx if sec_axis else px_
+        zy = zero_y2 if sec_axis else zero_y
+        zx = zero_x2 if sec_axis else zero_x
+        lab_fmt = _series_fmt(sec_axis, kind_)
+
+        def _stack_group(preferred: tuple[str, ...]) -> list[dict]:
+            grp = [s2 for s2 in axis_group if str(s2["type"] or "").lower() in preferred]
+            return grp or axis_group
+
+        def _pct_denom(group: list[dict], i: int) -> float:
+            return sum(abs(x) for x in [s3["values"][i] for s3 in group] if x is not None) or 1.0
+
         if kind_ == "line":
             pts: list[tuple[float, float]] = []
             for i, v in enumerate(vals):
@@ -1450,7 +1493,7 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
                     pts = []
                     continue
                 xx = pl + (i + 0.5) * slot_w
-                yy = (sy(v) if sec_axis else py(v))
+                yy = ymap(v)
                 pts.append((xx, yy))
             if len(pts) >= 2:
                 d.line(pts, fill=color, width=max(2, int(round(2.25 * PX_PER_PT * u))), joint="curve")
@@ -1460,57 +1503,50 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
                 if v is None:
                     continue
                 xx = pl + (i + 0.5) * slot_w
-                yy = (sy(v) if sec_axis else py(v))
+                yy = ymap(v)
                 d.ellipse([xx - mr, yy - mr, xx + mr, yy + mr], fill=surface, outline=color, width=ow)
                 if draw_labels and show_values:
-                    _draw_data_label(xx, yy - mr - 4 * u, format_display(v, num_fmt if not sec_axis else sec_fmt), "mb")
+                    _draw_data_label(xx, yy - mr - 4 * u, format_display(v, lab_fmt), "mb")
         elif kind_ == "area":
             # 累积值
             if stacked_eff:
-                totals = [0.0] * ncat
-                for i in range(ncat):
-                    totals[i] = sum(abs(x) for x in [s2["values"][i] for s2 in prim] if x is not None) if pct_stack else 0.0
-                lower = [0.0] * ncat
-                upper = [0.0] * ncat
-                # 计算在 prim 中的顺序
-                order = [k for k, s2 in enumerate(prim) if s2 is s_ or s2["name"] == s_["name"]]
+                group = _stack_group(("area", "column", "bar"))
+                order = [k for k, s2 in enumerate(group) if s2 is s_ or s2["name"] == s_["name"]]
                 idx_in = order[0] if order else 0
-                # 重新按顺序累计（每调用一次都从 0 开始重算到当前系列）
                 lower = [0.0] * ncat
                 upper = [0.0] * ncat
+                denoms = [_pct_denom(group, i) for i in range(ncat)] if pct_stack else [1.0] * ncat
                 for k in range(idx_in + 1):
-                    sk = prim[k]
+                    sk = group[k]
                     for i in range(ncat):
                         v = sk["values"][i]
                         if v is None:
                             continue
-                        if pct_stack:
-                            denom = sum(abs(x) for x in [s3["values"][i] for s3 in prim] if x is not None) or 1.0
-                            v = v / denom * 100.0
+                        vv = (v / denoms[i]) if pct_stack else v
                         if k == idx_in:
-                            upper[i] = lower[i] + v
+                            upper[i] = lower[i] + vv
                         else:
-                            lower[i] += v
-                base_val = 0.0
-                if pct_stack:
-                    p_lo_, p_hi_ = p_lo, p_hi
-                pts_u = [(pl + (i + 0.5) * slot_w, py(upper[i])) for i in range(ncat)]
-                pts_l = [(pl + (i + 0.5) * slot_w, py(lower[i])) for i in range(ncat)]
+                            lower[i] += vv
+                pts_u = [(pl + (i + 0.5) * slot_w, ymap(upper[i])) for i in range(ncat)]
+                pts_l = [(pl + (i + 0.5) * slot_w, ymap(lower[i])) for i in range(ncat)]
                 poly = pts_u + list(reversed(pts_l))
                 fill_c = color
-                d.polygon(poly, fill=fill_c)
-                d.line(pts_u, fill=color, width=max(2, int(round(1.75 * PX_PER_PT * u))), joint="curve")
+                if len(poly) >= 3:
+                    d.polygon(poly, fill=fill_c)
+                if len(pts_u) >= 2:
+                    d.line(pts_u, fill=color, width=max(2, int(round(1.75 * PX_PER_PT * u))), joint="curve")
                 if draw_labels and show_values:
                     for i in range(ncat):
                         v = s_["values"][i]
                         if v is None:
                             continue
-                        _draw_data_label(pl + (i + 0.5) * slot_w, py(upper[i]) - 4 * u, format_display(v, num_fmt), "mb")
+                        lv = (v / denoms[i]) if pct_stack else v
+                        _draw_data_label(pl + (i + 0.5) * slot_w, ymap(upper[i]) - 4 * u, format_display(lv, lab_fmt), "mb")
             else:
-                pts = [(pl + (i + 0.5) * slot_w, py(v)) for i, v in enumerate(vals) if v is not None]
+                pts = [(pl + (i + 0.5) * slot_w, ymap(v)) for i, v in enumerate(vals) if v is not None]
                 if len(pts) >= 1:
-                    poly = [(pts[0][0], zero_y)] + pts + [(pts[-1][0], zero_y)]
-                    fill_c = mix(color, surface, 0.30)
+                    poly = [(pts[0][0], zy)] + pts + [(pts[-1][0], zy)]
+                    fill_c = _c(mix(color, surface, 0.30))
                     d.polygon(poly, fill=fill_c)
                 if len(pts) >= 2:
                     d.line(pts, fill=color, width=max(2, int(round(2.1 * PX_PER_PT * u))), joint="curve")
@@ -1518,24 +1554,36 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
                     for i, v in enumerate(vals):
                         if v is None:
                             continue
-                        _draw_data_label(pl + (i + 0.5) * slot_w, py(v) - 4 * u, format_display(v, num_fmt), "mb")
+                        _draw_data_label(pl + (i + 0.5) * slot_w, ymap(v) - 4 * u, format_display(v, lab_fmt), "mb")
         elif kind_ == "bar":
             if stacked_eff:
+                group = _stack_group(("bar",))
+                order = [k for k, s2 in enumerate(group) if s2 is s_ or s2["name"] == s_["name"]]
+                idx_in = order[0] if order else 0
                 bw = slot_h * 0.56
                 for i, v in enumerate(vals):
                     if v is None:
                         continue
+                    denom = _pct_denom(group, i) if pct_stack else 1.0
+                    vv = (v / denom) if pct_stack else v
+                    lower = 0.0
+                    for k in range(idx_in):
+                        xk = group[k]["values"][i]
+                        if xk is not None:
+                            lower += (xk / denom) if pct_stack else xk
+                    upper = lower + vv
                     yy = pt + (ncat - 1 - i + 0.5) * slot_h
-                    if v >= 0:
-                        x0_, x1_ = zero_x, px_(v)
-                    else:
-                        x0_, x1_ = px_(v), zero_x
+                    x0_, x1_ = xmap(lower), xmap(upper)
                     d.rectangle([min(x0_, x1_), yy - bw / 2.0, max(x0_, x1_), yy + bw / 2.0], fill=color)
                     if draw_labels and show_values:
-                        _draw_data_label(max(x0_, x1_) + 5 * u, yy, format_display(v, num_fmt), "lm")
+                        lab = format_display(vv if pct_stack else v, lab_fmt)
+                        if vv >= 0:
+                            _draw_data_label(max(x0_, x1_) + 5 * u, yy, lab, "lm")
+                        else:
+                            _draw_data_label(min(x0_, x1_) - 5 * u, yy, lab, "rm")
             else:
                 # 分组横向条形：同一类别槽内按系列顺序上下排列
-                bar_series = [s2 for s2 in prim if (str(s2["type"] or "bar").lower() == "bar")]
+                bar_series = [s2 for s2 in series_all if (str(s2["type"] or "bar").lower() == "bar")]
                 nbar = max(1, len(bar_series))
                 try:
                     bi = [k for k, s2 in enumerate(bar_series) if s2 is s_ or s2["name"] == s_["name"]][0]
@@ -1549,50 +1597,48 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
                         continue
                     yy = pt + (ncat - 1 - i + 0.5) * slot_h - group_h / 2.0 + bi * bh + inner_gap / 2.0
                     if v >= 0:
-                        x0_, x1_ = zero_x, px_(v)
+                        x0_, x1_ = zx, xmap(v)
                     else:
-                        x0_, x1_ = px_(v), zero_x
+                        x0_, x1_ = xmap(v), zx
                     d.rectangle([min(x0_, x1_), yy, max(x0_, x1_), yy + bh - inner_gap], fill=color)
                     if draw_labels and show_values:
-                        lab = format_display(v, num_fmt)
+                        lab = format_display(v, lab_fmt)
                         if v >= 0:
                             _draw_data_label(max(x0_, x1_) + 5 * u, yy + (bh - inner_gap) / 2.0, lab, "lm")
                         else:
                             _draw_data_label(min(x0_, x1_) - 5 * u, yy + (bh - inner_gap) / 2.0, lab, "rm")
         else:  # column
             if stacked_eff or pct_stack:
-                n_prim = len(prim)
+                group = _stack_group(("column",))
                 bw = slot_w * 0.56
-                order = [k for k, s2 in enumerate(prim) if s2 is s_ or s2["name"] == s_["name"]]
+                order = [k for k, s2 in enumerate(group) if s2 is s_ or s2["name"] == s_["name"]]
                 idx_in = order[0] if order else 0
                 for i, v in enumerate(vals):
                     if v is None:
                         continue
-                    denom = 1.0
-                    if pct_stack:
-                        denom = sum(abs(x) for x in [s3["values"][i] for s3 in prim] if x is not None) or 1.0
-                    vv = (v / denom * 100.0) if pct_stack else v
+                    denom = _pct_denom(group, i) if pct_stack else 1.0
+                    vv = (v / denom) if pct_stack else v
                     lower = 0.0
                     for k in range(idx_in):
-                        xk = prim[k]["values"][i]
+                        xk = group[k]["values"][i]
                         if xk is not None:
-                            vk = (xk / denom * 100.0) if pct_stack else xk
+                            vk = (xk / denom) if pct_stack else xk
                             lower += vk
                     upper = lower + vv
                     xx = pl + (i + 0.5) * slot_w
-                    y_a, y_b = py(lower), py(upper)
+                    y_a, y_b = ymap(lower), ymap(upper)
                     top_, bot_ = min(y_a, y_b), max(y_a, y_b)
                     d.rectangle([xx - bw / 2.0, top_, xx + bw / 2.0, bot_], fill=color)
                     if draw_labels and show_values:
-                        lab = format_display(v, num_fmt)
+                        lab = format_display(vv if pct_stack else v, lab_fmt)
                         tw = _tw(labfont, lab)
                         if (bot_ - top_) > lab_size * PX_PER_PT * u * 1.35 and tw < bw * 0.95:
                             _draw_data_label(xx, (top_ + bot_) / 2.0, lab, "mm", _readable_text(color))
                         elif (bot_ - top_) > 4 * u:
                             _draw_data_label(xx, top_ - 3 * u, lab, "mb", ink)
             else:
-                # 同轴的一组柱状系列（仅主坐标轴）
-                bar_series = [s2 for s2 in prim if (s2["type"] or "column") in ("column",)]
+                # 同轴的一组柱状系列
+                bar_series = [s2 for s2 in series_all if (s2["type"] or "column") in ("column",)]
                 nbar = max(1, len(bar_series))
                 try:
                     bi = [k for k, s2 in enumerate(bar_series) if s2 is s_ or s2["name"] == s_["name"]][0]
@@ -1605,11 +1651,11 @@ def render_chart_image(spec: dict, theme: Any, s: float, palette: Optional[list[
                     if v is None:
                         continue
                     xx = pl + (i + 0.5) * slot_w - group_w / 2.0 + bi * bw + inner_gap / 2.0
-                    y_top = py(v)
-                    top_, bot_ = min(y_top, zero_y), max(y_top, zero_y)
+                    y_top = ymap(v)
+                    top_, bot_ = min(y_top, zy), max(y_top, zy)
                     d.rectangle([xx, top_, xx + bw - inner_gap, bot_], fill=color)
                     if draw_labels and show_values:
-                        lab = format_display(v, num_fmt)
+                        lab = format_display(v, lab_fmt)
                         if v >= 0:
                             _draw_data_label(xx + (bw - inner_gap) / 2.0, top_ - 4 * u, lab, "mb")
                         else:

@@ -286,6 +286,26 @@ class TextTest(PPTTestBase):
         # 默认颜色 = 主题 ink
         self.assertEqual(xml.find(".//a:rPr/a:solidFill/a:srgbClr", NS).get("val"), "1A1714")
 
+    def test_latin_font_fallback_matches_preview(self):
+        d = self.case_dir("font_fallback")
+        deck = Deck(theme="editorial-ivory", aigc=False)
+        s = deck.slide("t", notes="n")
+        s.text("serif_cjk_latin", 40, 40, 400, 40, "Hello Serif", size=18, font="Noto Serif CJK SC")
+        s.text("sans_cjk_latin", 40, 100, 400, 40, "Hello Sans", size=18, font="Noto Sans CJK SC")
+        s.text("mono_latin", 40, 160, 400, 40, "code()", size=18, font="JetBrains Mono")
+        res = deck.build(d / "font.pptx", preview_dir=False, contact_sheet=False)
+        self.assertTrue(res["ok"], res["errors"])
+        slide = Presentation(str(d / "font.pptx")).slides[0]
+        serif = _xml(_shape(slide, "serif_cjk_latin")._element)
+        self.assertEqual(serif.find(".//a:rPr/a:latin", NS).get("typeface"), "Georgia")
+        self.assertEqual(serif.find(".//a:rPr/a:cs", NS).get("typeface"), "Georgia")
+        self.assertEqual(serif.find(".//a:rPr/a:ea", NS).get("typeface"), "Noto Serif CJK SC")
+        sans = _xml(_shape(slide, "sans_cjk_latin")._element)
+        self.assertEqual(sans.find(".//a:rPr/a:latin", NS).get("typeface"), "Arial")
+        self.assertEqual(sans.find(".//a:rPr/a:cs", NS).get("typeface"), "Arial")
+        mono = _xml(_shape(slide, "mono_latin")._element)
+        self.assertEqual(mono.find(".//a:rPr/a:latin", NS).get("typeface"), "Consolas")
+
 
 # ===========================================================================
 # 3. 形状 / 渐变 / 阴影 / 连接线 / 多边形 + 预览
@@ -902,6 +922,20 @@ class ChartTest(PPTTestBase):
         for x in s.shapes:
             self.assertNotIn("preview_error", x.meta, (x.name, x.meta.get("preview_error")))
 
+    def test_single_category_line_area_preview(self):
+        for kind in ("line", "area"):
+            with self.subTest(kind=kind):
+                deck = Deck(theme="editorial-ivory", aigc=False)
+                s = deck.slide("t", notes="n")
+                info = s.chart("c", kind, 40, 40, 400, 240, ["Q1"], [1], title="单类别")
+                self.assertEqual(len(info["points"][0]), 1)
+                self.assertEqual(len(info["labels"][0]), 1)
+                names = [x.name for x in s.shapes]
+                self.assertIn("c.point.0.0", names)
+                self.assertIn("c.label.0.0", names)
+                for x in s.shapes:
+                    self.assertNotIn("preview_error", x.meta, (x.name, x.meta.get("preview_error")))
+
     def test_chart_errors(self):
         deck = Deck(theme="editorial-ivory")
         s = deck.slide("t", notes="n")
@@ -1078,6 +1112,17 @@ class MotionTest(PPTTestBase):
         s5 = deck.slide("E", auto_ms=1500, notes="n5")
         self.assertEqual(s5.transitions, {"effect": "cut", "durationMs": 0, "advanceAfterMs": 1500})
         self.assertEqual(s5.transition("none").transitions, None)
+
+    def test_autoplay_advance_includes_animation_delay_and_with_prev(self):
+        deck = Deck(title="延迟时间线", theme="editorial-ivory", autoplay=True, hold_ms=1200)
+        s = deck.slide("A", notes="n")
+        a = s.rect("a", 40, 40, 100, 60, fill="accent")
+        b = s.rect("b", 200, 40, 100, 60, fill="accent2")
+        s.anim(a, "fade", trigger="after", delay=2000, duration=100)
+        s.anim(b, "fade", trigger="with", delay=1000, duration=2000)
+        deck.autoplay(default_transition="fade", hold_ms=1200)
+        self.assertEqual(pptmod._anim_total_ms(s), 5000)
+        self.assertEqual(s.transitions, {"effect": "fade", "durationMs": 800, "advanceAfterMs": 6200})
 
     def test_morph_pairing_autoplay_and_validation(self):
         d = self.case_dir("morph")
@@ -1403,6 +1448,40 @@ class BuildTest(PPTTestBase):
         if self.motion is not None and res["motion"]["applied"]:
             self.assertIsNotNone(ins["animations"])
             self.assertEqual(len(ins["animations"]["slides"][0]["animations"]), 1)
+
+    def test_aigc_footer_stays_last_after_check_and_late_shapes(self):
+        d = self.case_dir("footer_last")
+        deck = Deck(theme="editorial-ivory", aigc=True)
+        s = deck.slide("S", notes="n")
+        s.text("title", 40, 40, 300, 60, "hello", size=24)
+        deck.check()
+        s.rect("bg", 0, 0, 960, 540, fill="#000000")
+        res = deck.build(d / "footer.pptx", preview_dir=False, contact_sheet=False)
+        self.assertTrue(res["ok"], res["errors"])
+        slide = Presentation(str(d / "footer.pptx")).slides[0]
+        names = [sh.name for sh in slide.shapes]
+        self.assertEqual(names[-1], "_aigc_footer")
+        self.assertEqual(names.count("_aigc_footer"), 1)
+
+    def test_missing_media_animation_target_not_reassigned(self):
+        d = self.case_dir("stale_target")
+        src = d / "img.png"
+        Image.new("RGB", (50, 50), (200, 30, 30)).save(src)
+        deck = Deck(theme="editorial-ivory", aigc=False)
+        s = deck.slide("S", notes="n")
+        s.image("pic", str(src), 40, 40, 100, 100)
+        s.anim("pic", "fade", trigger="after", duration=500)
+        first = deck.build(d / "first.pptx", preview_dir=False, contact_sheet=False)
+        self.assertTrue(first["ok"], first["errors"])
+        src.unlink()
+        s.rect("newrect", 200, 40, 100, 60, fill="accent")
+        second = deck.build(d / "second.pptx", preview_dir=False, contact_sheet=False)
+        slide = Presentation(str(d / "second.pptx")).slides[0]
+        shape_ids = {sh.name: sh.shape_id for sh in slide.shapes}
+        self.assertIn("newrect", shape_ids)
+        spids = [el.get("spid") for el in slide._element.iter("{%s}spTgt" % P_NS)]
+        self.assertEqual(spids, [])
+        self.assertEqual(second["motion_animations"], 0)
 
 
 # ===========================================================================
