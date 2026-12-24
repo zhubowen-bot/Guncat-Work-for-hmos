@@ -11,12 +11,12 @@
 
 安卓版见 [Guncat Work（安卓版）](https://github.com/zhubowen-bot/Guncat-Work-for-android)（Java 壳 + WebView（SPA））。
 
-当前应用版本：`7.3.0` · 完整变更见 [更新记录](CHANGELOG.md)
+当前应用版本：`8.0.0` · 完整变更见 [更新记录](CHANGELOG.md)
 
 <!-- 演示位（可选升级）：真机录屏 30–60 秒 —— 进工作模式 → 一句话生成 PPT → 产物卡片展开 → 切到交互模式拖滑块重算。动态 GIF 比静态截图更有说服力。 -->
 
 ![HarmonyOS](https://img.shields.io/badge/HarmonyOS-API%2026%20(26.0.0)-blue)
-![version](https://img.shields.io/badge/version-7.3.0-blue)
+![version](https://img.shields.io/badge/version-8.0.0-blue)
 ![forms](https://img.shields.io/badge/Agent%20Forms-Intelligent%20UI%20%2B%20Harness-blueviolet)
 ![shell](https://img.shields.io/badge/shell-IEC%20native%20%C2%B7%20no%20VM-orange)
 ![python](https://img.shields.io/badge/CPython-3.12%20native-3776AB)
@@ -223,7 +223,7 @@ HAP 约 420 MiB（未签名；签名包约 429 MiB。精确字节数随构建与
 | [发版前检查清单](docs/architecture/release-checklist.md)                    | 快速门槛、Python 运行库 24 项、体积与版本号同步                                 |
 | [三端实现对照与对齐现状](docs/ALIGNMENT_STATUS.md)                              | 电脑版 / 安卓版 / 鸿蒙版逐项对照：外壳、命令执行、JS/Python、PDF、工作区、语音、后台，以及刻意的差异   |
 | [后台任务方案](docs/BACKGROUND_JOBS_PLAN.md)                               | `run_in_background` / `job_*` 在手机端的可行性评估（暂缓）                  |
-| [更新记录](CHANGELOG.md)                                                 | 4.2.0 → 7.3.0 全部版本变更                                          |
+| [更新记录](CHANGELOG.md)                                                 | 4.2.0 → 8.0.0 全部版本变更                                          |
 | [openui-lang 规范](docs/reference/openui-lang-spec.md)                 | `guncat-ui lang` 所对齐的上游语言实现级规范                                |
 | [open-intelligent-ui 规格](docs/reference/open-intelligent-ui-spec.md) | 交互模式所对齐的上游 Generated-Answer UI 规格                             |
 

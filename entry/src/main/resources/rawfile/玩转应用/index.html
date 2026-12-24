@@ -20,13 +20,14 @@
   5. 换图标 ──── 顶部应用图标是 assets/app-icon.png, 直接替换图片文件。
                  列表里的图标是单色实心 SVG, 换新图标去
                  https://fonts.google.com/icons 选 Filled 风格复制路径即可。
-  6. 图片说明 ── Version 7.3 新功能体验 (view-013) 的 013-1.png ~ 013-6.png 与
+  6. 图片说明 ── Version 8.0 新功能体验 (view-014) 的 014-1.png ~ 014-8.png、
+                 Version 7.3 (view-013) 的 013-1.png ~ 013-6.png 与
                  Version 7.2 (view-012) 的 012-1.png ~ 012-8.png 都是正式配图，
                  与下方介绍卡一一对应 (第 N 张图 ↔ 第 N 张卡);
                  想换图时用同名文件覆盖 assets/ 里的图片即可, 页面代码不用改。
                  交互模式 (view-009) 与 Version 6.3 (view-010) 仍是空占位文件名
                  (009-N.png / 010-N.png), 每页顶部注释写明「第 N 张该放什么」。
-                 Version 7.2 及更早页面的图片引用一律没动。
+                 Version 7.3 及更早页面的图片引用一律没动。
   ════════════════════════════════════════════════════════════════
 -->
 <html lang="zh-CN">
@@ -48,12 +49,23 @@
       <header class="hero">
         <img class="hero-icon" src="assets/app-icon.png" alt="应用图标">
         <h1 class="hero-title">玩转应用</h1>
-        <p class="hero-sub">Version 7.3.0 (730_2)</p>
+        <p class="hero-sub">Version 8.0.0 (800_1)</p>
       </header>
 
-      <!-- 新功能体验面板: 首页入口卡, 点击分别进入 Version 7.3 / 7.2 / 7.0 / 6.3 / 6.2 新功能子页 -->
+      <!-- 新功能体验面板: 首页入口卡, 点击分别进入 Version 8.0 / 7.3 / 7.2 / 7.0 / 6.3 / 6.2 新功能子页 -->
       <section class="toc toc-gap">
         <div class="toc-header">新功能体验</div>
+
+        <a class="card" href="#/014">
+          <div class="card-icon">
+            <svg viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>
+          </div>
+          <div class="card-body">
+            <div class="card-title">从未如此惊艳的 Version 8.0</div>
+            <div class="card-text">文件管理把各对话的工作区收进一个入口，Office Studio 重做办公三件套，PPT、Word、Excel 都能做出专业设计；工作模式只交付最终成品，交互回答以一句话收尾。技能自带脚本释放后即可运行，Python 长任务不再拖住界面，AI生成标识改由你决定，发过的图片还能在后续轮次继续用。</div>
+          </div>
+          <div class="card-arrow"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></div>
+        </a>
 
         <a class="card" href="#/013">
           <div class="card-icon">
@@ -1881,6 +1893,126 @@
             <div class="card-text">执行任务时输入行右侧会多出「停止」按钮，输入框被挤窄后，占位文字以前会折成两行，把空输入框撑高。</div>
             <div class="card-text">现在占位文字和正文同字号，末尾的省略号也去掉了（「描述问题」「描述任务」「输入消息」），空输入框固定保持一行。</div>
             <div class="card-text">自己输入多行草稿时仍照常向上展开，需要看更多内容不受影响。</div>
+          </div>
+        </div>
+
+      </div>
+
+    </main>
+  </section>
+
+  <!-- ═══════════════════════════════════════════════════
+       子页 · Version 8.0 新功能体验
+       ═══════════════════════════════════════════════════ -->
+  <section class="view" id="view-014">
+    <main class="page">
+
+      <div class="pagebar">
+        <a class="back" href="#/" aria-label="返回目录">
+          <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg>
+        </a>
+        <div class="pagebar-title">Version 8.0 新功能体验</div>
+      </div>
+
+      <!-- 顶部图片轮播: 本页共 8 张图, 文件名 014-1.png ~ 014-8.png (本页配套插图);
+           每张图对应下面一张介绍卡, 增删时图和卡必须成对同步修改。
+           图片对应内容:
+           014-1 文件管理 014-2 Office Studio 014-3 工作模式产物选择 014-4 交互模式一句话总结
+           014-5 技能体系 014-6 Python 稳定性 014-7 AI生成标识开关 014-8 图片输入 Files API -->
+      <div class="gallery">
+        <div class="gallery-track">
+          <img src="assets/014-1.png" alt="所有对话的文件，集中到这里管理">
+          <img src="assets/014-2.png" alt="办公三件套，做出专业设计感">
+          <img src="assets/014-3.png" alt="该交付的文件，由模型自己选定">
+          <img src="assets/014-4.png" alt="回答结束，用一句话收尾">
+          <img src="assets/014-5.png" alt="技能自带脚本，释放后就能运行">
+          <img src="assets/014-6.png" alt="Python 长任务，不再拖住界面">
+          <img src="assets/014-7.png" alt="AI 标识加不加，由你自己决定">
+          <img src="assets/014-8.png" alt="图片输入，更快也更省心">
+        </div>
+        <div class="gallery-dots"></div>
+      </div>
+
+      <!-- 与轮播联动的介绍卡: 第 N 张图对应第 N 张卡, 只显示当前那张 -->
+      <div class="gallery-cards">
+
+        <!-- 1 文件管理 -->
+        <div class="card">
+          <div class="card-body">
+            <div class="card-title">所有对话的文件，集中到一个入口</div>
+            <div class="card-text">侧边栏或抽屉新增「文件管理」入口：把历史对话里有文件的工作区集中列出，可以按全部、工作模式、交互模式、聊天筛选，也能按最近修改、创建时间或名称排序。</div>
+            <div class="card-text">进入工作区后，可以逐层浏览文件夹，上传、新建文件夹、重命名、删除、分享，或导出单个文件、文件夹和整个工作区。文本、Markdown、JSON、CSV 等文本文件和常用图片可直接在页内预览，文本最多预览前 128 KB；Office 文档等其他格式会交给系统预览或「打开方式」。</div>
+            <div class="card-text">这里看到的就是对话正在使用的那份文件：新增、改名或删除后，返回聊天页会自动刷新工作区，下一次对话读取时就能看到最新内容。</div>
+          </div>
+        </div>
+
+        <!-- 2 Office Studio -->
+        <div class="card">
+          <div class="card-body">
+            <div class="card-title">办公三件套，手机上也能交付专业设计</div>
+            <div class="card-text">PPT、Word、Excel 不再套固定模板：Office Studio 由随包设计引擎驱动，模型从题材出发决定配色、字体、构图、图表和版式，产出原生可编辑的成品。</div>
+            <div class="card-text">PPT 支持原生入场、强调、退场动画与平滑切换，还能设置自动换片；Word 可以做出主题封面、目录域、页眉页脚、高 DPI 图表等出版物级版式；Excel 支持 KPI 看板、原生图表、条件格式、数据验证、冻结与打印设置，并会对公式、引用和格式做检查。</div>
+            <div class="card-text">每次生成同时给出逐页预览与自检报告，交付前先自查再迭代。预览与结构检查不能替代在桌面 Office 客户端中真实打开或放映验证，这一边界会在交付说明里如实标注。</div>
+          </div>
+        </div>
+
+        <!-- 3 工作模式产物选择 -->
+        <div class="card">
+          <div class="card-body">
+            <div class="card-title">最终交付什么，让模型自己挑</div>
+            <div class="card-text">工作模式在交付前新增一步：由模型根据工作区里真实存在的文件，自行选定最终要展示的成品，并按选定顺序放进产物卡片；明确没有成品时，产物卡片不会出现。</div>
+            <div class="card-text">草稿、中间数据、临时脚本、下载素材、子代理过程文件以及被替代的旧版本，都不再混进最终交付物。回答末尾也不再固定附带任务导图和自检报告：自检照常在内部完成，只把任务成果交给你。</div>
+            <div class="card-text">选中的路径必须真实存在，模型选错时会收到提示并修正；没有选择记录的旧会话仍按原来的规则展示产物，历史交付不受影响。</div>
+          </div>
+        </div>
+
+        <!-- 4 交互模式一句话总结 -->
+        <div class="card">
+          <div class="card-body">
+            <div class="card-title">回答结束，用一句话帮你收尾</div>
+            <div class="card-text">交互模式的每份回答底部，现在固定有一张白底「一句话总结」卡片，用一句话点明最重要的结论或建议；界面很长、输出被截断时也照常显示。</div>
+            <div class="card-text">模型通常按约定单独写出这句总结；漏写时，界面会从已有正文首段或标题取首句兜底，不编造新内容。</div>
+            <div class="card-text">同一轮改版里，交互界面的概览卡、提示卡、选项卡与表单改为白底细描边加轻阴影，指标单位不再单独掉行，图表与卡片文字不再被省略号截断，卡片图标也统一换成系统矢量图标。</div>
+          </div>
+        </div>
+
+        <!-- 5 技能体系（Skills v2） -->
+        <div class="card">
+          <div class="card-body">
+            <div class="card-title">技能自带脚本，释放后就能直接用</div>
+            <div class="card-text">技能库重做为可执行的 Agent Skills：原来的两层路由与强制加载取消，所有技能按领域分组、按需加载，每个技能把说明、参考资料、Python 脚本和模板放在一起。数据分析与经营复盘、出版级图表、财务估值、论文速读与评审、合同审查、公文写作、品牌设计等专业任务都有对应技能。</div>
+            <div class="card-text">新增「提取资源」这一步，会把技能随包的脚本、模板和样例释放到当前工作区的 .skills/ 目录，随后就能用 shell 或 Python 真正运行，生成图表、报告和文档。技能里的说明文字可以直接读取，单文件上限放宽到 3.2 万字符，长资料拆入参考文件按需查看。</div>
+            <div class="card-text">旧技能里过时、重复的内容被清理或重写，随包脚本也修好了数据报告、PDF 中文、实验分析与数据门禁中的一批边界问题；这些脚本只用随包离线库，不需要另外安装依赖。</div>
+          </div>
+        </div>
+
+        <!-- 6 Python 执行稳定性 -->
+        <div class="card">
+          <div class="card-body">
+            <div class="card-title">Python 跑长任务，界面不再跟着卡住</div>
+            <div class="card-text">run_python 改为在专属后台线程异步执行：导入 numpy、pandas、scipy 或做耗时计算时，仍然可以滚动、点按和查看日志，不再因为主线程被阻塞而被系统判定无响应、直接闪退。</div>
+            <div class="card-text">重计算时，Python 线程会主动让出 CPU，界面、输入和渲染优先获得资源；耗时超过 1 秒的调用结束后会尝试归还空闲的内存。第一次调用时释放 Python 运行库也改为异步分块拷贝，不再把界面卡住。</div>
+            <div class="card-text">这些变化发生在执行与等待的底层，现有脚本的用法保持不变。</div>
+          </div>
+        </div>
+
+        <!-- 7 AI生成标识开关 -->
+        <div class="card">
+          <div class="card-body">
+            <div class="card-title">AI 标识加不加，改成你自己决定</div>
+            <div class="card-text">设置 →「系统」→「AI生成标识」新增开关，默认关闭，升级后也保持关闭。关闭时，对话、工作与交互界面不显示 AI 角标，朗读控制条与产物卡片也不显示；复制文本不追加标记，分享、导出与工作区 ZIP 不生成带标识的副本或说明文件，生成的图片、文档与 Office Studio 产物也不写入可见标识或隐式元数据。</div>
+            <div class="card-text">只有你手动打开后，应用才会在界面、复制文本与导出产物中加入「AI生成」等显式标识，并在 Office 文档属性和 SVG 元数据里写入隐式标识。</div>
+            <div class="card-text">开关只影响之后新生成、复制或导出的内容，不会改写已有文件。</div>
+          </div>
+        </div>
+
+        <!-- 8 图片输入 Files API -->
+        <div class="card">
+          <div class="card-body">
+            <div class="card-title">发过的图片，后续轮次自动复用</div>
+            <div class="card-text">在 DeepSeek 官方端点下，本地图片和用 view_image 读取的图片会优先上传到 Files API，并记住一个文件编号；后续工具轮次直接按编号复用，不再反复发送整张大图的数据。上传失败会自动回退为随消息直接发送，不影响这次识图。</div>
+            <div class="card-text">view_image 新增 url 参数：公网可访问的图片链接可以直接交给模型服务端读取，不必先下载到手机工作区。</div>
+            <div class="card-text">旧会话里还没上传的历史图片，会在第一次请求时一次性迁移，成功或失败都随会话记住，之后不再改动历史记录。使用 Anthropic Messages 接口引用已上传图片时，应用会自动补上所需的 beta 请求头，无需手动配置。</div>
           </div>
         </div>
 

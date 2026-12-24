@@ -4,12 +4,12 @@
 
 **A native AI workbench on your HarmonyOS phone** — built from scratch in ArkTS / ArkUI, not a client that forwards requests to a cloud runner. **A native `shell`** (mksh + toybox/libarchive/git/ssh/node as HarmonyOS `.so`, no VM, no JIT permission needed) and **native CPython 3.12** (compiled as a HarmonyOS `.so` and run in-process — numpy / pandas / scipy / matplotlib all offline) really run on the device; a Codex-style Agent Loop with **49 tools + 47 skills** closes the loop on-device; both headline forms — **Intelligent UI** (one sentence in, an operable interface out) and **Harness** (multi-turn tool loop + sandboxed workspace) — run on real hardware, producing PPT / Word / Excel / drawings on-device. **Available on HarmonyOS phones, not just HarmonyOS PCs.**
 
-Current app version: `7.3.0` · full change history in the [changelog](CHANGELOG.md)
+Current app version: `8.0.0` · full change history in the [changelog](CHANGELOG.md)
 
 <!-- Demo slot (optional upgrade): a 30–60s real-device screen recording — enter work mode → generate a PPT from one sentence → expand the artifact card → switch to interactive mode and drag a slider to recompute. A moving GIF beats static screenshots. -->
 
 ![HarmonyOS](https://img.shields.io/badge/HarmonyOS-API%2026%20(26.0.0)-blue)
-![version](https://img.shields.io/badge/version-7.3.0-blue)
+![version](https://img.shields.io/badge/version-8.0.0-blue)
 ![forms](https://img.shields.io/badge/Agent%20Forms-Intelligent%20UI%20%2B%20Harness-blueviolet)
 ![shell](https://img.shields.io/badge/shell-IEC%20native%20%C2%B7%20no%20VM-orange)
 ![python](https://img.shields.io/badge/CPython-3.12%20native-3776AB)
@@ -188,7 +188,7 @@ The pure-logic / type checks, UI-copy guard, usage ledger, IEC static consistenc
 | [Device verification checklist (shell / IEC)](docs/guides/device-verification.md) | Install, self-test, per-command checks and troubleshooting |
 | [Background keep-alive](docs/architecture/background-keepalive.md) | Transient / continuous task layering, flush points and system constraints |
 | [Pre-release checklist](docs/architecture/release-checklist.md) | Fast gate, 24 Python runtime checks, size and version sync |
-| [Changelog](CHANGELOG.md) | Every version change from 4.2.0 to 7.3.0 |
+| [Changelog](CHANGELOG.md) | Every version change from 4.2.0 to 8.0.0 |
 | [openui-lang spec](docs/reference/openui-lang-spec.md) | The upstream implementation-level spec `guncat-ui lang` is aligned with |
 | [open-intelligent-ui spec](docs/reference/open-intelligent-ui-spec.md) | The upstream Generated-Answer UI spec Interactive Mode is aligned with |
 
