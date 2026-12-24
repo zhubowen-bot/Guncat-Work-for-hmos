@@ -1025,7 +1025,10 @@ console.log('[DataUrl]');
   const noMime = parseBase64DataUrl('data:;base64,AAAA');
   check('空 mime 仍可解析', noMime !== null && noMime.mime === '' && noMime.base64 === 'AAAA');
   check('缺少 ;base64, 标记返回 null', parseBase64DataUrl('data:image/png,raw') === null);
-  check('缺少 data: 前缀返回 null', parseBase64DataUrl('image/png;base64,AAAA') === null);
+  const legacyPrefix = parseBase64DataUrl('image/png;base64,AAAA');
+  check('缺少 data: 前缀的旧格式仍兼容解析',
+    legacyPrefix !== null && legacyPrefix.mime === 'image/png' && legacyPrefix.base64 === 'AAAA');
+  check('无前缀且缺少 ;base64, 标记返回 null', parseBase64DataUrl('image/png,raw') === null);
   check('非法 base64 字符返回 null', parseBase64DataUrl('data:image/png;base64,@@@@') === null);
   check('base64 长度不是 4 的倍数返回 null', parseBase64DataUrl('data:image/png;base64,AAA') === null);
   check('base64 填充位置非法返回 null', parseBase64DataUrl('data:image/png;base64,AA=A') === null);
