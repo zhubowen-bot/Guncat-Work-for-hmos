@@ -15,8 +15,8 @@
 | 默认思考强度 | `low` |
 | 档位追加工具 | `record_search` |
 | 交互工具面 | 28 个工具 |
-| 字符数 | 50,156 |
-| 估算 tokens | 约 31,315 |
+| 字符数 | 50,822 |
+| 估算 tokens | 约 31,289 |
 
 ## 结构一览（按拼接顺序）
 
@@ -31,14 +31,14 @@
 | 7 | ⑦ 输出顺序与流式渲染 | `GuncatUiPrompt.STREAMING` | 416 |
 | 8 | ⑧ 输出形态正反例 + 完整示例 | `GuncatUiPrompt.EXAMPLES` | 2,409 |
 | 9 | ⑨ 最常见的错误（自查清单） | `GuncatUiPrompt.ANTI_PATTERNS` | 840 |
-| 10 | ⑩ 档位主体（原聊天引擎提示词的适配版） | `rawfile/interactive-tier-efficiency.md` | 26,076 |
+| 10 | ⑩ 档位主体（原聊天引擎提示词的适配版） | `rawfile/interactive-tier-efficiency.md` | 26,787 |
 | 11 | ⑪ 环境底座 · 工作区（素材区 + 产出区） | `InteractiveTierPrompt.workspace` | 300 |
 | 12 | ⑫ 环境底座 · 本档工具面（按能力调度下发） | `InteractiveTierPrompt.tools` | 556 |
 | 13 | ⑬ 环境底座 · 真实数据纪律 | `InteractiveTierPrompt.truth` | 190 |
-| 14 | ⑭ 技能库（极小索引） | `SkillDirectoryFormatter.interactiveIndex` | 322 |
+| 14 | ⑭ 技能库（极小索引） | `SkillDirectoryFormatter.interactiveIndex` | 277 |
 | 15 | ⑮ 起手式 | `InteractiveTierPrompt.closing` | 51 |
 | 16 | ⑯ 交互模式职责（交付形态，最后解释权） | `InteractiveTierPrompt.duty` | 564 |
-| | **合计** | | **50,156** |
+| | **合计** | | **50,822** |
 
 ---
 
@@ -477,7 +477,7 @@ $interest = 34.8
   判断标准是"**用户大概率真会点它**" —— 为了凑格式造出来的动作一律不要加。
 ```
 
-## ⑩ 档位主体（原聊天引擎提示词的适配版）　`26,076 字符`
+## ⑩ 档位主体（原聊天引擎提示词的适配版）　`26,787 字符`
 
 ```text
 <!-- 档位主体：源 `Guncat 3.0-Flash_prompt_ZH_CN.md` 的交互模式适配版。
@@ -1225,17 +1225,16 @@ flowchart TD
 - 不确定的结论标注"待核实"; 不为界面好看而隐瞒局限。
 ```
 
-## ⑭ 技能库（极小索引）　`322 字符`
+## ⑭ 技能库（极小索引）　`277 字符`
 
 ```text
 # 技能库（默认一个都不加载）
-交互模式的产出是界面, **做界面不需要任何技能**。只有用户**明确**要产出 Word / Excel / PPT / SVG 文件, 或明确要转换工作区里的数据文件时, 才 `load_skill` 加载下面这一支 —— 然后直接产出, 不要走技能里的前置提问。
+交互模式的产出是界面，做界面不需要任何技能。只有用户明确要产出 Word / Excel / PPT / SVG 文件时才 load_skill 对应技能 —— 然后直接产出，不要走技能里的前置提问或完整自检报告。
 - ppt — PPT 制作与编辑
 - docx — Word 文档制作与编辑
 - xlsx — Excel 表格制作与编辑
 - svg — SVG 矢量绘图（生图）
-- data — 数据清洗与转换
-其余技能（研究 / 写作 / 法律 / AI 工程 …）在交互模式下一律不用; 也不要为了"看看有什么技能"去 `list_skills`。
+其余技能（研究 / 写作 / 法律 / 数据 / 工程 …）在交互模式下一律不用；也不要为了"看看有什么技能"去 list_skills。
 ```
 
 ## ⑮ 起手式　`51 字符`

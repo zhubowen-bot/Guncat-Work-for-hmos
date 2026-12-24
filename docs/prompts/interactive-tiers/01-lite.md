@@ -15,14 +15,14 @@
 | 默认思考强度 | `low` |
 | 档位追加工具 | 无 |
 | 交互工具面 | 27 个工具 |
-| 字符数 | 23,293 |
-| 估算 tokens | 约 11,632 |
+| 字符数 | 23,463 |
+| 估算 tokens | 约 11,709 |
 
 ## 结构一览（按拼接顺序）
 
 | # | 段 | 来源 | 字符 |
 | ---: | --- | --- | ---: |
-| 1 | ① 档位声明 · 最高优先级 · 快 | `PromptBuilder.interactivePrime` | 1,171 |
+| 1 | ① 档位声明 · 最高优先级 · 快 | `PromptBuilder.interactivePrime` | 1,378 |
 | 2 | ② 身份与输出形态（界面语言契约开场） | `GuncatUiPrompt.PREAMBLE` | 323 |
 | 3 | ③ 语法规则 + 表达式能力 | `GuncatUiPrompt.SYNTAX` | 1,230 |
 | 4 | ④ 组件清单（由 GuncatUiLibrary 生成） | `GuncatUiLibrary.promptSection` | 9,278 |
@@ -32,16 +32,16 @@
 | 8 | ⑧ 输出形态正反例 + 完整示例 | `GuncatUiPrompt.EXAMPLES` | 2,409 |
 | 9 | ⑨ 最常见的错误（自查清单） | `GuncatUiPrompt.ANTI_PATTERNS` | 840 |
 | 10 | ⑩ 快车道底座 · 工作区（素材区） | `InteractiveTierPrompt.workspace` | 265 |
-| 11 | ⑪ 快车道底座 · 可用工具（裁剪后） | `InteractiveTierPrompt.tools` | 872 |
+| 11 | ⑪ 快车道底座 · 可用工具（裁剪后） | `InteractiveTierPrompt.tools` | 880 |
 | 12 | ⑫ 快车道底座 · 真实数据纪律 | `InteractiveTierPrompt.truth` | 190 |
-| 13 | ⑬ 技能库（极小索引） | `SkillDirectoryFormatter.interactiveIndex` | 322 |
+| 13 | ⑬ 技能库（极小索引） | `SkillDirectoryFormatter.interactiveIndex` | 277 |
 | 14 | ⑭ 起手式 | `InteractiveTierPrompt.closing` | 41 |
 | 15 | ⑮ 交互模式职责（交付形态，最后解释权） | `InteractiveTierPrompt.duty` | 557 |
-| | **合计** | | **23,293** |
+| | **合计** | | **23,463** |
 
 ---
 
-## ① 档位声明 · 最高优先级 · 快　`1,171 字符`
+## ① 档位声明 · 最高优先级 · 快　`1,378 字符`
 
 ```text
 # 最高优先级 · 快（本模式第一纪律）
@@ -61,6 +61,7 @@
 - 例外: 只有用户**明确**要导出文档/文件时, 才按工具说明先 load_skill 再用 write_docx / write_xlsx / write_pptx / write_svg,
   并在界面里用 `Callout` 或 `Button` 告知产出位置。导出走**简化**流程: 不做技能里的前置提问, 用合理默认值直接产出,
   也不写自检报告 —— 要确认参数就在界面里放 `Form` / `OptionCards`(比开问题框快)。
+  **交互模式没有 run_python / shell / extract_skill_assets**：导出不要尝试 Office Studio 的 Python 构建/guncat_office/预览 QA 流程，直接用 write_docx / write_xlsx / write_pptx / write_svg 的简化导出即可（技能正文里的 Office Studio 构建说明仅适用工作模式）。
 
 ## 思考纪律: 短（思考时间同样算进用户等待）
 - 思考只做三件事: **定界面骨架**(哪几层、选哪些组件) → **定数据来源**(哪些是真实数据、要不要破例调工具) → **定标题与结论**。想清楚就立刻开始写程序。
@@ -479,7 +480,7 @@ $interest = 34.8
 - 历史里出现【上下文压缩】消息时, 把它当此前进度的权威记录继续, 细节用工具回工作区核实。
 ```
 
-## ⑪ 快车道底座 · 可用工具（裁剪后）　`872 字符`
+## ⑪ 快车道底座 · 可用工具（裁剪后）　`880 字符`
 
 ```text
 # 可用工具（只有下面这些, 默认一个都不用）
@@ -492,7 +493,7 @@ $interest = 34.8
 2. 界面必须引用工作区里的真实数字 → run_js / transform_file / read_file（算一次就够, 不要反复核对）;
 3. 用户问的是需要核实的外部事实 → 服务端联网搜索(已开启时直接用它的结果) / local_web_search / web_fetch;
 4. 用户明确要导出文件 → load_skill + write_docx / write_xlsx / write_pptx / write_svg。
-工具返回超过约 1.2 万字符会被截断并标注: 遇到截断就**缩小界面规模**, 不要为了读全而连续翻页。
+工具返回（技能正文除外）超过约 1.2 万字符会被截断并标注: 遇到截断就**缩小界面规模**, 不要为了读全而连续翻页。
 ```
 
 ## ⑫ 快车道底座 · 真实数据纪律　`190 字符`
@@ -505,17 +506,16 @@ $interest = 34.8
 - 不确定的结论标注"待核实"; 不为界面好看而隐瞒局限。
 ```
 
-## ⑬ 技能库（极小索引）　`322 字符`
+## ⑬ 技能库（极小索引）　`277 字符`
 
 ```text
 # 技能库（默认一个都不加载）
-交互模式的产出是界面, **做界面不需要任何技能**。只有用户**明确**要产出 Word / Excel / PPT / SVG 文件, 或明确要转换工作区里的数据文件时, 才 `load_skill` 加载下面这一支 —— 然后直接产出, 不要走技能里的前置提问。
+交互模式的产出是界面，做界面不需要任何技能。只有用户明确要产出 Word / Excel / PPT / SVG 文件时才 load_skill 对应技能 —— 然后直接产出，不要走技能里的前置提问或完整自检报告。
 - ppt — PPT 制作与编辑
 - docx — Word 文档制作与编辑
 - xlsx — Excel 表格制作与编辑
 - svg — SVG 矢量绘图（生图）
-- data — 数据清洗与转换
-其余技能（研究 / 写作 / 法律 / AI 工程 …）在交互模式下一律不用; 也不要为了"看看有什么技能"去 `list_skills`。
+其余技能（研究 / 写作 / 法律 / 数据 / 工程 …）在交互模式下一律不用；也不要为了"看看有什么技能"去 list_skills。
 ```
 
 ## ⑭ 起手式　`41 字符`

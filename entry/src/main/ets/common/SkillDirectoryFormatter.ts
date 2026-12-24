@@ -82,15 +82,14 @@ export class SkillDirectoryFormatter {
 
   // ===== 交互模式: 极小技能索引 =====
   // 交互模式默认不加载技能；只有用户明确要导出文件时才加载对应格式技能。
-  static readonly INTERACTIVE_SKILL_IDS: string[] = ['docx', 'xlsx', 'ppt', 'svg'];
-
+  // 唯一判定标准是 frontmatter 生成的 SkillCatalogEntry.interactive（不再保留硬编码 id 后备表）。
   static interactiveIndex(list: SkillCatalogEntry[]): string {
     let out: string = '# 技能库（默认一个都不加载）\n' +
       '交互模式的产出是界面，做界面不需要任何技能。只有用户明确要产出 Word / Excel / PPT / SVG 文件时才 load_skill 对应技能 —— ' +
       '然后直接产出，不要走技能里的前置提问或完整自检报告。\n';
     for (let i: number = 0; i < list.length; i++) {
       let s: SkillCatalogEntry = list[i];
-      if (s.interactive || SkillDirectoryFormatter.INTERACTIVE_SKILL_IDS.indexOf(s.id) !== -1) {
+      if (s.interactive) {
         out += '- ' + s.id + ' — ' + s.name + '\n';
       }
     }
