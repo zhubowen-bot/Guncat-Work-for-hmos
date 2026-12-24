@@ -11,7 +11,7 @@
 
 ### 图片输入
 
-- **图片优先走 Files API，支持网络 URL 直传**：DeepSeek 官方端点下，本地图片与 `view_image` 读取的图片优先上传 Files API，通过 `file_id` 引用并在后续工具轮复用，不再反复发送大段 Base64；上传失败自动回退 Base64 内联。`view_image` 新增 `url` 参数，公网图片可直接交给模型服务端读取，无需先下载到工作区；Anthropic Messages 引用 `file_id` 时自动携带所需的 `anthropic-beta` 请求头。
+- **图片优先走 Files API，支持网络 URL 直传**：DeepSeek 官方端点下，本地图片与 `view_image` 读取的图片优先上传 Files API，通过 `file_id` 引用并在后续工具轮复用，不再反复发送大段 Base64；上传失败自动回退 Base64 内联。`view_image` 新增 `url` 参数，公网图片可直接交给模型服务端读取，无需先下载到工作区；Anthropic Messages 引用 `file_id` 时自动携带所需的 `anthropic-beta` 请求头。旧会话里尚未上传的历史图片会在首次请求时一次性迁移到 Files API，成功或失败的结果都会随会话保存，后续轮次不再改写历史前缀；DeepSeek 的 Anthropic 兼容端点从首轮起固定携带该 beta 头。
 
 ### AI 生成标识开关
 

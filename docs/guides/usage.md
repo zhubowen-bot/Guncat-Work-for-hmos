@@ -52,6 +52,7 @@
 ### 附件直传策略
 
 - **DeepSeek 官方端点（Completions / Responses / Anthropic Messages）**：本地图片与 `view_image` 读取的图片优先上传 Files API，在请求中用 `file_id` 引用（Responses 为 `input_image.file_id`；Anthropic 为 `source.type = file`，并自动携带 `anthropic-beta: files-api-2025-04-14`）。同一张图在后续工具轮复用 `file_id`，不再每轮重发 Base64；上传失败自动回退 Base64 内联。
+- **旧会话迁移与缓存**：升级前的历史图片若仍只有 Base64，会在首次进入活跃请求窗口时一次性批量补传 Files API，迁移结果（`file_id` 或已失败标记）随会话持久化；之后的请求保持相同历史前缀，不会每轮或重启后反复改写。旧会话首次迁移会有一次性的前缀缓存失效；纯新会话从第一次发送图片起就稳定使用 `file_id`。
 - **网络图片**：`view_image` 可直接传公网 http(s) `url`（最多 8192 字符），由模型服务端直接读取，无需先 `download_file` 到工作区再上传；URL 超长或需要登录/内网访问时仍可下载后当本地图片查看。
 - **其他服务商**：
   - OpenAI Completions：小图使用 `image_url` 内联，大图自动上传 Files API 后使用 `file` + `file_id`；文档使用 `file_url`。
