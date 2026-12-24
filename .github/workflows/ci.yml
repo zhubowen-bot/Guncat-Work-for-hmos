@@ -98,9 +98,13 @@ jobs:
           python3 tooling/skills.py build --check
 
       - name: 安装技能脚本测试依赖
-        run: python3 -m pip install pyyaml pypdf reportlab python-docx openpyxl python-pptx XlsxWriter Pillow lxml numpy matplotlib
+        # pandas/scipy 与设备随包栈对齐；PYTHONPATH 指向本地 guncat_office/guncat_fonts，
+        # 让 writing_test 的 Word 集成与 finance_test 的 scipy 分支真正执行而不是跳过。
+        run: python3 -m pip install pyyaml pypdf reportlab python-docx openpyxl python-pptx XlsxWriter Pillow lxml numpy matplotlib pandas scipy
 
       - name: 技能脚本回归测试（skills-harness）
+        env:
+          PYTHONPATH: tooling/python/local-pkgs
         run: python3 -m unittest discover -s test/skills-harness -p '*_test.py'
 
       # 纯 Python、秒级，且都是发布门槛：坏链会让文档指向不存在的文件，

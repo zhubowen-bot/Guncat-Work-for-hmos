@@ -126,7 +126,7 @@
 | 文档坏链 | `python3 tooling/docs-check.py --strict` | 通过（65 个 Markdown；全部相对链接有效，最终运行 322 条） |
 | Node 纯逻辑单测（SkillCatalog/SkillRuntime/ToolCatalog/工具面） | `cd test/guncat-harness && node setup.mjs && node test-core.mjs` | **passed=974 failed=0**（含 10 条新增：SkillRuntime 白名单/二进制/预算/安全释放路径、ToolCatalog 49 项与工具名单一致） |
 | 服务层类型检查 | `node check-setup.mjs && npx -y -p typescript@5.5.4 tsc -p check/tsconfig.json` | 通过（无错误；覆盖 WorkSkillService/SubagentService/ChatViewModel/PromptBuilder/SkillRuntime/ToolCatalog/SkillCatalog 等） |
-| 技能脚本回归（18 个 `test/skills-harness/*_test.py`） | `PYTHONDONTWRITEBYTECODE=1 PYTHONIOENCODING=utf-8 python -m unittest discover -s test/skills-harness -p '*_test.py'` | **Ran 575 tests in 208.358s — OK (skipped=1)**：Group A 212；Group B 136（skip 1：主机无 scipy 时跳过 scipy 对照；内置分布/已知临界值仍通过）；Group C 153；gongwen/resume 40；security/sql 32；`cli_help` 2（全部技能脚本 `--help` 与 market_math 6 个子命令）。分组运行均通过。 |
+| 技能脚本回归（18 个 `test/skills-harness/*_test.py`） | `PYTHONPATH=tooling/python/local-pkgs PYTHONDONTWRITEBYTECODE=1 PYTHONIOENCODING=utf-8 python -m unittest discover -s test/skills-harness -p '*_test.py'` | **Ran 575 tests in 217.258s — OK（0 skipped）**：Group A 212；Group B 136（含 scipy 分支实跑）；Group C 153；gongwen/resume 40；security/sql 32；`cli_help` 2。环境与 CI 对齐：主机已装 pandas/scipy，PYTHONPATH 提供本地 `guncat_office`/`guncat_fonts`；Word 集成与 scipy 对照均真实执行。缺 scipy 的纯内置回退此前也已验证（当时 1 skipped；修复测试自身多乘 2 的公式后 scipy/内置一致）。 |
 | 本地 HAP 构建 | `NODE_PATH=<worktree>/node_modules powershell -ExecutionPolicy Bypass -File tools/build-check.ps1` | **BUILD SUCCESSFUL**（首轮 42.6s；修正过期工具文案后增量 20.8s；QA 修复后 27.5s；补交互提示后 17.9s；rebase 到最新 main（含 #125）后最终 **22s 923ms**，33 tasks；hvigor 真实编译/打包；含 docs-check、license-check、version-check、skills check、tsc）。产物在 worktree `entry/build/default/outputs/default/`（未入库）。 |
 | 文档/生成物一致性 | `rg` 抽查 README/README_EN/features/architecture 的技能数 47、工具数 49、交互 27、预算 32000/36000 | 通过（历史文档 ITERATION_LOG/releases/旧报告保留历史数字并标注；旧移植/重组报告已加历史声明；README/EN 测试数更新为 964） |
 
@@ -145,6 +145,7 @@
 | P1：运行时缺可执行测试 | harness 只测 Catalog/Formatter，不测 load/extract 纯逻辑 | 抽 `common/SkillRuntime.ts` 纯逻辑并在 Node harness 覆盖 id/默认 SKILL/白名单/反斜杠/未登记/路径穿越/二进制/资源索引/预算/释放路径；ToolCatalog 名单一致性；提取 I/O（fileIo）仍只能真机抽测，见 §8 |
 | P2：分类表/路由重叠/旧数字 | docs 分类与 catalog 不一致；data-report/humanizer/content-rewriter/docx 触发过宽；README 760→964；faq 48→27；business-plan 引用路径歧义；旧 `search_web` 前置注入 | 分类表按 catalog 修正（含 report 行）；收窄 data-report/humanizer/content-rewriter description 并补 docx 边界；修正 760→964、22 份 schema、docx studio-api 引用路径；移除已无用的 `LOAD_SKILL_SEARCH_NOTE`（所有新技能已无 search_web） |
 | P2：子代理可调 extract_skill_assets | 子代理无 shell/run_python，解出脚本无法运行且会写主工作区根 | 从子代理工具面排除 `extract_skill_assets` |
+| P1：CI 依赖与本地测试前提不符（AI 审核指出） | 新增 CI 步骤未装 pandas/scipy、未设 PYTHONPATH；scipy 分支在本机首次实跑时暴露测试公式把双尾 p 多乘 2 | CI 安装补 `pandas scipy` 并为 skills-harness 设 `PYTHONPATH=tooling/python/local-pkgs`；修正 `finance_stats_test` 的 scipy 对照公式；CI 等价环境实跑 575 tests OK / 0 skipped（含 Word 集成与 scipy 分支） |
 | P2：extract 软链逃逸（未修） | `extract` 使用 `fileIo` 直接写工作区 `root/.skills/<id>/`，未做 realpath/软链校验 | 风险范围：仅 catalog 可信相对路径；工作区若有用户自建 symlink 且对 `.skills` 预置链接才可能越界。已在 §8 列为已知边界，后续可在设备侧引入 realpath 校验（API 兼容性未在真机确认前不贸然改） |
 
 QA 最终复查：技能严格校验 0 错 0 警、docs-check、build --check、974 项 harness、575 项 Python 测试、tsc 全部通过；79 个脚本 py_compile 全部通过；全部脚本顶层 `--help` 退出 0（本轮 `cli_help_test.py` 已固化）。

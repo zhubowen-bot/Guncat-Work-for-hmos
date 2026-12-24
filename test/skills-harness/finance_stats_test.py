@@ -92,7 +92,8 @@ class DistributionAndHelpersTest(unittest.TestCase):
         if not exp.HAS_SCIPY:
             self.skipTest("scipy 未安装；本机走内置精确实现（已由已知值用例校验）")
         for t, df in ((2.0, 10), (-1.5, 37.5), (0.3, 4)):
-            builtin = 2.0 * exp._betai(df / 2.0, 0.5, df / (df + t * t))
+            # 正则化不完全 Beta 已给出双尾 p = P(|T| >= |t|)，不再乘 2（scipy 分支同样取 2*sf）
+            builtin = exp._betai(df / 2.0, 0.5, df / (df + t * t))
             self.assertAlmostEqual(exp.t_sf_two(t, df), builtin, places=10)
         for F, d1, d2 in ((4.9646027, 1, 10), (3.1, 2, 20)):
             builtin = exp._betai(d2 / 2.0, d1 / 2.0, d2 / (d2 + d1 * F))
