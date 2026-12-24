@@ -10,6 +10,11 @@
 - 确认模型、接入方式与 Base URL 匹配。
 - 检查账户额度、接口权限和网络连接。
 
+### 应用是否内置模型或代理服务
+
+- 应用不内置、不代理大模型：模型服务与 API Key 由你在设置 →「模型 → 模型配置」中自行配置和维护。
+- 支持 OpenAI Completions（`/chat/completions`）、OpenAI Responses（`/responses`）与 Anthropic Messages（`/messages`）三种接入方式，请求由设备直接发往你配置的服务商地址。
+
 ### 文件解析失败
 
 - 确认格式和文件大小受模型接口支持。
