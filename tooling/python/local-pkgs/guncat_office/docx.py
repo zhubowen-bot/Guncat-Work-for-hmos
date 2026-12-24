@@ -1646,7 +1646,7 @@ class _DocxWriter:
             indent = (not lead) and align in ("left", "justify") and has_cjk and not b.get("align_implicit")
         first_pt = b.get("first_indent_pt")
         if first_pt is not None:
-            first_pt = float(first_pt)
+            first_pt = pv.norm_nonneg(first_pt)
             chars = None
         elif indent:
             fi = float(self.doc_obj.first_indent_chars)
@@ -1655,7 +1655,7 @@ class _DocxWriter:
         else:
             first_pt = 0.0
             chars = None
-        before = float(b.get("space_before_pt")) if b.get("space_before_pt") is not None else 0.0
+        before = pv.norm_nonneg(b.get("space_before_pt")) if b.get("space_before_pt") is not None else 0.0
         after = pv.norm_nonneg(b.get("space_after_pt")) if b.get("space_after_pt") is not None else (11.0 if lead else self.doc_obj.space_after_pt)
         ls = pv.norm_line_spacing(b.get("line_spacing") or (1.62 if lead else self.doc_obj.line_spacing))
         p = self.doc.add_paragraph()

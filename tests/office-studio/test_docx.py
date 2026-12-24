@@ -1467,13 +1467,16 @@ class TestWordFlexibility(unittest.TestCase):
         self.assertEqual(d.first_indent_chars, 0.0)
         d.h1("一、范围")
         d.p("中文段落默认不再写出负缩进或非正行高。")
-        d.p("段落级负值也应被安全收敛。", line_spacing=-2.0, space_after_pt=-4.0)
+        d.p("段落级负值也应被安全收敛。", line_spacing=-2.0, space_after_pt=-4.0,
+            first_indent_pt=-12.0, space_before_pt=-9.0)
         d.table(["列 A", "列 B"], [["a", "b"]], line_spacing=-1.0)
         res = d.build(out / "clamp.docx", contact_sheet=False)
         self.assertTrue(res["ok"], res["errors"])
         z = zipfile.ZipFile(res["docx"])
         doc_xml = z.read("word/document.xml").decode("utf-8")
         self.assertNotIn("w:firstLine", doc_xml)
+        for before in re.findall(r'w:before="(-?\d+)"', doc_xml):
+            self.assertGreaterEqual(int(before), 0, before)
         for line in re.findall(r'w:line="(-?\d+)"', doc_xml):
             self.assertGreater(int(line), 0, line)
         styles = z.read("word/styles.xml").decode("utf-8")
@@ -1486,6 +1489,34 @@ class TestWordFlexibility(unittest.TestCase):
         self.assertEqual(d2.line_spacing, 1.55)
         self.assertTrue(math.isfinite(d2.space_after_pt))
         self.assertGreaterEqual(d2.space_after_pt, 0.0)
+        # 预览分页器：cfg 的键存在但值为 None/空串时也应回退到默认值
+        cfg = d._cfg()
+        cfg.update({
+            "body_line_spacing": None,
+            "body_space_after_pt": "",
+            "body_first_indent_chars": None,
+        })
+        pg = pv._Paginator(cfg, d.theme, pv.get_fontbook(d.theme), [])
+        self.assertEqual(pg.base_ls, 1.55)
+        self.assertEqual(pg.base_after, 7.0)
+        self.assertEqual(pg.first_indent_chars, 2.0)
+        # 预览分页器：段落级负段前距与负首行缩进同样收敛
+        d3 = Doc(title="段落级预览收敛", line_spacing=1.5, space_after_pt=0.0, first_indent_chars=0.0)
+        d3.h1("一、段落")
+        d3.p("负段前距与负首行缩进应收敛为零。", first_indent_pt=-24.0, space_before_pt=-18.0)
+        layout = pv.layout_pages(d3._cfg(), d3.theme, list(d3._blocks), toc_cfg=None)
+        rich_ops = [op for page in layout["pages"] for op in page["ops"] if op.get("op") == "rich"]
+        target_idx = next(
+            idx for idx, op in enumerate(rich_ops)
+            if any("负段前距与负首行缩进" in seg.get("t", "") for ln in op["lines"] for seg in ln["segs"])
+        )
+        target = rich_ops[target_idx]
+        for ln in target["lines"]:
+            self.assertGreaterEqual(float(ln.get("indent", 0.0)), 0.0)
+        if target_idx > 0:
+            prev = rich_ops[target_idx - 1]
+            prev_bottom = float(prev["y"]) + len(prev["lines"]) * float(prev["line_height"])
+            self.assertGreaterEqual(float(target["y"]) + 0.01, prev_bottom)
 
 
 # ---------------------------------------------------------------------------
