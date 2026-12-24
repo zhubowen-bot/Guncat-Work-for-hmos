@@ -3230,6 +3230,25 @@ ALLOWED_REVIEW_EVENTS = frozenset(
 TRIGGER_COMMENT_EVENTS = frozenset(
     {"issue_comment", "pull_request_review", "pull_request_review_comment"}
 )
+CODERABBIT_CLOSED_PR_FAILURE_RE = re.compile(
+    r"<!--\s*This is an auto-generated comment: failure by coderabbit\.ai\s*-->"
+    r".*?"
+    r"(?:>\s*)?<!--\s*failure_reason_start\s*-->\s*"
+    r"(?:>\s*)?The pull request is closed\.\s*"
+    r"(?:>\s*)?<!--\s*failure_reason_end\s*-->"
+    r".*?"
+    r"<!--\s*end of auto-generated comment: failure by coderabbit\.ai\s*-->",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def is_coderabbit_closed_pr_failure_comment(author: Any, body: Any) -> bool:
+    """识别 CodeRabbit 因 PR 已关闭而生成的审核失败模板评论。"""
+    if str(author or "").strip().lower() != "coderabbitai[bot]":
+        return False
+    return (
+        CODERABBIT_CLOSED_PR_FAILURE_RE.search(str(body or "")) is not None
+    )
 
 
 def classify_trigger(env: dict[str, str]) -> tuple[bool, str, str]:
@@ -3238,7 +3257,8 @@ def classify_trigger(env: dict[str, str]) -> tuple[bool, str, str]:
     mode: "manual_rerun"（维护者勾选总结评论里的手动重审）/ "comment"（讨论区新发言或
     编辑）/ "event"（CI 完成、workflow_dispatch 等非评论事件）。所有人类（不论是否仓库
     成员 / 协作者）与所有机器人（Copilot、CodeRabbit、未知机器人等）的评论 / 评审 / 行内
-    评审都会唤醒审核；只跳过 AI 审核自身（github-actions[bot]）新发的评论以防止自我循环。
+    评审都会唤醒审核；跳过 AI 审核自身（github-actions[bot]）的新评论以防止自我循环，并过滤
+    CodeRabbit 因 PR 已关闭而生成的审核失败模板评论。
     """
     event = str(env.get("RUN_EVENT") or "").strip()
     if event not in ALLOWED_REVIEW_EVENTS:
@@ -3251,6 +3271,10 @@ def classify_trigger(env: dict[str, str]) -> tuple[bool, str, str]:
     if not trigger_author:
         return False, "缺少触发评论的作者信息", "comment"
     normalized_author = trigger_author.lower()
+    if event == "issue_comment" and is_coderabbit_closed_pr_failure_comment(
+        trigger_author, trigger_body
+    ):
+        return False, "CodeRabbit 的已关闭 PR 审核失败评论被过滤", "comment"
     if event == "issue_comment" and run_action == "edited":
         rerun_marker = (
             AI_REVIEW_MARKER in trigger_body
@@ -3575,6 +3599,12 @@ def run_review(env: dict[str, str]) -> int:
             entry
             for entry in discussion_added_or_updated(discussion, latest_discussion)
             if str(entry.get("body") or "").strip()
+            and not (
+                entry.get("kind") == "issue_comment"
+                and is_coderabbit_closed_pr_failure_comment(
+                    entry.get("author"), entry.get("body")
+                )
+            )
         ]
         if not new_entries:
             break

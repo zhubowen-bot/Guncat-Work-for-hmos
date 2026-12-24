@@ -259,10 +259,14 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   `merge` 方式合并 PR 并删除 head 分支，不使用 GitHub 原生 auto-merge，也不要求人工批准。
   AI 是最终判定标准；合并前提是审核通过、所有阻塞问题已由 AI 复核确认解决（不要求 GitHub
   未解决 review thread 清零）且 CI 成功。不等待任何机器人，也不会因为它们仍在审核而拒绝合并。
-- **讨论参与与插话**：任何人类（不论是否仓库成员 / 协作者）与任何机器人（Copilot、
-  CodeRabbit、未知机器人等）的评论、评审、行内评审与评论编辑都会触发新一轮 AI 审核；只有
-  AI 审核自身（`github-actions[bot]`）的新评论为防自循环被跳过。机器人（Copilot、
-  CodeRabbit 等）的意见只作参考，AI 会逐条核实但不等它们完成；CodeQL、CI Report 等自动化
+- **讨论参与与插话**：除下面说明的 CodeRabbit 已关闭 PR 审核失败模板外，任何人类（不论是否
+  仓库成员 / 协作者）与任何机器人（Copilot、CodeRabbit、未知机器人等）的评论、评审、行内
+  评审与评论编辑都会触发新一轮 AI 审核；AI 审核自身（`github-actions[bot]`）的新评论为防
+  自循环被跳过。预检还会过滤 `coderabbitai[bot]` 在 PR 关闭后生成的审核失败模板评论
+  （需同时匹配 failure 起止标记、`failure_reason` 标记与 `The pull request is closed.`
+  原因），运行期间同一条评论被编辑成该模板时也不作为插话；CodeRabbit 的正常评审、进行中
+  占位和其他失败原因不受影响。机器人（Copilot、CodeRabbit 等）的意见只作参考，AI 会逐条
+  核实但不等它们完成；CodeQL、CI Report 等自动化
   评估结果的权重更低，AI 必须结合代码独立核实，不会仅凭工具告警阻塞。审核期间讨论区出现新
   发言时，脚本会在模型调用结束后的安全边界把新发言作为 `<interrupt>` 插话插入多轮上下文
   （最多 3 轮）重新评估；如果讨论持续更新超过上限，本轮不合并，等待后续事件触发的审核继续。
@@ -271,8 +275,9 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   的任务不会被取消，单个并发组最多保留 100 个等待运行；超过上限时新运行仍会被取消且不会
   自动补跑，后续事件若成功启动，AI 审核仍按覆盖标记去重，CI Report 仍按同提交 SHA 标记复用
   并更新已有评论。
-- **合并后继续跟进**：PR 合并或关闭后，讨论区的新评论 / 评审（人类或其他机器人）不会被
-  跳过，AI 会进入「合并后跟进」模式：不等待 CI、不再合并，像参与者一样回答原因与问题；
+- **合并后继续跟进**：PR 合并或关闭后，讨论区的新评论 / 评审（人类或其他机器人，以及上述
+  CodeRabbit 已关闭 PR 失败模板除外）不会被跳过，AI 会进入「合并后跟进」模式：不等待 CI、
+  不再合并，像参与者一样回答原因与问题；
   已合并 PR 确实解决的开放 issue 会复核后关闭并注明依据，需要跟踪的后续事项会创建为
   `[AI 跟进]` issue，独立维护类问题可走 `new_pr` 自动修复（新建 issue 与修复 PR 独立审核）。
   模型异常或执行跟进动作前会复查 PR 状态与 head，PR 被重新打开或 head 变化时本轮结果作废、
