@@ -17,6 +17,8 @@ import { ToolCallAccumulator, collectCompletionsToolDelta, collectResponsesToolI
 import { SSEAdapterFactory } from './SSEAdapterFactory';
 import { WorkFileService } from './WorkFileService';
 import { WorkSkillService } from './WorkSkillService';
+import { FileUploadService } from './FileUploadService';
+import { arrayBufferToBase64, dataUrlToArrayBuffer, isHttpUrl } from '../common/Utils';
 import { ApiConfig } from '../model/ApiConfig';
 import { ToolCallRecord } from '../model/ToolCallRecord';
 import { UsageSnapshot } from '../model/UsageModels';
@@ -58,6 +60,16 @@ export class LoopMessage {
   content: string = '';
   toolCalls: ToolCallRecord[] = [];
   imageDataUrl: string = '';
+  // Files API 上传后的 file_id; 非空时优先用 file 引用, 不再把 base64 塞进请求体
+  imageFileId: string = '';
+  // 公网图片 URL: 直接交给模型服务端读取, 不下载、不上传
+  imageUrl: string = '';
+  // view_image 读到的原始图片字节: 请求前上传 Files API, 成功后立即释放
+  imageBytes: ArrayBuffer | null = null;
+  imageMime: string = '';
+  imageName: string = '';
+  // 本轮是否已经尝试过上传(失败后走 base64 兜底, 重试时不再重复上传)
+  imageUploadTried: boolean = false;
   reasoning: string = '';
   thinkingSignature: string = '';
   redactedThinking: string = '';
@@ -81,12 +93,24 @@ export class LoopMessage {
   }
 
   // 携带图片的用户消息(view_image 注入)
-  static userImage(content: string, imageDataUrl: string): LoopMessage {
+  static userImage(content: string, imageDataUrl: string, imageFileId: string = '',
+    imageUrl: string = '', imageBytes: ArrayBuffer | null = null,
+    imageMime: string = '', imageName: string = ''): LoopMessage {
     let m: LoopMessage = new LoopMessage();
     m.role = 'user';
     m.content = content;
     m.imageDataUrl = imageDataUrl;
+    m.imageFileId = imageFileId;
+    m.imageUrl = imageUrl;
+    m.imageBytes = imageBytes;
+    m.imageMime = imageMime;
+    m.imageName = imageName;
     return m;
+  }
+
+  hasImage(): boolean {
+    return this.imageFileId !== '' || this.imageUrl !== '' ||
+      this.imageDataUrl !== '' || this.imageBytes !== null;
   }
 
   // assistant 消息(可能带文字与工具调用); 结果字段由调用方在执行后填入同一实例
@@ -152,9 +176,20 @@ export class LoopTurnCallbacks {
 export class ToolImageAttachment {
   toolName: string = '';
   argsJson: string = '';
+  // 旧/插件形态的 data URL; view_image 现在优先提供原始字节或 URL
   imageDataUrl: string = '';
+  imageBytes: ArrayBuffer | null = null;
+  imageMime: string = '';
+  imageName: string = '';
+  imageUrl: string = '';
+  imageFileId: string = '';
   // 工具输出的摘要(通常已含路径与尺寸), 拼进图片消息的说明文字
   note: string = '';
+
+  hasImage(): boolean {
+    return this.imageFileId !== '' || this.imageUrl !== '' ||
+      this.imageDataUrl !== '' || this.imageBytes !== null;
+  }
 }
 
 // 从工具参数里取 path(只用于图片说明文字; 解析失败不影响图片送达)
@@ -195,12 +230,16 @@ export class AgentLoopService {
     let count: number = 0;
     for (let i: number = 0; i < attachments.length; i++) {
       let a: ToolImageAttachment = attachments[i];
-      if (a.imageDataUrl === '' || a.imageDataUrl.indexOf(';base64,') < 0) {
+      if (!a.hasImage()) {
         continue;
       }
       let path: string = parseToolArgPathStatic(a.argsJson);
-      let caption: string = '【视觉输入】工具 ' + a.toolName +
-        (path !== '' ? ' 读取了工作区图片: ' + path : ' 返回了一张图片');
+      let caption: string = '【视觉输入】工具 ' + a.toolName;
+      if (a.imageUrl !== '') {
+        caption += ' 读取了网络图片: ' + a.imageUrl;
+      } else {
+        caption += path !== '' ? ' 读取了工作区图片: ' + path : ' 返回了一张图片';
+      }
       if (attachments.length > 1) {
         caption += '(本轮第 ' + (count + 1).toString() + '/' + attachments.length.toString() + ' 张)';
       }
@@ -209,10 +248,64 @@ export class AgentLoopService {
         caption += '\n' + a.note;
       }
       caption += '\n这是图片的真实像素内容(不是文字描述)。请直接分析图中元素、文字、布局与数据。';
-      messages.push(LoopMessage.userImage(caption, a.imageDataUrl));
+      messages.push(LoopMessage.userImage(caption, a.imageDataUrl, a.imageFileId, a.imageUrl,
+        a.imageBytes, a.imageMime, a.imageName));
       count++;
     }
     return count;
+  }
+
+  // 图片输入准备(每次模型请求前调用):
+  //   1) 已有 file_id 或 http(s) URL -> 直接引用, 不占本地大字符串;
+  //   2) 有原始字节且是 DeepSeek 官方端点 -> 优先上传 Files API, 成功后释放字节/base64;
+  //   3) 上传失败或非 DeepSeek 端点 -> 才编码成 base64 data URL 内联兜底。
+  // 上传成功后同一个 LoopMessage 在后续工具轮里持续复用 file_id, 不会每轮重复上传。
+  private static async prepareLoopImages(config: ApiConfig, messages: LoopMessage[]): Promise<void> {
+    let canUpload: boolean = LLMProtocol.supportsFilesApi(config.baseUrl);
+    for (let i: number = 0; i < messages.length; i++) {
+      let m: LoopMessage = messages[i];
+      if (m.role !== 'user' || !m.hasImage()) {
+        continue;
+      }
+      // 兼容旧调用方/历史数据: 把 data URL 字段里的 http(s) 地址升级为 URL 直传
+      if (m.imageUrl === '' && isHttpUrl(m.imageDataUrl)) {
+        m.imageUrl = m.imageDataUrl;
+        m.imageDataUrl = '';
+      }
+      if (m.imageFileId !== '' || m.imageUrl !== '') {
+        m.imageBytes = null;
+        continue;
+      }
+      // 原始字节优先; 历史/插件只给了 data URL 时先解码出字节, 同样优先尝试上传
+      let raw: ArrayBuffer | null = m.imageBytes;
+      if (raw === null && canUpload && !m.imageUploadTried && m.imageDataUrl !== '') {
+        raw = dataUrlToArrayBuffer(m.imageDataUrl);
+      }
+      if (canUpload && !m.imageUploadTried && raw !== null) {
+        m.imageUploadTried = true;
+        try {
+          let mime: string = m.imageMime !== '' ? m.imageMime : 'image/jpeg';
+          let name: string = m.imageName !== '' ? m.imageName : 'image';
+          let id: string = await FileUploadService.uploadFile(config, name, mime, raw);
+          if (id !== '') {
+            m.imageFileId = id;
+            m.imageBytes = null;
+            m.imageDataUrl = '';
+            continue;
+          }
+        } catch (e) {
+          // 上传失败不阻断请求: 保留已有 data URL / 原始字节, 下面走 base64 内联兜底
+        }
+      }
+      if (m.imageBytes !== null) {
+        if (m.imageDataUrl === '') {
+          let mime: string = m.imageMime !== '' ? m.imageMime : 'image/jpeg';
+          m.imageDataUrl = 'data:' + mime + ';base64,' + arrayBufferToBase64(m.imageBytes as ArrayBuffer);
+        }
+        // base64 已生成或已有 data URL: 释放原始字节, 避免同一张图同时保留两份大对象
+        m.imageBytes = null;
+      }
+    }
   }
 
   // 活跃请求注册表: 支持多实例并发请求(主循环 + 子代理/聊天模式可能同时存在),
@@ -280,6 +373,8 @@ export class AgentLoopService {
     let protocol: string = LLMProtocol.pick(config.provider);
     AgentLoopService.lastProtocol = protocol;
     let url: string = LLMProtocol.resolveEndpoint(config.baseUrl, protocol, config.autoSuffix);
+    // 图片优先走 Files API(或 URL 直传), 失败才回退 base64 内联; 必须在构造请求体前完成
+    await AgentLoopService.prepareLoopImages(config, messages);
 
     let tools: Record<string, Object>[] = includeTools ?
       (toolOverrides !== null ? toolOverrides : AgentLoopService.getToolDefs(webSearchEnabled)) : [];
@@ -498,6 +593,17 @@ export class AgentLoopService {
           headers['x-api-key'] = config.apiKey;
           headers['anthropic-version'] = '2023-06-01';
           headers['Accept'] = 'text/event-stream';
+          // Anthropic Messages 引用 Files API file_id 必须带该 beta 头(含 DeepSeek 兼容端点)
+          let usesFileId: boolean = false;
+          for (let mi: number = 0; mi < messages.length; mi++) {
+            if (messages[mi].imageFileId !== '') {
+              usesFileId = true;
+              break;
+            }
+          }
+          if (usesFileId) {
+            headers['anthropic-beta'] = 'files-api-2025-04-14';
+          }
         } else {
           headers['Authorization'] = 'Bearer ' + config.apiKey;
         }
@@ -1063,13 +1169,20 @@ export class AgentLoopService {
     for (let i: number = 0; i < messages.length; i++) {
       let m: LoopMessage = messages[i];
       if (m.role === 'user') {
-        if (m.imageDataUrl !== '') {
-          // 携带工作区图片的多模态用户消息
+        if (m.hasImage()) {
+          // 携带图片的多模态用户消息: Files API file_id 优先, 其次公网 URL, 最后 base64 data URL
           let parts: Record<string, Object>[] = [];
           if (m.content !== '') {
             parts.push({ type: 'text', text: m.content });
           }
-          parts.push({ type: 'image_url', image_url: { url: m.imageDataUrl } });
+          if (m.imageFileId !== '') {
+            parts.push({ type: 'file', file_id: m.imageFileId });
+          } else {
+            let imageUrl: string = m.imageUrl !== '' ? m.imageUrl : m.imageDataUrl;
+            if (imageUrl !== '') {
+              parts.push({ type: 'image_url', image_url: { url: imageUrl } });
+            }
+          }
           msgs.push({ role: 'user', content: parts });
         } else {
           msgs.push({ role: 'user', content: m.content });
@@ -1166,12 +1279,20 @@ export class AgentLoopService {
         continue;
       }
       if (m.role === 'user') {
-        if (m.imageDataUrl !== '') {
+        if (m.hasImage()) {
           let parts: Record<string, Object>[] = [];
           if (m.content !== '') {
             parts.push({ type: 'input_text', text: m.content });
           }
-          parts.push({ type: 'input_image', image_url: m.imageDataUrl });
+          if (m.imageFileId !== '') {
+            // Responses: file_id 与 image_url 互斥, 传 file_id 时 detail 被忽略
+            parts.push({ type: 'input_image', file_id: m.imageFileId });
+          } else {
+            let imageUrl: string = m.imageUrl !== '' ? m.imageUrl : m.imageDataUrl;
+            if (imageUrl !== '') {
+              parts.push({ type: 'input_image', image_url: imageUrl });
+            }
+          }
           input.push({ role: 'user', content: parts });
         } else {
           input.push({ role: 'user', content: m.content });
@@ -1256,17 +1377,31 @@ export class AgentLoopService {
         continue;
       }
       if (m.role === 'user') {
-        if (m.imageDataUrl !== '') {
+        if (m.hasImage()) {
           let blocks: Object[] = [];
           if (m.content !== '') {
             blocks.push({ type: 'text', text: m.content });
           }
-          let dm: string[] = AgentLoopService.splitDataUrl(m.imageDataUrl);
-          if (dm[1] !== '') {
+          if (m.imageFileId !== '') {
+            // Anthropic Messages: source.type = file, 需请求头 anthropic-beta: files-api-2025-04-14
             blocks.push({
               type: 'image',
-              source: { type: 'base64', media_type: dm[0], data: dm[1] }
+              source: { type: 'file', file_id: m.imageFileId }
             });
+          } else if (m.imageUrl !== '') {
+            // 公网图片 URL 直传, 由模型服务端下载读取
+            blocks.push({
+              type: 'image',
+              source: { type: 'url', url: m.imageUrl }
+            });
+          } else {
+            let dm: string[] = AgentLoopService.splitDataUrl(m.imageDataUrl);
+            if (dm[1] !== '') {
+              blocks.push({
+                type: 'image',
+                source: { type: 'base64', media_type: dm[0], data: dm[1] }
+              });
+            }
           }
           AgentLoopService.appendAnthropicBlocks(msgs, 'user', blocks);
         } else {

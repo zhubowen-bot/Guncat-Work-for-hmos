@@ -51,13 +51,12 @@
 
 ### 附件直传策略
 
-- OpenAI Completions：小图使用 `image_url` 内联，大图自动上传 Files API 后使用 `file` + `file_id`；文档使用 `file_url`。
-- Anthropic Messages：小图使用 base64 `image` 内容块内联，大图自动上传 Files API 后使用 `source.type = file` + `file_id`；文档会发送 `document` 块。
-- OpenAI Responses：
-  - 小图（≤4MB）：Base64 内联发送。
-  - 大图（>4MB）：自动上传 Files API，使用 `input_image.file_id`。
-  - 文档：自动上传 Files API 后使用 `input_file.file_id`，或内联 `input_file.file_data`。
-  - 上传失败会自动回退 Base64。
+- **DeepSeek 官方端点（Completions / Responses / Anthropic Messages）**：本地图片与 `view_image` 读取的图片优先上传 Files API，在请求中用 `file_id` 引用（Responses 为 `input_image.file_id`；Anthropic 为 `source.type = file`，并自动携带 `anthropic-beta: files-api-2025-04-14`）。同一张图在后续工具轮复用 `file_id`，不再每轮重发 Base64；上传失败自动回退 Base64 内联。
+- **网络图片**：`view_image` 可直接传公网 http(s) `url`（最多 8192 字符），由模型服务端直接读取，无需先 `download_file` 到工作区再上传；URL 超长或需要登录/内网访问时仍可下载后当本地图片查看。
+- **其他服务商**：
+  - OpenAI Completions：小图使用 `image_url` 内联，大图自动上传 Files API 后使用 `file` + `file_id`；文档使用 `file_url`。
+  - Anthropic Messages：小图使用 base64 `image` 内容块内联，大图（DeepSeek 为全部图片）自动上传 Files API 后使用 `source.type = file` + `file_id`；文档会发送 `document` 块。
+  - OpenAI Responses：小图（≤4MB）Base64 内联，大图（>4MB）自动上传 Files API 使用 `input_image.file_id`；文档自动上传 Files API 后使用 `input_file.file_id`，或内联 `input_file.file_data`。上传失败会自动回退 Base64。
 - 如果服务商不支持某种文档/图片块，服务端会返回错误；应用会原样展示错误，不会在客户端擅自丢弃。
 
 ## 深度思考

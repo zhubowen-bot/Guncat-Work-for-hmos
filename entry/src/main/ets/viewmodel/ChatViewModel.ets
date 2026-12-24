@@ -56,7 +56,7 @@ import { StorageManager } from '../data/StorageManager';
 import { Constants } from '../common/Constants';
 import { AigcMark } from '../common/AigcMark';
 import { generateMessageId } from '../common/Utils';
-import { arrayBufferToBase64 } from '../common/Utils';
+import { arrayBufferToBase64, isHttpUrl } from '../common/Utils';
 import {
   GuncatUiParts
 } from '../common/GuncatUiParts';
@@ -1859,9 +1859,11 @@ export class ChatViewModel {
     return ApiConfig.anthropicMessagesPreset();
   }
 
-  // 混合附件发送策略：
-  // - 小图继续用 Base64 内联，避免多余上传
-  // - 大图 / OpenAI Responses 文档走 Files API，生成 file_id 后按各协议引用
+  // 附件发送策略：
+  // - DeepSeek 官方端点的图片优先全部走 Files API, 后续轮次只引用 file_id;
+  // - 公网图片 URL 直接透传, 不下载也不上传;
+  // - 上传失败自动保留 dataUrl 走 base64 内联兜底;
+  // - 非 DeepSeek 端点维持原策略: 小图 base64, 大图尝试 Files API, Responses 文档走 Files API。
   private async prepareAttachmentFileIds(attachments: Attachment[], ready: FileItem[]): Promise<void> {
     let provider: string = this.apiConfig.provider;
     if (provider !== 'openai-completions' &&
@@ -1873,7 +1875,7 @@ export class ChatViewModel {
     let uploadCount: number = 0;
     for (let i: number = 0; i < ready.length; i++) {
       let att: Attachment = attachments[i];
-      if (att.parsedText !== '' || att.dataUrl === '') {
+      if (att.parsedText !== '' || att.dataUrl === '' || att.fileId !== '' || att.fileUploadTried) {
         continue;
       }
       let buf: ArrayBuffer | undefined = this.fileBuffers.get(ready[i].id);
@@ -1883,8 +1885,12 @@ export class ChatViewModel {
       let shouldUpload: boolean = false;
       if (att.type === 'file') {
         shouldUpload = provider === 'openai-responses';
-      } else {
-        if (provider === 'anthropic-messages') {
+      } else if (att.type === 'image') {
+        if (isHttpUrl(att.dataUrl)) {
+          shouldUpload = false;
+        } else if (LLMProtocol.supportsFilesApi(this.apiConfig.baseUrl)) {
+          shouldUpload = true;
+        } else if (provider === 'anthropic-messages') {
           shouldUpload = buf.byteLength > FILE_API_THRESHOLD_BYTES && this.apiConfig.baseUrl.indexOf('deepseek.com') !== -1;
         } else {
           shouldUpload = buf.byteLength > FILE_API_THRESHOLD_BYTES;
@@ -1900,7 +1906,7 @@ export class ChatViewModel {
     promptAction.showToast({ message: '正在上传附件...', duration: 2000 });
     for (let i: number = 0; i < ready.length; i++) {
       let att: Attachment = attachments[i];
-      if (att.parsedText !== '' || att.dataUrl === '') {
+      if (att.parsedText !== '' || att.dataUrl === '' || att.fileId !== '' || att.fileUploadTried) {
         continue;
       }
       let buf: ArrayBuffer | undefined = this.fileBuffers.get(ready[i].id);
@@ -1910,8 +1916,12 @@ export class ChatViewModel {
       let shouldUpload: boolean = false;
       if (att.type === 'file') {
         shouldUpload = provider === 'openai-responses';
-      } else {
-        if (provider === 'anthropic-messages') {
+      } else if (att.type === 'image') {
+        if (isHttpUrl(att.dataUrl)) {
+          shouldUpload = false;
+        } else if (LLMProtocol.supportsFilesApi(this.apiConfig.baseUrl)) {
+          shouldUpload = true;
+        } else if (provider === 'anthropic-messages') {
           shouldUpload = buf.byteLength > FILE_API_THRESHOLD_BYTES && this.apiConfig.baseUrl.indexOf('deepseek.com') !== -1;
         } else {
           shouldUpload = buf.byteLength > FILE_API_THRESHOLD_BYTES;
@@ -1920,6 +1930,7 @@ export class ChatViewModel {
       if (!shouldUpload) {
         continue;
       }
+      att.fileUploadTried = true;
       try {
         let mimeType: string = ready[i].type !== '' ? ready[i].type : 'application/octet-stream';
         att.fileId = await FileUploadService.uploadFile(this.apiConfig, att.name, mimeType, buf);
@@ -2634,12 +2645,32 @@ export class ChatViewModel {
   private pushUserImageMessages(messages: LoopMessage[], m: Message): void {
     for (let i: number = 0; i < m.attachments.length; i++) {
       let att: Attachment = m.attachments[i];
-      if (att.type === 'image' && att.dataUrl !== '') {
+      if (att.type === 'image' && (att.dataUrl !== '' || att.fileId !== '')) {
+        let remoteUrl: string = isHttpUrl(att.dataUrl) ? att.dataUrl : '';
+        let inlineData: string = remoteUrl === '' ? att.dataUrl : '';
         messages.push(LoopMessage.userImage(
           '【用户上传的图片】' + att.name + '\n这是用户随本条消息发来的图片, 请结合图片内容处理当前请求。',
-          att.dataUrl));
+          inlineData, att.fileId, remoteUrl));
       }
     }
+  }
+
+  // 把工具执行结果里的图片转成循环附件(原始字节/URL 优先, data URL 兼容插件旧形态)
+  private appendExecImage(imageAtts: ToolImageAttachment[], toolName: string,
+    argsJson: string, exec: ToolExecResult): void {
+    if (exec.imageDataUrl === '' && exec.imageBytes === null && exec.imageUrl === '') {
+      return;
+    }
+    let att: ToolImageAttachment = new ToolImageAttachment();
+    att.toolName = toolName;
+    att.argsJson = argsJson;
+    att.imageDataUrl = exec.imageDataUrl;
+    att.imageBytes = exec.imageBytes;
+    att.imageMime = exec.imageMime;
+    att.imageName = exec.imageName;
+    att.imageUrl = exec.imageUrl;
+    att.note = '';
+    imageAtts.push(att);
   }
 
   // 从会话历史组装循环请求时必须复制工具调用对象, 不能把 conv.messages 里的
@@ -3027,14 +3058,7 @@ export class ChatViewModel {
                   cur.traceId = 'call-' + traceSeq.toString();
                 }
                 traceSeq++;
-                if (exec.imageDataUrl !== '') {
-                  let att: ToolImageAttachment = new ToolImageAttachment();
-                  att.toolName = cur.name;
-                  att.argsJson = cur.argsJson;
-                  att.imageDataUrl = exec.imageDataUrl;
-                  att.note = '';
-                  imageAtts.push(att);
-                }
+                this.appendExecImage(imageAtts, cur.name, cur.argsJson, exec);
                 if (ctx !== null) {
                   let toolEvent: Record<string, Object> = {
                     'step': step,
@@ -3121,14 +3145,7 @@ export class ChatViewModel {
               headCall.traceId = 'call-' + traceSeq.toString();
             }
             traceSeq++;
-            if (exec.imageDataUrl !== '') {
-              let att: ToolImageAttachment = new ToolImageAttachment();
-              att.toolName = headCall.name;
-              att.argsJson = headCall.argsJson;
-              att.imageDataUrl = exec.imageDataUrl;
-              att.note = '';
-              imageAtts.push(att);
-            }
+            this.appendExecImage(imageAtts, headCall.name, headCall.argsJson, exec);
             if (WorkFileService.isMutatingTool(headCall.name) || headCall.name === 'subagent') {
               await this.refreshWorkspace();
             }
@@ -3754,14 +3771,7 @@ if (this.abortSignal.aborted) {
                   cur.traceId = 'call-' + state.traceSeq.toString();
                 }
                 state.traceSeq++;
-                if (exec.imageDataUrl !== '') {
-                  let att: ToolImageAttachment = new ToolImageAttachment();
-                  att.toolName = cur.name;
-                  att.argsJson = cur.argsJson;
-                  att.imageDataUrl = exec.imageDataUrl;
-                  att.note = '';
-                  imageAtts.push(att);
-                }
+                this.appendExecImage(imageAtts, cur.name, cur.argsJson, exec);
                 if (ctx !== null) {
                   let toolEvent: Record<string, Object> = {
                     'step': step,
@@ -3848,14 +3858,7 @@ if (this.abortSignal.aborted) {
               headCall.traceId = 'call-' + state.traceSeq.toString();
             }
             state.traceSeq++;
-            if (exec.imageDataUrl !== '') {
-              let att: ToolImageAttachment = new ToolImageAttachment();
-              att.toolName = headCall.name;
-              att.argsJson = headCall.argsJson;
-              att.imageDataUrl = exec.imageDataUrl;
-              att.note = '';
-              imageAtts.push(att);
-            }
+            this.appendExecImage(imageAtts, headCall.name, headCall.argsJson, exec);
             if (WorkFileService.isMutatingTool(headCall.name) || headCall.name === 'subagent') {
               await this.refreshWorkspace();
             }
@@ -4045,7 +4048,7 @@ if (this.abortSignal.aborted) {
         let oldUserTexts: string[] = [];
         for (let k: number = 1; k < oldEnd; k++) {
           let oldMsg: LoopMessage = messages[k];
-          if (oldMsg.role === 'user' && oldMsg.imageDataUrl === '') {
+          if (oldMsg.role === 'user' && !oldMsg.hasImage()) {
             oldUserTexts.push(oldMsg.content);
           }
         }
