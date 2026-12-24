@@ -29,7 +29,7 @@ def font_candidates() -> list[str]:
     env = os.environ.get('PDF_CJK_FONT')
     if env: cands.append(env)
     cands += [
-        '/system/fonts/HarmonyOS_Sans_SC.ttf', '/system/fonts/NotoSansCJK-Regular.ttf',
+        '/system/fonts/HarmonyOS_Sans_SC.ttf', '/system/fonts/ShuS-SC.ttf', '/system/fonts/HarmonyOS_Sans.ttf', '/system/fonts/NotoSansCJK-Regular.ttf',
         '/system/fonts/NotoSansCJK-Regular.ttc', '/system/fonts/NotoSerifCJK-Regular.ttc',
         'C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/msyh.ttf', 'C:/Windows/Fonts/simhei.ttf',
         'C:/Windows/Fonts/simsun.ttc', 'C:/Windows/Fonts/Deng.ttf',

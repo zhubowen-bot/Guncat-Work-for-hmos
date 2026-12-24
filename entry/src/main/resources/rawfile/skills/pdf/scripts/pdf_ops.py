@@ -118,7 +118,7 @@ def _font_candidates():
     cands = []
     env = os.environ.get('PDF_CJK_FONT')
     if env: cands.append(env)
-    cands += ['/system/fonts/HarmonyOS_Sans_SC.ttf', '/system/fonts/NotoSansCJK-Regular.ttf', '/system/fonts/NotoSansCJK-Regular.ttc',
+    cands += ['/system/fonts/HarmonyOS_Sans_SC.ttf', '/system/fonts/ShuS-SC.ttf', '/system/fonts/HarmonyOS_Sans.ttf', '/system/fonts/NotoSansCJK-Regular.ttf', '/system/fonts/NotoSansCJK-Regular.ttc',
               'C:/Windows/Fonts/msyh.ttc', 'C:/Windows/Fonts/msyh.ttf', 'C:/Windows/Fonts/simhei.ttf', 'C:/Windows/Fonts/simsun.ttc',
               # Prefer TrueType-outline CJK for reportlab (Noto CJK .ttc on Linux is CFF, unsupported by TTFont).
               '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc', '/usr/share/fonts/truetype/wqy/wqy-microhei.ttc',

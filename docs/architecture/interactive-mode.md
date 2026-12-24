@@ -163,7 +163,7 @@ ChatViewModel.executeWorkLoop(conv)
    - **例外是能力调度档位**：`InteractiveTiers.extraTools` 允许在基础白名单之上按档追加（检索/多阶段档位的 `record_search` / `todo_write`），实现仍是"白名单 + 追加表"两处显式声明，不是放开全量。轻简档与论文转换档没有追加项。
 3. **顺序不能变**。`filterInteractive()` 保持定义原有的物理顺序（只做过滤、不重排），否则相邻轮次的请求前缀会抖动。
 
-同一口径也用在**技能段**上：`SkillDirectoryFormatter.interactiveIndex()`（`INTERACTIVE_SKILL_IDS = docx / xlsx / ppt / svg`，Skills v2 起只列 `interactive: true` 的四支导出格式技能；旧 `data` 已删）替代原来的整段技能目录 —— 交互模式的产出是界面，做界面不需要任何技能，只有"用户明确要产出 Word/Excel/PPT/SVG 文件"时才 `load_skill`。技能段自带标题与纪律，`PromptBuilder.buildInteractive()` 原样拼上、不再套一层"技能库"说明。
+同一口径也用在**技能段**上：`SkillDirectoryFormatter.interactiveIndex()`（只列 frontmatter `interactive: true` 的四支导出格式技能；不再保留硬编码 id 后备表，旧 `data` 已删）替代原来的整段技能目录 —— 交互模式的产出是界面，做界面不需要任何技能，只有"用户明确要产出 Word/Excel/PPT/SVG 文件"时才 `load_skill`。技能段自带标题与纪律，`PromptBuilder.buildInteractive()` 原样拼上、不再套一层"技能库"说明。
 
 **回归护栏**（两组，`test/guncat-harness/test-core.mjs`）：
 
@@ -367,12 +367,12 @@ B. 回传助手（发一条消息, 触发新一轮回答）
 | 新增/调整能力调度档位 | `common/InteractiveTiers.ts`（id/名称/来源/主体文件/默认思考/追加工具）→ 放一份 `rawfile/interactive-tier-<id>.md` 档位主体 → `test-core.mjs` 的「能力调度」断言 → 重跑导出脚本；档位主体适配规则见 [提示词适配说明](../prompts/interactive-tier-adaptation.md) |
 | 改档位提示词（共享层） | `common/InteractiveTierPrompt.ts`（档位声明/底座/职责）与 `common/GuncatUiPrompt.ts`（界面契约/丰富度口径）；**不要**把共享规则抄进档位主体 md（那里只放原聊天引擎提示词与适配块） |
 | 重新导出档位全文 | `cd test/guncat-harness && node setup.mjs && node dump-interactive-tiers.mjs` → `docs/prompts/interactive-tiers/` + `docs/interactive-prompt-preview.md` |
-| 交互模式能用哪些技能 | `common/SkillDirectoryFormatter.ts` 的 `INTERACTIVE_SKILL_IDS` |
+| 交互模式能用哪些技能 | 技能 frontmatter `metadata.guncat.interactive` → 生成的 `SkillCatalogEntry.interactive`；由 `SkillDirectoryFormatter.interactiveIndex()` 消费 |
 | 想加一条提示词约束 | 先看本节 2.2 的"家"表 —— **加在它唯一的家里**，不要为了强调再铺一遍到其他段落（重复表述会变成模型的思考负担） |
 | 想改"快"的纪律 | 只改 `PromptBuilder.interactivePrime()`（它固定在第 0 段）；**不要**把纪律再抄进底座或职责段 —— 顺序与唯一性都有断言钉住（见 2.3） |
 
 > **回归护栏（三层，缺一不可）**
-> 1. 纯逻辑单测：`cd test/guncat-harness && node setup.mjs && node test-core.mjs`（964 项，含 guncat-ui lang 的词法/语法/前向引用/流式补齐/绑定重算/`@Each`/内置函数/`Action`/片段切分/状态序列化/图表几何/组件库与提示词，以及交互模式提示词的**段序**（快在最前）、快车道纪律、思考纪律、单一家规则、工具面 49→27 的裁剪断言，以及**能力调度**的九档元数据/轻简逐字节复用/档位工具面只增不删/丰富度口径切换/档位组装顺序/档位主体迁移质量门）。
+> 1. 纯逻辑单测：`cd test/guncat-harness && node setup.mjs && node test-core.mjs`（974 项，含 guncat-ui lang 的词法/语法/前向引用/流式补齐/绑定重算/`@Each`/内置函数/`Action`/片段切分/状态序列化/图表几何/组件库与提示词，以及交互模式提示词的**段序**（快在最前）、快车道纪律、思考纪律、单一家规则、工具面 49→27 的裁剪断言，以及**能力调度**的九档元数据/轻简逐字节复用/档位工具面只增不删/丰富度口径切换/档位组装顺序/档位主体迁移质量门）。
 > 2. 服务层类型检查：`node check-setup.mjs && npx tsc -p check/tsconfig.json`。
 > 3. **真实 ArkTS 编译**：`powershell -ExecutionPolicy Bypass -File tools/build-check.ps1`（调用 DevEco 自带的 hvigor）。
 > 第 3 层不能省：ArkUI 有一批**只有编译器才知道**的规则——`@Builder` 方法体内不允许声明局部变量、自定义组件属性名不能与内置属性同名（`size` / `scale`）、`@Prop` 的 null 需要显式联合类型。这些在 node 侧 harness 里全都测不出来（harness 只覆盖 `common/**` 与 `service/**` 的纯 TS，不解析 `.ets`）。

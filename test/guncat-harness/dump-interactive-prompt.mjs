@@ -13,11 +13,10 @@ import { SkillDirectoryFormatter } from './gen/SkillDirectoryFormatter.ts';
 
 // 与 WorkSkillService.interactiveIndex() 同源: visibleSkillList() 里被白名单命中的那几支
 const skillList = [
-  { id: 'ppt', name: 'PPT 制作与编辑', description: '', files: [] },
-  { id: 'docx', name: 'Word 文档制作与编辑', description: '', files: [] },
-  { id: 'xlsx', name: 'Excel 表格制作与编辑', description: '', files: [] },
-  { id: 'svg', name: 'SVG 矢量绘图（生图）', description: '', files: [] },
-  { id: 'data', name: '数据清洗与转换', description: '', files: [] }
+  { id: 'ppt', name: 'PPT 制作与编辑', description: '', category: 'office', interactive: true, files: [] },
+  { id: 'docx', name: 'Word 文档制作与编辑', description: '', category: 'office', interactive: true, files: [] },
+  { id: 'xlsx', name: 'Excel 表格制作与编辑', description: '', category: 'office', interactive: true, files: [] },
+  { id: 'svg', name: 'SVG 矢量绘图（生图）', description: '', category: 'design', interactive: true, files: [] }
 ];
 const skills = SkillDirectoryFormatter.interactiveIndex(skillList);
 

@@ -1,6 +1,6 @@
 # Skills v2 重建报告（2026-12-24）
 
-> 参考库：`C:\Users\a1519\Documents\GitHub\doubao-workbuddy-qwenwork-skills-12.23`
+> 参考库：`doubao-workbuddy-qwenwork-skills-12.23`（外部参考库，非仓库内路径；本机扫描）
 > 目标仓库：Guncat Work for HarmonyOS（`entry/src/main/resources/rawfile/skills/` + Agent Loop 工具面）
 > 架构与编写规范：[docs/architecture/skills.md](architecture/skills.md)；逐技能目录：[docs/SKILLS_CATALOG.md](SKILLS_CATALOG.md)
 
@@ -128,7 +128,7 @@
 | 服务层类型检查 | `node check-setup.mjs && npx -y -p typescript@5.5.4 tsc -p check/tsconfig.json` | 通过（无错误；覆盖 WorkSkillService/SubagentService/ChatViewModel/PromptBuilder/SkillRuntime/ToolCatalog/SkillCatalog 等） |
 | 技能脚本回归（18 个 `test/skills-harness/*_test.py`） | `PYTHONPATH=tooling/python/local-pkgs PYTHONDONTWRITEBYTECODE=1 PYTHONIOENCODING=utf-8 python -m unittest discover -s test/skills-harness -p '*_test.py'` | **Ran 575 tests in 217.258s — OK（0 skipped）**：Group A 212；Group B 136（含 scipy 分支实跑）；Group C 153；gongwen/resume 40；security/sql 32；`cli_help` 2。环境与 CI 对齐：主机已装 pandas/scipy，PYTHONPATH 提供本地 `guncat_office`/`guncat_fonts`；Word 集成与 scipy 对照均真实执行。缺 scipy 的纯内置回退此前也已验证（当时 1 skipped；修复测试自身多乘 2 的公式后 scipy/内置一致）。 |
 | 本地 HAP 构建 | `NODE_PATH=<worktree>/node_modules powershell -ExecutionPolicy Bypass -File tools/build-check.ps1` | **BUILD SUCCESSFUL**（首轮 42.6s；修正过期工具文案后增量 20.8s；QA 修复后 27.5s；补交互提示后 17.9s；rebase 到最新 main（含 #125）后最终 **22s 923ms**，33 tasks；hvigor 真实编译/打包；含 docs-check、license-check、version-check、skills check、tsc）。产物在 worktree `entry/build/default/outputs/default/`（未入库）。 |
-| 文档/生成物一致性 | `rg` 抽查 README/README_EN/features/architecture 的技能数 47、工具数 49、交互 27、预算 32000/36000 | 通过（历史文档 ITERATION_LOG/releases/旧报告保留历史数字并标注；旧移植/重组报告已加历史声明；README/EN 测试数更新为 964） |
+| 文档/生成物一致性 | `rg` 抽查 README/README_EN/features/architecture 的技能数 47、工具数 49、交互 27、预算 32000/36000 | 通过（历史文档 ITERATION_LOG/releases/旧报告保留历史数字并标注；旧移植/重组报告已加历史声明；README/EN 测试数更新为 974） |
 
 ### 7.1 独立 QA 审查与修复
 
@@ -143,7 +143,7 @@
 | P1：强制加载口号仍在 Office/SVG 正文 | 「第一步必须 load_skill / 新消息重新加载 / 任何 write_svg 前先加载」 | 改为「尚未加载时先 load_skill；仅上下文压缩导致丢失时重新加载」；SVG description 去掉强制句 |
 | P1：预算文档不一致 & 8 个品牌参考 >24k | 文档仍写 12k/24k/30k；最长品牌参考 29,849 字符会被截断 | 预算提升为 **32,000 / 36,000**（主循环/子代理统一，覆盖最长品牌参考），文档/CHANGELOG/README/features 全部同步；design-system 68 品牌保持完整 |
 | P1：运行时缺可执行测试 | harness 只测 Catalog/Formatter，不测 load/extract 纯逻辑 | 抽 `common/SkillRuntime.ts` 纯逻辑并在 Node harness 覆盖 id/默认 SKILL/白名单/反斜杠/未登记/路径穿越/二进制/资源索引/预算/释放路径；ToolCatalog 名单一致性；提取 I/O（fileIo）仍只能真机抽测，见 §8 |
-| P2：分类表/路由重叠/旧数字 | docs 分类与 catalog 不一致；data-report/humanizer/content-rewriter/docx 触发过宽；README 760→964；faq 48→27；business-plan 引用路径歧义；旧 `search_web` 前置注入 | 分类表按 catalog 修正（含 report 行）；收窄 data-report/humanizer/content-rewriter description 并补 docx 边界；修正 760→964、22 份 schema、docx studio-api 引用路径；移除已无用的 `LOAD_SKILL_SEARCH_NOTE`（所有新技能已无 search_web） |
+| P2：分类表/路由重叠/旧数字 | docs 分类与 catalog 不一致；data-report/humanizer/content-rewriter/docx 触发过宽；README 760→974；faq 48→27；business-plan 引用路径歧义；旧 `search_web` 前置注入 | 分类表按 catalog 修正（含 report 行）；收窄 data-report/humanizer/content-rewriter description 并补 docx 边界；修正 760→964、22 份 schema、docx studio-api 引用路径；移除已无用的 `LOAD_SKILL_SEARCH_NOTE`（所有新技能已无 search_web） |
 | P2：子代理可调 extract_skill_assets | 子代理无 shell/run_python，解出脚本无法运行且会写主工作区根 | 从子代理工具面排除 `extract_skill_assets` |
 | P1：CI 依赖/字体与本地前提不符（AI 审核指出 + CI 日志） | 新增 CI 步骤未装 pandas/scipy、未设 PYTHONPATH；scipy 分支在本机首次实跑暴露测试公式把双尾 p 多乘 2；首次 CI 实跑（commit ddeac59）因 ubuntu runner 无中文字体，`scientific-visualization` 中文图缺 Glyph、`pdf` 中文 PDF/水印变方块，skills-harness 3 failures | CI 安装补 `pandas scipy` 并为 skills-harness 设 `PYTHONPATH=tooling/python/local-pkgs`；修正 `finance_stats_test` 的 scipy 对照公式；CI 追加 `fonts-noto-cjk fonts-wqy-zenhei fonts-wqy-microhei`；`pdf_create/pdf_ops` 改为遍历候选取首个 reportlab 真正可嵌入的 TTF（Noto CJK 的 CFF/OTC 不可嵌入，Linux 上优先文泉驿 TTF，Windows/设备仍优先系统 TTF）。已在 WSL Ubuntu 实测 `pdf_create` 中文 PDF 与 `pdf_ops watermark` 成功并抽出“经营分析/这是测试，含中文”；CI 等价依赖下本地实跑 575 tests OK / 0 skipped；Linux CI 复跑见 PR 检查 |
 | P1：pypdf 7.4 水印失败（CI 最后 1 个失败） | CI 使用 pypdf 7.4.2：`page.merge_page()` 在页面未归属 writer 时被移除/抛错，`pdf_ops.py watermark` 退出 1 | 改为 `w.add_page(page)` 后再 `w.pages[-1].merge_page(...)`；在 WSL Ubuntu 用 reportlab 5.2.0 + pypdf 7.4.2 实跑 `pdf_test.py` 3/3 通过；同时补上 `font_name='GuncatCJK'`，中文水印不再回退 Helvetica |
