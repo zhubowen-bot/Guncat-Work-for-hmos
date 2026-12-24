@@ -25,6 +25,8 @@
 - **新增/重写一批带 Python 脚本与模板的专业技能**：数据分析与经营复盘、自包含 HTML 数据分析报告、出版级 Matplotlib 图表、财务分析与估值建模、实验统计、PDF 读取/操作/生成、论文速读（页码级证据）、论文评审与 rebuttal、参考文献审计、合同审查、劳动合同审查与生成、专利撰写、公文写作与格式、深度研究、行业研究、品牌设计系统、营销策划、社媒内容、产品管理、市场/商业计划等；脚本只用随包离线库，并配主机侧回归测试。
 - **删除/合并过时内容**：删除旧 `data`（`transform_file` DSL）技能、旧 `research`/`sift`/`sentiment-tracker`/`paper-close-reading`/`content-rewrite`/`newmedia-writing` 等重复或平台绑定技能，旧 `journal-format` 分片与无脚本执行层被最新版重写；保留 Office Studio、法律/翻译/问卷/模型评测/立项书/学术写作/营销合规等高专业壁垒技能并补齐元数据与过期工具名。旧 `run_js`/`transform_file` 仅作兼容保留，不再作为数据处理主线。
 - **工程护栏**：`tooling/skills.py` 校验 frontmatter、资源登记、长度、垃圾文件与过期工具名；CI 与本地构建门槛执行严格校验与目录同步；`SkillCatalog` 与 rawfile 目录一致性、技能脚本回归测试纳入自动化验证。
+- **技能随包脚本修复**：数据报告的 HTML 结束标签只在合法分隔符处闭合，内嵌 JSON 中的 `</script->` 等文本不再截断数据块，畸形输入下校验保持线性扫描；PDF 生成遇到中日韩文字但找不到可嵌入的 TrueType 字体时默认明确报错，只有显式传 `--allow-helvetica-fallback` 才回退并告警；实验分析的 `--output-dir` 覆盖配置里的输出目录，结果以命令返回 JSON 的路径为准；数据门禁脚本可从其他入口或工作目录启动。
+- **技能文档校正**：统一服务端联网搜索说明与 Office Studio 正式交付路径，移除不存在的 `present` 工具、旧技能 id、失效资源名与破损的 Markdown 反引号；翻译技能补充内置基础法律术语保底表，PDF 与问卷正文补齐命令/交付或质量边界，技能校验与回归测试纳入 4,000 字符下限。
 
 ### Office Studio（PPT / Word / Excel）
 

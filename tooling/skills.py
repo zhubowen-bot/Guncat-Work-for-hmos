@@ -44,6 +44,7 @@ INTERACTIVE_IDS = {"docx", "xlsx", "ppt", "svg"}
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 BANNED_DIRS = {"__MACOSX", ".git", "node_modules", "__pycache__"}
 BANNED_FILES = {".DS_Store", "Thumbs.db"}
+SKILL_TARGET_MIN_CHARS = 4000
 SKILL_TARGET_CHARS = 16000
 SKILL_HARD_CHARS = 22000
 DESC_MIN_CHARS = 20
@@ -123,6 +124,8 @@ def inspect_skill(skill_dir: Path) -> dict:
         issues.append(Issue("error", f"{rel}/SKILL.md", f"SKILL.md {len(raw)} 字符，超过硬上限 {SKILL_HARD_CHARS}；请拆分到 references"))
     elif len(raw) > SKILL_TARGET_CHARS:
         issues.append(Issue("warn", f"{rel}/SKILL.md", f"SKILL.md {len(raw)} 字符，超过建议上限 {SKILL_TARGET_CHARS}，优先精简或拆分"))
+    elif len(raw) < SKILL_TARGET_MIN_CHARS:
+        issues.append(Issue("warn", f"{rel}/SKILL.md", f"SKILL.md 仅 {len(raw)} 字符，低于目标下限 {SKILL_TARGET_MIN_CHARS}，可能过于单薄；补充硬规则/流程或拆分 references"))
     if len(body.strip()) < 400:
         issues.append(Issue("warn", f"{rel}/SKILL.md", "正文过短（<400 字符），可能只是目录/占位"))
 

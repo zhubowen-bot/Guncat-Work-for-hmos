@@ -347,7 +347,7 @@ metadata:
 ---
 ```
 
-`SkillCatalog.ts` 由 `python3 tooling/skills.py build` 从 frontmatter + 实际文件生成，**不要手改**；`python3 tooling/skills.py check --strict` 校验目录名、类别、资源清单、长度上限（SKILL.md 硬上限 22,000 字符，建议 ≤16,000）、垃圾文件与过期工具名。新增技能不再改 `WorkSkillService`：写好目录 → check → build → 测试，即完成注册。
+`SkillCatalog.ts` 由 `python3 tooling/skills.py build` 从 frontmatter + 实际文件生成，**不要手改**；`python3 tooling/skills.py check --strict` 校验目录名、类别、资源清单、长度预算（SKILL.md 目标 4,000–16,000 字符，硬上限 22,000；过短与过长都会告警）、垃圾文件与过期工具名。新增技能不再改 `WorkSkillService`：写好目录 → check → build → 测试，即完成注册。
 
 ### 3.3.2 加载链路与预算
 

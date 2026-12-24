@@ -49,7 +49,7 @@ metadata:
 
 ### 第 5 步：输出审查报告
 
-以**一份 Markdown/Word 文档**形式输出完整报告（模板见下文「输出报告模板」）；Markdown 用 `write_file`，Word 先 `load_skill("docx")` 再用 `write_docx`。逐条审核表可另用 `load_skill("xlsx")` + `write_xlsx` 输出 `.xlsx`（宣传文案/类型/是否违反/结论/修改后文案/修改原因），便于汇总与跟踪。
+以**一份 Markdown/Word 文档**形式输出完整报告（模板见下文「输出报告模板」）；Markdown 用 `write_file`。正式 Word 在工作模式走 `docx` 技能的 Office Studio（先 `load_skill("docx")`，按 `guncat_office.Doc` + `run_python`/`shell` 构建、预览与 QA，再 `select_artifacts`），交互模式简化导出或简单草稿才用 `write_docx`。逐条审核表可另交付 `.xlsx`（宣传文案/类型/是否违反/结论/修改后文案/修改原因）：工作模式按 `xlsx` 技能用 `guncat_office.Workbook` 生成，交互模式简化导出才用 `write_xlsx`。
 
 ## 适用规则检索与来源标记
 
@@ -200,4 +200,4 @@ metadata:
 
 ---
 
-> 本项目适配（不替代原文）：原文以飞书文档交付审查报告，本环境改为 `write_file`（Markdown）或 `load_skill("docx")` + `write_docx`（Word）交付，逐条审核表可用 `load_skill("xlsx")` + `write_xlsx`；法规/规则检索用联网搜索（服务端优先，local_web_search 兜底）与 `web_fetch`，链接逐一核实有效性。原文的五步审查流程、素材风险分类、触发额外审查与输出报告模板全部保留。
+> 本项目适配（不替代原文）：原文以飞书文档交付审查报告，本环境改为 `write_file`（Markdown），正式 Word 在工作模式按 `docx` 技能走 Office Studio（交互模式简化导出或简单草稿才用 `write_docx`），逐条审核表按 `xlsx` 技能生成（交互模式简化导出才用 `write_xlsx`）；法规/规则检索用联网搜索（服务端优先，`local_web_search` 兜底）与 `web_fetch`，链接逐一核实有效性。原文的五步审查流程、素材风险分类、触发额外审查与输出报告模板全部保留。

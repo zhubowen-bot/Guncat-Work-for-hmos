@@ -2166,11 +2166,15 @@ def _audit_quality(rows, cols, config, factors_meta):
     return {"n_rows": n, "n_columns": len(cols), "missing": missing, "level_counts": level_counts, "warnings": warnings}
 
 
-def run_analysis(config, config_path=None, plot_lang="auto", no_plot=False):
+def run_analysis(config, config_path=None, plot_lang="auto", no_plot=False, output_dir=None):
     """类型1 主流程：准备数据 → 信度 → 操纵检验 → 各 DV 的 ANOVA 决策树 → 中介 → 交互图 → 输出 JSON/MD。"""
     rows, factors_meta, rel, warnings, data_path, cols = prepare_data(config, config_path=config_path)
     n_rows = len(rows)
-    out_dir = Path(config.get("output_dir") or "experiment_output")
+    # 显式 --output-dir 优先于配置里的 output_dir，避免命令行参数被静默忽略。
+    if output_dir is not None:
+        out_dir = Path(output_dir)
+    else:
+        out_dir = Path(config.get("output_dir") or "experiment_output")
     if not out_dir.is_absolute():
         out_dir = Path.cwd() / out_dir
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2734,6 +2738,7 @@ def build_parser():
             "  python3 exp_analysis.py --rm-anova data.csv --subject id --within time --dv Y\n"
             "  python3 exp_analysis.py --mixed-anova data.csv --subject id --within time --between group --dv Y\n"
             "  python3 exp_analysis.py --rm-anova data.csv --subject id --within time --dv Y --output-dir out\n"
+            "  python3 exp_analysis.py config.json --output-dir out   # 类型1：覆盖配置的 output_dir\n"
             "\n"
             "输入数据：CSV / TSV / XLSX（不再支持 .sav，请先导出为 CSV/XLSX）。\n"
             "配置字段与语义见 references/config-guide.md；示例见 assets/sample/。\n"
@@ -2750,7 +2755,7 @@ def build_parser():
     parser.add_argument("--subject", metavar="COL", help="重复测量/混合 ANOVA：被试 ID 列")
     parser.add_argument("--within", metavar="COL", help="重复测量/混合 ANOVA：被试内因素列")
     parser.add_argument("--between", metavar="COL", help="混合 ANOVA：组间因素列")
-    parser.add_argument("--output-dir", metavar="DIR", help="有限 CLI 模式（ICC/RM/混合）可选：把 JSON 与 Markdown 报告写入该目录")
+    parser.add_argument("--output-dir", metavar="DIR", help="可选：把 JSON 与 Markdown 报告写入该目录；类型1 模式下覆盖配置里的 output_dir，ICC/RM/混合模式写入各自结果文件")
     parser.add_argument("--no-plot", action="store_true", help="类型1 模式：不生成交互图")
     parser.add_argument("--plot-lang", default="auto", choices=["auto", "zh", "en"], help="交互图标签语言（auto：有中文字体用中文，否则 ASCII）")
     parser.add_argument("--version", action="version", version=f"exp_analysis.py {SCRIPT_VERSION}")
@@ -2825,7 +2830,7 @@ def main(argv=None):
             summary = {"status": "ok", "mode": "check-only", "data_file": _display_path(data_path), "n_rows": len(rows), "n_columns": len(cols), "factors": {f: {"levels": m["levels"], "level_labels": m["level_labels"], "n_levels": len(m["levels"])} for f, m in factors_meta.items()}, "dvs": list(config["dvs"].keys()), "scales": list((config.get("scales") or {}).keys()), "manipulation_checks": len(config.get("manipulation_checks") or []), "mediation": bool(config.get("mediation")), "warnings": warnings, "note": "仅校验配置与变量列/编码；未执行任何统计检验。"}
             print(json.dumps(summary, ensure_ascii=False, indent=2))
             return EXIT_OK
-        out = run_analysis(config, config_path=str(cfg_path), plot_lang=args.plot_lang, no_plot=args.no_plot)
+        out = run_analysis(config, config_path=str(cfg_path), plot_lang=args.plot_lang, no_plot=args.no_plot, output_dir=args.output_dir)
         res = out["results"]
         summary = {
             "status": "ok", "mode": "analysis", "output_dir": out["paths"]["output_dir"], "report": out["paths"]["markdown"], "results": out["paths"]["json"], "plot": out["paths"]["plot"],

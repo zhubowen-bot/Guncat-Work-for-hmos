@@ -146,12 +146,12 @@ metadata:
 
 ### 工作模式工具映射（重要）
 
-- `web_search(...)`：本环境的首选联网搜索入口（服务端联网搜索）。所有"强制检索"步骤都用它，按优先级串行多轮。
+- 联网搜索（服务端优先，本机 `local_web_search` 兜底）：服务端联网搜索开启时由服务商在请求内执行（工具名 `web_search`，不是本机函数工具；交互模式不需要也不能手动调用），服务端不可用或未开启时用 `local_web_search` 兜底。所有“强制检索”步骤都优先走这条链路，服务端检索时按优先级串行多轮。
 - `web_fetch(url)`：读取搜索结果给出的法规原文、官方公告、裁判文书等具体页面，核对条文原文与日期。**不要只凭搜索摘要引用法条。**
 - `download_file(url, path?)`：把合同/判决书/PDF 等下载到工作区再解析（≤20MB）。
 - 用户上传的附件/截图：用工作区文件工具读取（`read_file` / `parse_document` / `view_image` 等），按需调用。
 
-> 文件生成沿用原契约：法律意见书默认用 `write_docx` 生成 Word（先 `load_skill("docx")`），或 `write_file("法律意见书.md", …)`；不新增、不改名现有工具。
+> 文件生成：工作模式正式 Word 走 `docx` 技能的 Office Studio（先 `load_skill("docx")`，用 `guncat_office.Doc` + `run_python`/`shell` 构建、回读 QA 后 `select_artifacts`）；交互模式简化导出或简单草稿才用旧版 `write_docx`。纯文本交付仍用 `write_file("法律意见书.md", …)`。
 
 # 工作流
 
@@ -234,6 +234,8 @@ metadata:
 ## 阶段四：输出结构化法律意见书
 
 # 输出格式模板
+
+> 落盘时按 `reference/opinion-template.md` 的章节骨架写入工作区文件；下面为结构速览，两者冲突时以用户模板与最新交付要求为准。
 
 ## 📋 摘要
 
@@ -367,7 +369,7 @@ metadata:
 
 # 交付形态（工作模式）
 
-- 法律意见书默认**写入工作区文件**：`write_docx` 生成 Word（先 `load_skill("docx")`），或 `write_file("法律意见书.md", …)`。
+- 法律意见书默认**写入工作区文件**：正式 Word 在工作模式走 `docx` 技能（`guncat_office.Doc` + `run_python`/`shell`，预览/QA 后 `select_artifacts`），交互模式简化导出或简单草稿才用 `write_docx`；纯文本用 `write_file("法律意见书.md", …)`。结构骨架与落盘字段见 `reference/opinion-template.md`。
 - 对话中给「结论摘要 + 风险等级 + 文件路径」。
 - 文件末尾保留保密提醒；案例/法条必须可溯源，禁止编造案号。
 - 用户要求“可审阅报告”时，按 V2 报告要素交付：结论摘要、业务背景和假设、按法律关系组织的分析、待专业人员确认事项、可执行整改建议及责任角色、风险与建议汇总、免责声明、来源；如本地 Markdown/Word 生成依赖不可用，说明原因并降级为对话内输出，不静默跳步。

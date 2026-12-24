@@ -31,7 +31,7 @@
 `python3 .skills/pdf/scripts/pdf_create.py report.md -o out/report.pdf --title '标题' --subtitle '副标题' --author '作者' --page-numbers`
 
 - 输入：Markdown 子集（`#`–`####` 标题、段落、`-`/`*` 列表、`1.` 有序列表、`>` 引用、围栏代码块、管道表格、`---` 分隔线、`**粗体**`/`*斜体*`/`行内代码`）。
-- 中文字体：优先 `PDF_CJK_FONT`；其次设备 `/system/fonts` 的鸿蒙/Noto CJK TTF，Windows 微软雅黑/黑体/宋体；找不到 TTF 时回退 Helvetica（中文会缺字，必须检查并告知）。
+- 中文字体：优先 `PDF_CJK_FONT`；其次设备 `/system/fonts` 的鸿蒙/Noto CJK TTF，Windows 微软雅黑/黑体/宋体，以及 Linux 文泉驿等 TrueType 候选；含中日韩文字但找不到可嵌入 TrueType 字体时默认报错退出（退出码 2，避免静默生成缺字 PDF）。只有显式传 `--allow-helvetica-fallback` 才回退 Helvetica 并打印告警（中文会缺字）；纯英文无字体时可直接用 Helvetica。生成后仍须用 `check --require-text` 与 `text` 抽查中文无缺字。
 - 可选参数：`--font-size`（默认 10.5）、`--leading`（17）、`--accent '#1D4ED8'`、`--page-size A4|LETTER`、`--margin 20`（mm）。
 - 这是轻量排版器，不是 Word/LibreOffice：不支持脚注、目录域、复杂分栏、公式排版、精确分页；正式长篇/复杂版式优先用 `docx` 技能生成 DOCX，或用户提供的模板/渲染链路。
 

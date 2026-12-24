@@ -83,7 +83,7 @@ python3 tooling/skills.py list             # 按类别列出技能与字数/资�
 
 生成物：`entry/src/main/ets/common/SkillCatalog.ts`（纯数据类 + 常量数组；无 HarmonyOS 依赖，可被 Node harness 直接移植）。`WorkSkillService.ensureToolSkills()` 启动时把 `SKILL_CATALOG` 注册进 `ToolRegistry`，之后 `list_skills`/`load_skill`/`extract_skill_assets` 都只认这份目录。
 
-`check` 的错误级规则：frontmatter 缺失/非法 YAML；`name` 与目录不符；缺 `description` 或类别；`resources` 指向不存在的文件；目录里存在未登记文件（否则 `load_skill` 读不到）；SKILL.md 超过 22,000 字符硬上限；垃圾文件；`interactive` 用错。警告级规则：SKILL.md 超过 16,000 建议上限；description 过短/过长；资源缺用途说明；正文出现过期工具名（`search_web`/`transform_file`/`run_js`）或平台 CLI（`lark-cli`/`dws`）。
+`check` 的错误级规则：frontmatter 缺失/非法 YAML；`name` 与目录不符；缺 `description` 或类别；`resources` 指向不存在的文件；目录里存在未登记文件（否则 `load_skill` 读不到）；SKILL.md 超过 22,000 字符硬上限；垃圾文件；`interactive` 用错。警告级规则：SKILL.md 低于 4,000 目标下限或超过 16,000 建议上限；description 过短/过长；资源缺用途说明；正文出现过期工具名（`search_web`/`transform_file`/`run_js`）或平台 CLI（`lark-cli`/`dws`）。
 
 CI（`.github/workflows/ci.yml` 的 logic job）与本地 `tools/build-check.ps1` 均应执行 `check --strict` + `build --check`；技能目录与 `SkillCatalog.ts` 不同步视为构建失败。
 

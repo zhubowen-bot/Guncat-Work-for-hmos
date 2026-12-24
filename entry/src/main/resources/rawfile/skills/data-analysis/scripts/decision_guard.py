@@ -22,6 +22,11 @@ from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
+# 允许通过 runpy / importlib 或从其它 cwd 调用时仍能找到同目录的审计模块。
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
 from time_window_audit import audit_source
 
 

@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """PDF 技能脚本回归（主机可跑；需要 pypdf + reportlab）。"""
+import contextlib
+import importlib.util
+import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / "entry" / "src" / "main" / "resources" / "rawfile" / "skills" / "pdf" / "scripts"
@@ -63,6 +68,42 @@ class PdfSkillTest(unittest.TestCase):
         meta = json.loads(run(OPS, "info", "out/meta.pdf", "--json", cwd=self.dir).stdout)["metadata"]
         self.assertEqual(meta.get("/Title"), "新标题")
         self.assertEqual(meta.get("/Author"), "Guncat")
+
+    def test_cjk_without_embeddable_font_refuses_silent_fallback(self):
+        sys.dont_write_bytecode = True
+        spec = importlib.util.spec_from_file_location("pdf_create_under_test", CREATE)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        old_fonts = mod.font_candidates
+        old_cwd = os.getcwd()
+        try:
+            mod.font_candidates = lambda: []
+            os.chdir(self.dir)
+
+            def call(*argv):
+                err = io.StringIO()
+                out = io.StringIO()
+                with mock.patch.object(sys, "argv", [str(CREATE), *argv]), contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+                    return mod.main(), err.getvalue()
+
+            rc, err = call("report.md", "-o", "out/no-font.pdf")
+            self.assertEqual(rc, 2)
+            self.assertIn("未找到可嵌入的 TrueType 中文字体", err)
+            self.assertFalse((self.dir / "out" / "no-font.pdf").exists())
+
+            rc, err = call("report.md", "-o", "out/fallback.pdf", "--allow-helvetica-fallback")
+            self.assertEqual(rc, 0, err)
+            self.assertIn("警告", err)
+            self.assertTrue((self.dir / "out" / "fallback.pdf").is_file())
+
+            (self.dir / "ascii.md").write_text("# Report\n\nHello world.\n", encoding="utf-8")
+            rc, err = call("ascii.md", "-o", "out/ascii.pdf")
+            self.assertEqual(rc, 0, err)
+            self.assertNotIn("警告", err)
+            self.assertTrue((self.dir / "out" / "ascii.pdf").is_file())
+        finally:
+            mod.font_candidates = old_fonts
+            os.chdir(old_cwd)
 
     def test_bad_inputs(self):
         r = run(OPS, "info", "nope.pdf", cwd=self.dir)

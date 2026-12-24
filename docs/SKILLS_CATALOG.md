@@ -3,7 +3,7 @@
 > 本文件由 `python3 tooling/skills.py build` 从 `entry/src/main/resources/rawfile/skills/<id>/SKILL.md` 的 frontmatter 与资源清单生成，**不要手改**。
 > 架构与编写规范见 [Skills v2 架构](architecture/skills.md)；新增/修改技能后运行 `check --strict` 与 `build`。
 
-当前共 **47** 支技能、**386** 个随包资源，SKILL.md 正文合计 **457,684** 字符。
+当前共 **47** 支技能、**386** 个随包资源，SKILL.md 正文合计 **464,368** 字符。
 
 | 类别 | 数量 | 代表能力 |
 | --- | ---: | --- |
@@ -24,7 +24,7 @@
 | --- | --- | --- | ---: | ---: |
 | [`docx`](../entry/src/main/resources/rawfile/skills/docx/SKILL.md) | Word 文档制作与编辑 | 制作/修改/美化 Word 文档(.docx)时加载：Office Studio v4，用 Python 文档 API（随包 guncat_office.docx）生成原生可编辑的高端 Word——主题排版、封面、目录域、分节页眉页脚、统计卡、三线表、图表、引语、提示框、图片题注、中文排版、近似预览与 QA。正式交付默认走此路径；write_docx/read_docx/edit_docx 仅为旧版 Doc JSON 基础工具。不用于党政公文（gongwen）或期刊/学位论文模板排版（journal-format）。 | 4 | 6712 |
 | [`gongwen`](../entry/src/main/resources/rawfile/skills/gongwen/SKILL.md) | 公文写作与格式审查 | 当用户要起草、改写、润色、校核中文党政机关公文或事务文书（通知、请示、报告、函、纪要、方案、讲话稿等）， 或要求按 GB/T 9704-2012 审查版式、套用模板生成或转换规范 DOCX 时使用。覆盖文种与行文方向判断、 模板优先套写、版式规范、格式审查与 DOCX 生成；不用于学术论文、纯文学写作或仅做视觉设计的排版。 | 15（脚本 6） | 12052 |
-| [`pdf`](../entry/src/main/resources/rawfile/skills/pdf/SKILL.md) | PDF 处理与生成 | 处理 PDF 时使用：读取/搜索/扫描件阅读、逐页提取校验，以及合并、拆分、抽取、旋转、水印、元数据、表单、Markdown 转 PDF。 读取优先内置解析与视觉；确定性加工用随包 pypdf/reportlab 脚本并校验；不用于绕过加密或伪造扫描件。 | 4（脚本 2） | 2891 |
+| [`pdf`](../entry/src/main/resources/rawfile/skills/pdf/SKILL.md) | PDF 处理与生成 | 处理 PDF 时使用：读取/搜索/扫描件阅读、逐页提取校验，以及合并、拆分、抽取、旋转、水印、元数据、表单、Markdown 转 PDF。 读取优先内置解析与视觉；确定性加工用随包 pypdf/reportlab 脚本并校验；不用于绕过加密或伪造扫描件。 | 4（脚本 2） | 4474 |
 | [`ppt`](../entry/src/main/resources/rawfile/skills/ppt/SKILL.md) | PPT 制作与编辑 | 制作/修改/美化演示文稿(.pptx)时加载：Office Studio v4，用 Python 场景图 API（随包 guncat_office）生成原生可编辑、电影感的高端 PPT，支持自由构图、矢量图表/图标、原生动画、Morph、自动播放与动态 GIF；含预览与 QA 流程。正式交付默认走此路径；write_pptx/read_ppt/edit_ppt 仅为旧版 Deck JSON 基础工具。 | 4 | 7807 |
 | [`xlsx`](../entry/src/main/resources/rawfile/skills/xlsx/SKILL.md) | Excel 表格制作与编辑 | 制作/修改/美化 Excel 工作簿(.xlsx)时加载：Office Studio v4，用 Python 工作簿 API（随包 guncat_office.xlsx）生成原生可编辑、设计级 Excel——主题化标题/KPI 看板、原生图表、条件格式、数据验证、公式与缓存、财务模型、打印设置、近似预览与 QA。正式交付默认走此路径；write_xlsx/read_xlsx/edit_xlsx 仅为旧版 Workbook JSON 基础工具。 | 4 | 7182 |
 
@@ -41,34 +41,34 @@
 | 技能 | 名称 | 触发语义 | 资源 | 正文字符 |
 | --- | --- | --- | ---: | ---: |
 | [`deep-research`](../entry/src/main/resources/rawfile/skills/deep-research/SKILL.md) | 深度研究与多源验证 | 当用户要围绕某一主题做端到端深度调研、多源交叉验证与可溯源研究报告时使用。覆盖研究问题界定、调研大纲与字段定义、分项检索与子代理分批、证据分级、AI 内容过滤、反证与时效标注，交付 Markdown/Word/HTML 报告；不用于单次事实问答、纯行业基本面测算或单篇论文评审。 | 13（脚本 1） | 9193 |
-| [`experiment-data-analysis`](../entry/src/main/resources/rawfile/skills/experiment-data-analysis/SKILL.md) | 实验设计与统计分析 | 当用户有社科/行为实验数据（CSV/XLSX）并要做信度、操纵检验、被试间/被试内/混合 ANOVA、简单效应、被调节的中介与 APA 风格结果报告时使用。覆盖设计诊断、变量映射、假设检查、numpy/scipy 复算与可复核的 JSON/Markdown 报告；不用于纯问卷测量模型、CFA/SEM、多层或交叉随机效应、质性研究或元分析。 | 9（脚本 1） | 12444 |
+| [`experiment-data-analysis`](../entry/src/main/resources/rawfile/skills/experiment-data-analysis/SKILL.md) | 实验设计与统计分析 | 当用户有社科/行为实验数据（CSV/XLSX）并要做信度、操纵检验、被试间/被试内/混合 ANOVA、简单效应、被调节的中介与 APA 风格结果报告时使用。覆盖设计诊断、变量映射、假设检查、numpy/scipy 复算与可复核的 JSON/Markdown 报告；不用于纯问卷测量模型、CFA/SEM、多层或交叉随机效应、质性研究或元分析。 | 9（脚本 1） | 12598 |
 | [`industry-research`](../entry/src/main/resources/rawfile/skills/industry-research/SKILL.md) | 行业深度研究 | 当用户要求对某行业或赛道做中长期基本面深度研究，覆盖市场空间测算、产业链利润分配、竞争格局、政策与技术驱动、景气周期与商业化路径时使用。输出有判断主线、数据分级、引用纪律与可复核测算的报告；不用于个股、行情或单份财报解读。 | 21（脚本 5） | 10648 |
-| [`llm-eval`](../entry/src/main/resources/rawfile/skills/llm-eval/SKILL.md) | 大模型评测与选型分析 | 对比/评估/选型大模型时加载——"XX相当于什么模型""XX与YY谁强""推荐哪个模型"、benchmark分数解读、模型推荐：信源分级（Tier 1-6）与引用前检查门、版本时间戳校验与跨版本比较禁令、代际确认与知识库对标约束、能力维度拆解（代码能力主权重）、对标类问题强制自检清单。 | 4 | 12326 |
-| [`questionnaire`](../entry/src/main/resources/rawfile/skills/questionnaire/SKILL.md) | 问卷设计与用户研究 | 用户研究一站式助手，覆盖：①问卷设计（试填优化，交付 Markdown/Word）；②访谈提纲（题量、追问轮次/方向/触发条件）；③开放题原声打标（标签体系+批量标注）；④定量问卷分析（识别题型、清洗、关键发现/画像/原声引用）。触发词：设计问卷、满意度调研、NPS、访谈提纲、深访、开放题打标、VOC 分析、问卷分析。 | 4 | 3030 |
-| [`research-lineage-map`](../entry/src/main/resources/rawfile/skills/research-lineage-map/SKILL.md) | 研究谱系演进图 | 当用户想梳理某个研究主题、技术路线、模型家族或论文脉络的演进历史，询问“X 是怎么一步步发展来的”“A 解决了前人的什么问题”“画一棵家族树/谱系图/发展路线图”时使用。产出带 Mermaid 演进图、关键节点明细表与阶段叙事的 Markdown；坚持“问题→解决”叙事、年份硬约束与联网核实，不用于单篇论文精读、开放主题综述代写或文献管理。 | 3（脚本 1） | 9779 |
+| [`llm-eval`](../entry/src/main/resources/rawfile/skills/llm-eval/SKILL.md) | 大模型评测与选型分析 | 对比/评估/选型大模型时加载——"XX相当于什么模型""XX与YY谁强""推荐哪个模型"、benchmark分数解读、模型推荐：信源分级（Tier 1-6）与引用前检查门、版本时间戳校验与跨版本比较禁令、代际确认与知识库对标约束、能力维度拆解（代码能力主权重）、对标类问题强制自检清单。 | 4 | 12524 |
+| [`questionnaire`](../entry/src/main/resources/rawfile/skills/questionnaire/SKILL.md) | 问卷设计与用户研究 | 用户研究一站式助手，覆盖：①问卷设计（试填优化，交付 Markdown/Word）；②访谈提纲（题量、追问轮次/方向/触发条件）；③开放题原声打标（标签体系+批量标注）；④定量问卷分析（识别题型、清洗、关键发现/画像/原声引用）。触发词：设计问卷、满意度调研、NPS、访谈提纲、深访、开放题打标、VOC 分析、问卷分析。 | 4 | 4303 |
+| [`research-lineage-map`](../entry/src/main/resources/rawfile/skills/research-lineage-map/SKILL.md) | 研究谱系演进图 | 当用户想梳理某个研究主题、技术路线、模型家族或论文脉络的演进历史，询问“X 是怎么一步步发展来的”“A 解决了前人的什么问题”“画一棵家族树/谱系图/发展路线图”时使用。产出带 Mermaid 演进图、关键节点明细表与阶段叙事的 Markdown；坚持“问题→解决”叙事、年份硬约束与联网核实，不用于单篇论文精读、开放主题综述代写或文献管理。 | 3（脚本 1） | 9843 |
 
 ## 学术（academic）
 
 | 技能 | 名称 | 触发语义 | 资源 | 正文字符 |
 | --- | --- | --- | ---: | ---: |
-| [`academic-writing`](../entry/src/main/resources/rawfile/skills/academic-writing/SKILL.md) | 学术论文写作与改写 | 把综述/散文/笔记/报告/讲义/对话/博客等非论文文体改写为规范学术论文，或论文扩写/润色/重构时加载：源文体诊断、八项改写参数（论文类型/改写模式/扩充策略/学术深度/字数策略/引用格式/语言风格/输出粒度）、分文体改写策略与质量自检清单。 | 0 | 11344 |
+| [`academic-writing`](../entry/src/main/resources/rawfile/skills/academic-writing/SKILL.md) | 学术论文写作与改写 | 把综述/散文/笔记/报告/讲义/对话/博客等非论文文体改写为规范学术论文，或论文扩写/润色/重构时加载：源文体诊断、八项改写参数（论文类型/改写模式/扩充策略/学术深度/字数策略/引用格式/语言风格/输出粒度）、分文体改写策略与质量自检清单。 | 0 | 11566 |
 | [`journal-format`](../entry/src/main/resources/rawfile/skills/journal-format/SKILL.md) | 学术论文 DOCX 排版与修复 | 当用户要求把学术论文、学位论文或会议论文的 .docx 按期刊模板、作者指南或明确格式规则排版修复时使用。 直接编辑 OpenXML 包，保留正文、公式、图片、OLE、表格与关系，输出新 DOCX 并做结构 QA； 不用于写作、润色、翻译、降重、补引用、内容改写，也不做无依据的视觉仿排。 | 10（脚本 4） | 12839 |
 | [`paper-reader`](../entry/src/main/resources/rawfile/skills/paper-reader/SKILL.md) | 论文速读与精读 | 当用户要精读或速读论文（PDF、DOCX、粘贴文本或 arXiv 链接），想抓核心贡献、追问方法/实验细节、核对“第几页提到 X”、把论文与自己研究方向关联，或对比 2–10 篇论文时使用。三档深度（裸读/引导/精读）+ 页码级 Provenance 防幻觉 + 结构化 HTML/Markdown 报告；不做论文检索、翻译、扫描件 OCR、代写或文献管理。 | 16（脚本 5） | 15966 |
 | [`paper-rebuttal`](../entry/src/main/resources/rawfile/skills/paper-rebuttal/SKILL.md) | 审稿意见回复（Rebuttal） | 以论文作者身份完成审稿 rebuttal 全流程：读取审稿意见与 PDF/LaTeX/DOCX/Markdown 论文，按 A/B/C/D 判定处置，实际修改论文源文件并维护可追溯修改日志，产出 point-by-point 的 rebuttal 或 response letter。适用于会议 rebuttal、期刊 major/minor revision、response to reviewers；不用于伪造审稿意见或代写论文。 | 4（脚本 1） | 11261 |
 | [`paper-reviewer`](../entry/src/main/resources/rawfile/skills/paper-reviewer/SKILL.md) | 学术论文评审 | 以领域专家视角系统评审学术论文：自动识别学科与贡献类型，从新颖性、严谨性、清晰度、影响力、可复现性五维度做证据化审查，输出 OpenReview 风格的 Summary、Strengths、Weaknesses、Questions、Score 与 Confidence。适用于审稿、投稿前自查与模拟评审；不用于论文代写、润色或单纯摘要。 | 3（脚本 1） | 10304 |
 | [`reference-audit`](../entry/src/main/resources/rawfile/skills/reference-audit/SKILL.md) | 参考文献审计 | 系统审计论文、学位论文或参考文献清单的引用质量：离线解析 BibTeX/JSON/JSONL 校验题录、DOI、字段完整性与重复冲突，联网核验文献身份与版本，再检查文内—文后对应、引用角色与主张支持度，输出可操作的引用审计报告。适用于投稿前自查、错引/过度推断/二手转引排查；不用于论文代写、综述撰写或单纯润色。 | 6（脚本 1） | 11119 |
-| [`research-proposal`](../entry/src/main/resources/rawfile/skills/research-proposal/SKILL.md) | 学术立项书与基金申请 | 用于国自然、国社科等基金申请、开题报告、博士后/人才计划、研究计划书等学术提案的撰写、审查和优化；当用户需要基于已有研究成果形成立项书、区分事实与 AI 建议、检查任务书一致性、补强论证逻辑时使用。 | 7 | 5833 |
+| [`research-proposal`](../entry/src/main/resources/rawfile/skills/research-proposal/SKILL.md) | 学术立项书与基金申请 | 用于国自然、国社科等基金申请、开题报告、博士后/人才计划、研究计划书等学术提案的撰写、审查和优化；当用户需要基于已有研究成果形成立项书、区分事实与 AI 建议、检查任务书一致性、补强论证逻辑时使用。 | 7 | 5937 |
 
 ## 法律合规（legal）
 
 | 技能 | 名称 | 触发语义 | 资源 | 正文字符 |
 | --- | --- | --- | ---: | ---: |
-| [`contract-review`](../entry/src/main/resources/rawfile/skills/contract-review/SKILL.md) | 中国商事合同审查 | 当用户要求审查、审核或修改一份中国商事合同（采购、服务、租赁、开发、授权、合作等）时使用。 覆盖 docx/pdf 合同解析、条款切分、金额/期限/引用/主体核验、分方向风险识别、原文定位、修改建议与谈判优先级，并输出 Markdown/Word 审查报告与可选批注版；不替代执业律师正式法律意见。 | 5（脚本 2） | 9461 |
-| [`labor-contract`](../entry/src/main/resources/rawfile/skills/labor-contract/SKILL.md) | 劳动合同审查与生成 | 当用户需要审查或修订中国大陆劳动合同（风险识别、条款定位、批注/报告、谈判边界），或起草固定期限、无固定期限、以完成一定工作任务为期限的劳动合同及岗位强化版 DOCX 时使用。 合并“审查”与“生成”两个工作流，脚本产出 Word/Markdown/批注版/合同 DOCX；不适用于劳务、实习、外包协议或正式法律意见。 | 6（脚本 3） | 11927 |
-| [`law`](../entry/src/main/resources/rawfile/skills/law/SKILL.md) | 法律案例分析与企业法律意见书 | 分析企业法律案例/纠纷并输出结构化法律意见书时加载，尤其国企国资监管、股权转让、合同纠纷、合规与责任认定：合同解释五法、法理分析工具箱、六条深度推理链、法律时效性铁律与法律意见书模板。 | 1 | 13426 |
-| [`marketing-material-review`](../entry/src/main/resources/rawfile/skills/marketing-material-review/SKILL.md) | 营销素材合规审查 | 营销素材审核。当用户上传待审核的广告宣传语、营销海报、社交媒体推广文案、直播话术等营销素材时，从虚假宣传、夸大宣传、绝对化用语、比较广告、引证数据真实准确性、价格违规、有奖营销、知识产权、风险行业违规宣传（如金融、医疗、三品一械、教育等特殊监管行业）、数据对外披露、不当承诺或表达等维度开展全面审查与风险扫描，对违规点归类、逐条分析判断并直接给出修改建议。当用户提到"营销素材审核""广告文案合规审查""宣传语合规""看看这段宣传/文案有没有问题""海报/直播话术审核""广告法审查""促销价格合规""有奖活动规则审查"，或直接粘贴/上传营销宣传内容要求把关时，请优先使用本技能。 | 0 | 5848 |
-| [`patent-drafting`](../entry/src/main/resources/rawfile/skills/patent-drafting/SKILL.md) | 专利申请文件撰写 | 当用户基于技术交底书撰写或修改中国发明、实用新型专利申请文件（权利要求书、说明书、摘要），或只审查已有权利要求时使用。 覆盖交底审计、必要特征判定、有据上位化、撰写红线、类型规则与 DOCX 编译；不用于纯检索、FTO/侵权分析、无效宣告或 OA 答复。 | 5（脚本 1） | 6664 |
-| [`translation`](../entry/src/main/resources/rawfile/skills/translation/SKILL.md) | 法律与专业文书翻译 | 将中文法律文书翻译为英文或中英双语，执行术语审校与一致性检查，生成双语对照Word。触发：翻译法律文书、审校法律英译、起草英文版、制作双语Word、统一术语。不触发：纯中文文书起草、非法律文本翻译、英文合同起草（无中文原文）。 | 5 | 5824 |
+| [`contract-review`](../entry/src/main/resources/rawfile/skills/contract-review/SKILL.md) | 中国商事合同审查 | 当用户要求审查、审核或修改一份中国商事合同（采购、服务、租赁、开发、授权、合作等）时使用。 覆盖 docx/pdf 合同解析、条款切分、金额/期限/引用/主体核验、分方向风险识别、原文定位、修改建议与谈判优先级，并输出 Markdown/Word 审查报告与可选批注版；不替代执业律师正式法律意见。 | 5（脚本 2） | 9469 |
+| [`labor-contract`](../entry/src/main/resources/rawfile/skills/labor-contract/SKILL.md) | 劳动合同审查与生成 | 当用户需要审查或修订中国大陆劳动合同（风险识别、条款定位、批注/报告、谈判边界），或起草固定期限、无固定期限、以完成一定工作任务为期限的劳动合同及岗位强化版 DOCX 时使用。 合并“审查”与“生成”两个工作流，脚本产出 Word/Markdown/批注版/合同 DOCX；不适用于劳务、实习、外包协议或正式法律意见。 | 6（脚本 3） | 12014 |
+| [`law`](../entry/src/main/resources/rawfile/skills/law/SKILL.md) | 法律案例分析与企业法律意见书 | 分析企业法律案例/纠纷并输出结构化法律意见书时加载，尤其国企国资监管、股权转让、合同纠纷、合规与责任认定：合同解释五法、法理分析工具箱、六条深度推理链、法律时效性铁律与法律意见书模板。 | 1 | 13844 |
+| [`marketing-material-review`](../entry/src/main/resources/rawfile/skills/marketing-material-review/SKILL.md) | 营销素材合规审查 | 营销素材审核。当用户上传待审核的广告宣传语、营销海报、社交媒体推广文案、直播话术等营销素材时，从虚假宣传、夸大宣传、绝对化用语、比较广告、引证数据真实准确性、价格违规、有奖营销、知识产权、风险行业违规宣传（如金融、医疗、三品一械、教育等特殊监管行业）、数据对外披露、不当承诺或表达等维度开展全面审查与风险扫描，对违规点归类、逐条分析判断并直接给出修改建议。当用户提到"营销素材审核""广告文案合规审查""宣传语合规""看看这段宣传/文案有没有问题""海报/直播话术审核""广告法审查""促销价格合规""有奖活动规则审查"，或直接粘贴/上传营销宣传内容要求把关时，请优先使用本技能。 | 0 | 6023 |
+| [`patent-drafting`](../entry/src/main/resources/rawfile/skills/patent-drafting/SKILL.md) | 专利申请文件撰写 | 当用户基于技术交底书撰写或修改中国发明、实用新型专利申请文件（权利要求书、说明书、摘要），或只审查已有权利要求时使用。 覆盖交底审计、必要特征判定、有据上位化、撰写红线、类型规则与 DOCX 编译；不用于纯检索、FTO/侵权分析、无效宣告或 OA 答复。 | 5（脚本 1） | 6706 |
+| [`translation`](../entry/src/main/resources/rawfile/skills/translation/SKILL.md) | 法律与专业文书翻译 | 将中文法律文书翻译为英文或中英双语，执行术语审校与一致性检查，生成双语对照Word。触发：翻译法律文书、审校法律英译、起草英文版、制作双语Word、统一术语。不触发：纯中文文书起草、非法律文本翻译、英文合同起草（无中文原文）。 | 5 | 8180 |
 
 ## 内容与营销（writing）
 
