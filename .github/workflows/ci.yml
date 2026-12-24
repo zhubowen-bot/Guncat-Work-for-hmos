@@ -14,7 +14,7 @@ name: CI
 #
 #   ✅ 全部检查的结果由独立工作流 CI Report（ci-report.yml）通过 workflow_run
 #      在默认分支上下文以 github-actions[bot] 身份汇总，并在同仓库 PR 下
-#      发一条评论（每次 PR 推送一条；不检出、不执行 PR 代码）。
+#      为每个提交维护一条评论（含 CodeQL 扫描结果；不检出、不执行 PR 代码）。
 #   ✅ CI 完成后由 AI Review（ai-review.yml）做 AI 终审：受信任作者的同仓库 PR
 #      在 AI 通过且 CI 全绿时自动合并；详见 CONTRIBUTING.md「自动化 AI 审核与合并」。
 #

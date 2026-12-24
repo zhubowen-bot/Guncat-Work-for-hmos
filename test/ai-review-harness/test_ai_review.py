@@ -810,6 +810,72 @@ class PureLogicTests(unittest.TestCase):
         self.assertIn("文件已存在", error)
 
 
+class ReviewPromptAndStateTests(unittest.TestCase):
+    def test_automated_tool_results_have_lower_weight_in_prompts(self):
+        self.assertIn("权重低于你自己的独立判断", ai_review.SYSTEM_PROMPT)
+        self.assertIn("CodeQL", ai_review.SYSTEM_PROMPT)
+        self.assertIn("低权重参考线索", ai_review.POST_MERGE_SYSTEM_PROMPT)
+        entry = {
+            "kind": "issue_comment",
+            "id": 1,
+            "author": "github-actions[bot]",
+            "association": "NONE",
+            "is_bot": True,
+            "is_self": False,
+            "created_at": "2026-12-23T00:00:00Z",
+            "updated_at": "",
+            "path": "",
+            "line": None,
+            "review_state": "",
+            "body": "CodeQL 报告了 3 条告警",
+        }
+        normal_prompt = ai_review.build_interrupt_prompt([entry])
+        self.assertIn("低权重参考", normal_prompt)
+        followup_prompt = ai_review.build_interrupt_prompt([entry], post_merge=True)
+        self.assertIn("低权重参考", followup_prompt)
+        context = {
+            "repo": REPO,
+            "pr_number": 42,
+            "pr_title": "docs: 更新说明",
+            "author": "zhubowen-bot",
+            "association": "OWNER",
+            "head_sha": SHA,
+            "base_ref": "main",
+            "labels": [],
+            "run_conclusion": "success",
+            "hap_build_evidence": False,
+            "pr_body": "",
+            "commit_messages": [],
+            "files": [],
+            "changed_files_total": 0,
+        }
+        user_prompt = ai_review.build_messages(context)[1]["content"]
+        self.assertIn("CodeQL 等自动化评估结果只作低权重参考", user_prompt)
+
+    def test_review_state_marker_round_trips_coverage(self):
+        marker = ai_review.build_review_state_marker(
+            SHA,
+            followup=False,
+            coverage={"issue_comment": 11, "review": 22, "review_comment": 33},
+        )
+        match = ai_review.AI_REVIEW_STATE_RE.search(
+            "<!-- guncat-ai-review -->\n" + marker
+        )
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), SHA)
+        self.assertEqual(match.group(2), "review")
+        self.assertEqual(
+            (int(match.group(3)), int(match.group(4)), int(match.group(5))),
+            (11, 22, 33),
+        )
+        self.assertIn(
+            "followup:covered:0:0:0",
+            ai_review.build_review_state_marker(
+                SHA, followup=True, coverage=None
+            ),
+        )
+
+
 class ReviewFlowTests(unittest.TestCase):
     def run_flow(
         self,
@@ -2362,6 +2428,538 @@ class ReviewFlowTests(unittest.TestCase):
         deepseek.assert_not_called()
         self.assertEqual(fake.merge_requests, [])
 
+    def test_post_merge_comment_triggers_followup_reply_and_closes_resolved_issues(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        comment_body = "#52 #53 没有关闭呢，还存在什么问题吗"
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+        fake.bot_issue_comments = [
+            make_comment("zhubowen-bot", comment_body, id=401)
+        ]
+        fake.open_issues = [
+            {
+                "number": 52,
+                "title": "百分比堆叠预览坐标量纲不一致",
+                "body": "issue 52",
+                "html_url": "https://github.com/%s/issues/52" % REPO,
+            },
+            {
+                "number": 53,
+                "title": "次坐标轴未应用于柱/面积/横条系列",
+                "body": "issue 53",
+                "html_url": "https://github.com/%s/issues/53" % REPO,
+            },
+        ]
+        content = json.dumps(
+            {
+                "summary": "PR 已合并，复核后确认 #52 与 #53 已被解决。",
+                "reply": (
+                    "此前关闭逻辑只处理了模型列出的已解决 issue；本次复核确认 #52、#53 "
+                    "已被本 PR 修复，现已补充关闭。"
+                ),
+                "requires_hap_build": False,
+                "issues": [],
+                "resolved_issues": [
+                    {"number": 52, "reason": "本 PR 修复了百分比堆叠预览坐标"},
+                    {"number": 53, "reason": "本 PR 将次坐标轴应用到柱/面积/横条系列"},
+                ],
+            }
+        )
+        code, fake, deepseek = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": comment_body,
+                "TRIGGER_ASSOCIATION": "OWNER",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(fake.merge_requests, [])
+        self.assertEqual(fake.inline_comments, [])
+        self.assertEqual(len(fake.issue_comments), 1)
+        summary = fake.issue_comments[0]
+        self.assertIn("AI 合并后跟进回复", summary)
+        self.assertIn("已解决并关闭 issue", summary)
+        self.assertIn("#52", summary)
+        self.assertIn("#53", summary)
+        system_prompt = deepseek.call_args.args[1][0]["content"]
+        self.assertIn("合并后跟进模式", system_prompt)
+        prompt = deepseek.call_args.args[1][1]["content"]
+        self.assertIn("PR 状态: 已合并", prompt)
+        self.assertIn("合并提交: " + "b" * 40, prompt)
+        self.assertIn(comment_body, prompt)
+        self.assertEqual(len(fake.issue_thread_comments), 2)
+        self.assertEqual(
+            [update[1]["state"] for update in fake.issue_updates], ["closed", "closed"]
+        )
+        self.assertFalse(
+            any("/actions/workflows/ci.yml/runs" in call[1] for call in fake.calls)
+        )
+
+    def test_post_merge_creates_followup_issue_without_inline_comments(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+        fake.bot_issue_comments = [
+            make_comment(
+                "copilot-pull-request-reviewer[bot]",
+                "合并后发现还有一处清理遗漏。",
+                id=402,
+            )
+        ]
+        content = json.dumps(
+            {
+                "summary": "已回应并记录一个后续清理项。",
+                "reply": "确认存在一处后续清理，已建立跟进 issue 跟踪。",
+                "requires_hap_build": False,
+                "issues": [
+                    {
+                        "severity": "blocking",
+                        "title": "补充合并后的清理说明",
+                        "body": "在后续 PR 中补齐清理说明。",
+                    }
+                ],
+            }
+        )
+        code, fake, _ = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
+                "TRIGGER_BODY": "合并后发现还有一处清理遗漏。",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.inline_comments, [])
+        self.assertEqual(len(fake.created_issues), 1)
+        issue_payload = fake.created_issues[0]
+        self.assertTrue(issue_payload["title"].startswith("[AI 跟进]"))
+        self.assertIn("AI 合并后跟进事项", issue_payload["body"])
+        self.assertIn("已创建跟进 issue", fake.issue_comments[-1])
+        self.assertIn("已建立跟进 issue", fake.issue_comments[-1])
+
+    def test_post_merge_rejects_same_pr_auto_fix(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        content = json.dumps(
+            verdict_payload(
+                summary="合并后仍尝试改当前分支。",
+                reply="已记录。",
+                auto_fix={
+                    "mode": "same_pr",
+                    "title": "修改文档",
+                    "instructions": "把 old 改成 new",
+                    "target_files": ["docs/readme.md"],
+                },
+            )
+        )
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+        fake.file_contents = {"docs/readme.md": "old"}
+        code, fake, deepseek = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "合并后再改一下",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 1)
+        self.assertEqual(fake.updated_refs, [])
+        self.assertEqual(fake.dispatches, [])
+        self.assertIn("自动修复未生效", fake.issue_comments[-1])
+        self.assertIn("new_pr", fake.issue_comments[-1])
+
+    def test_post_merge_allows_new_pr_auto_fix_for_maintenance(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        verdict = verdict_payload(
+            summary="合并后另发现过期维护文档。",
+            reply="已创建一个独立修复 PR 处理过期文档。",
+            auto_fix={
+                "mode": "new_pr",
+                "title": "更新过期维护文档",
+                "instructions": "把 docs/old.md 里的 old 改成 new",
+                "issue_title": "docs/old.md 已过期",
+                "issue_body": "说明过期内容与修复方案。",
+                "pr_title": "docs: 更新过期维护文档",
+                "target_files": ["docs/old.md"],
+            },
+        )
+        fix_payload = {
+            "summary": "更新过期维护文档",
+            "changes": [
+                {
+                    "path": "docs/old.md",
+                    "edits": [{"old": "old", "new": "new"}],
+                }
+            ],
+        }
+        commits = [
+            {"commit": {"message": "fix\n\nGuncat-AI-Auto-Fix: true"}},
+            {"commit": {"message": "fix 2\n\nGuncat-AI-Auto-Fix: true"}},
+        ]
+        fake = FakeGitHub(merged_pr, DOC_FILES, commits=commits)
+        fake.file_contents = {"docs/old.md": "old content"}
+        code, fake, deepseek = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            None,
+            fake=fake,
+            commits=commits,
+            side_effect=[
+                (json.dumps(verdict), {}, "stop"),
+                (json.dumps(fix_payload), {}, "stop"),
+            ],
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "顺便看下有没有过期文档",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 2)
+        self.assertEqual(len(fake.created_issues), 1)
+        self.assertEqual(len(fake.created_pulls), 1)
+        self.assertEqual(fake.dispatches, [{"ref": fake.created_pulls[0]["head"]}])
+        self.assertIn("自动修复：已创建 issue", fake.issue_comments[-1])
+        self.assertIn("AI 合并后跟进回复", fake.issue_comments[-1])
+
+    def test_closed_unmerged_pr_followup_does_not_close_issues(self):
+        closed_pr = make_pr(state="closed", merged=False)
+        fake = FakeGitHub(closed_pr, DOC_FILES)
+        fake.open_issues = [
+            {
+                "number": 52,
+                "title": "未关闭的 issue",
+                "body": "issue 52",
+                "html_url": "https://github.com/%s/issues/52" % REPO,
+            }
+        ]
+        content = json.dumps(
+            verdict_payload(
+                summary="PR 已关闭但未合并。",
+                reply="这个 PR 没有合并，不会自动关闭 issue。",
+                resolved_issues=[{"number": 52, "reason": "关闭的 PR 不关闭 issue"}],
+            )
+        )
+        code, fake, _ = self.run_flow(
+            closed_pr,
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "为什么 #52 没关",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.issue_updates, [])
+        self.assertEqual(fake.issue_thread_comments, [])
+        self.assertIn("AI 关闭后跟进回复", fake.issue_comments[-1])
+        self.assertIn("未自动关闭 issue", fake.issue_comments[-1])
+
+    def test_merged_pr_workflow_run_event_is_still_skipped(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        code, fake, deepseek = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (json.dumps(verdict_payload()), {}, "stop"),
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_not_called()
+        self.assertEqual(fake.issue_comments, [])
+
+    def test_queued_workflow_run_duplicate_is_skipped_when_summary_covers_ci(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        summary_body = "\n".join(
+            [
+                "<!-- guncat-ai-review -->",
+                ai_review.build_review_state_marker(
+                    SHA,
+                    followup=False,
+                    coverage={"issue_comment": 700, "review": 0, "review_comment": 0},
+                ),
+                "### AI 审核未通过，本次不合并",
+            ]
+        )
+        fake.bot_issue_comments = [
+            make_comment(
+                "github-actions[bot]",
+                summary_body,
+                created_at="2026-12-23T00:00:05Z",
+                id=601,
+            )
+        ]
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (json.dumps(verdict_payload()), {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "pull_request",
+                "TRIGGER_TIME": "2026-12-23T00:00:00Z",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_not_called()
+        self.assertEqual(fake.issue_comments, [])
+        self.assertEqual(fake.merge_requests, [])
+
+    def test_queued_issue_comment_duplicate_is_skipped_when_summary_covers_trigger(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        summary_body = "\n".join(
+            [
+                "<!-- guncat-ai-review -->",
+                ai_review.build_review_state_marker(
+                    SHA,
+                    followup=False,
+                    coverage={"issue_comment": 502, "review": 0, "review_comment": 0},
+                ),
+                "### AI 审核未通过，本次不合并",
+            ]
+        )
+        fake.bot_issue_comments = [
+            make_comment(
+                "zhubowen-bot",
+                "维护者的评论",
+                created_at="2026-12-23T00:00:01Z",
+                id=502,
+                author_association="OWNER",
+            ),
+            make_comment(
+                "github-actions[bot]",
+                summary_body,
+                created_at="2026-12-23T00:00:05Z",
+                id=601,
+            ),
+        ]
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (json.dumps(verdict_payload()), {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "后续补充说明",
+                "TRIGGER_ASSOCIATION": "OWNER",
+                "TRIGGER_ID": "502",
+                "TRIGGER_TIME": "2026-12-23T00:00:01Z",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_not_called()
+        self.assertEqual(fake.issue_comments, [])
+
+    def test_new_or_edited_comment_after_summary_is_not_skipped(self):
+        # 评论 ID 大于已覆盖范围，或编辑时间晚于总结评论，都不能被当作已覆盖。
+        for trigger_id, trigger_time, action in (
+            ("503", "2026-12-23T00:00:01Z", "created"),
+            ("502", "2026-12-23T00:00:10Z", "edited"),
+        ):
+            fake = FakeGitHub(make_pr(), DOC_FILES)
+            summary_body = "\n".join(
+                [
+                    "<!-- guncat-ai-review -->",
+                    ai_review.build_review_state_marker(
+                        SHA,
+                        followup=False,
+                        coverage={"issue_comment": 502, "review": 0, "review_comment": 0},
+                    ),
+                    "### AI 审核未通过，本次不合并",
+                ]
+            )
+            fake.bot_issue_comments = [
+                make_comment(
+                    "zhubowen-bot",
+                    "维护者的评论",
+                    created_at="2026-12-23T00:00:01Z",
+                    id=int(trigger_id),
+                    author_association="OWNER",
+                ),
+                make_comment(
+                    "github-actions[bot]",
+                    summary_body,
+                    created_at="2026-12-23T00:00:05Z",
+                    id=601,
+                ),
+            ]
+            code, fake, deepseek = self.run_flow(
+                make_pr(),
+                DOC_FILES,
+                (json.dumps(verdict_payload(reply="已回应新发言。")), {}, "stop"),
+                fake=fake,
+                env={
+                    "RUN_EVENT": "issue_comment",
+                    "RUN_ACTION": action,
+                    "HEAD_SHA": "",
+                    "TRIGGER_AUTHOR": "zhubowen-bot",
+                    "TRIGGER_BODY": "请继续处理。",
+                    "TRIGGER_ASSOCIATION": "OWNER",
+                    "TRIGGER_ID": trigger_id,
+                    "TRIGGER_TIME": trigger_time,
+                },
+            )
+            self.assertEqual(code, 0)
+            deepseek.assert_called_once()
+            self.assertEqual(len(fake.issue_comments), 1)
+            self.assertIn("已回应新发言", fake.issue_comments[0])
+
+    def test_interrupt_updates_coverage_marker_and_queued_duplicate_is_skipped(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        content = json.dumps(verdict_payload(summary="结合插话复核通过。"))
+        summary_codes = []
+
+        def side_effect(api_key, messages):
+            fake.bot_issue_comments.append(
+                make_comment(
+                    "zhubowen-bot",
+                    "审核期间插入的新评论",
+                    created_at="2026-12-23T00:00:03Z",
+                    id=777,
+                    author_association="OWNER",
+                )
+            )
+            return (content, {}, "stop")
+
+        code, fake, _ = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            None,
+            fake=fake,
+            side_effect=side_effect,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "最初触发审核的评论",
+                "TRIGGER_ASSOCIATION": "OWNER",
+                "TRIGGER_ID": "500",
+                "TRIGGER_TIME": "2026-12-23T00:00:00Z",
+            },
+        )
+        self.assertEqual(code, 0)
+        summary = fake.issue_comments[-1]
+        self.assertIn("共 2 轮", summary)
+        match = ai_review.AI_REVIEW_STATE_RE.search(summary)
+        self.assertIsNotNone(match)
+        summary_codes.append(match.group(0))
+
+        # 把这一轮总结加入讨论区，模拟之后排队的重复评论触发启动。
+        fake.bot_issue_comments.append(
+            make_comment(
+                "github-actions[bot]",
+                summary,
+                created_at="2026-12-23T00:00:06Z",
+                id=900,
+            )
+        )
+        queued_code, queued_fake, queued_deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (json.dumps(verdict_payload()), {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "审核期间插入的新评论",
+                "TRIGGER_ASSOCIATION": "OWNER",
+                "TRIGGER_ID": "777",
+                "TRIGGER_TIME": "2026-12-23T00:00:03Z",
+            },
+        )
+        self.assertEqual(queued_code, 0)
+        queued_deepseek.assert_not_called()
+        self.assertEqual(len(queued_fake.issue_comments), 1)
+
+    def test_queued_post_merge_followup_duplicate_is_skipped(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+        summary_body = "\n".join(
+            [
+                "<!-- guncat-ai-review -->",
+                ai_review.build_review_state_marker(
+                    SHA,
+                    followup=True,
+                    coverage={"issue_comment": 502, "review": 0, "review_comment": 0},
+                ),
+                "### AI 合并后跟进回复",
+            ]
+        )
+        fake.bot_issue_comments = [
+            make_comment(
+                "zhubowen-bot",
+                "合并后的追问",
+                created_at="2026-12-23T00:00:01Z",
+                id=502,
+                author_association="OWNER",
+            ),
+            make_comment(
+                "github-actions[bot]",
+                summary_body,
+                created_at="2026-12-23T00:00:05Z",
+                id=601,
+            ),
+        ]
+        code, fake, deepseek = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (json.dumps(verdict_payload()), {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "合并后的追问",
+                "TRIGGER_ASSOCIATION": "OWNER",
+                "TRIGGER_ID": "502",
+                "TRIGGER_TIME": "2026-12-23T00:00:01Z",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_not_called()
+        self.assertEqual(fake.issue_comments, [])
+
 
 class WorkflowConfigTests(unittest.TestCase):
     def test_workflow_does_not_cancel_in_progress_reviews(self):
@@ -2382,7 +2980,31 @@ class WorkflowConfigTests(unittest.TestCase):
         self.assertIn("TRIGGER_ACTOR:", text)
         self.assertIn("RUN_ACTION:", text)
         self.assertIn("TRIGGER_AUTHOR:", text)
+        self.assertIn("TRIGGER_ID:", text)
+        self.assertIn("TRIGGER_TIME:", text)
         self.assertIn("timeout-minutes: 120", text)
+
+    def test_ci_report_workflow_reports_codeql_and_adds_required_permissions(self):
+        text = (ROOT / ".github" / "workflows" / "ci-report.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('workflows: ["CI", "CodeQL"]', text)
+        self.assertIn("security-events: read", text)
+        self.assertIn("WORKFLOW_PATH:", text)
+        self.assertIn("HEAD_BRANCH:", text)
+        self.assertIn("code-scanning/analyses", text)
+        self.assertIn("code-scanning/alerts", text)
+        self.assertIn("concurrency:", text)
+        self.assertIn("refs/pull/%s/merge", text)
+        self.assertIn("merge_commit_sha", text)
+        self.assertIn(
+            "CODEQL_WAIT_TIMEOUT_SECONDS: ${{ vars.CODEQL_WAIT_TIMEOUT_SECONDS }}",
+            text,
+        )
+        self.assertIn(
+            "CODEQL_POLL_INTERVAL_SECONDS: ${{ vars.CODEQL_POLL_INTERVAL_SECONDS }}",
+            text,
+        )
 
 
 class PreflightTests(unittest.TestCase):
