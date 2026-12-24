@@ -1707,7 +1707,7 @@ def trigger_already_covered(
     到达）启动时若发现已有总结覆盖了本次触发，就直接跳过，不再发布第二条回复。
     """
     event = str(env.get("RUN_EVENT") or "").strip()
-    trigger_mode = classify_trigger(env)[2]
+    trigger_mode = classify_trigger(env, post_merge=post_merge)[2]
     if event == "workflow_dispatch" or trigger_mode == "manual_rerun":
         return False, ""
     trigger_time = parse_iso_timestamp(env.get("TRIGGER_TIME"))
@@ -3240,6 +3240,12 @@ CODERABBIT_CLOSED_PR_FAILURE_RE = re.compile(
     r"<!--\s*end of auto-generated comment: failure by coderabbit\.ai\s*-->",
     re.IGNORECASE | re.DOTALL,
 )
+CODERABBIT_REVIEW_IN_PROGRESS_RE = re.compile(
+    r"<!--\s*This is an auto-generated comment: review in progress by coderabbit\.ai\s*-->"
+    r".*?"
+    r"<!--\s*end of auto-generated comment: review in progress by coderabbit\.ai\s*-->\s*\Z",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 def is_coderabbit_closed_pr_failure_comment(author: Any, body: Any) -> bool:
@@ -3251,14 +3257,35 @@ def is_coderabbit_closed_pr_failure_comment(author: Any, body: Any) -> bool:
     )
 
 
-def classify_trigger(env: dict[str, str]) -> tuple[bool, str, str]:
+def is_coderabbit_review_in_progress_comment(author: Any, body: Any) -> bool:
+    """识别完整结束的 CodeRabbit 审核进行中占位模板评论。"""
+    if str(author or "").strip().lower() != "coderabbitai[bot]":
+        return False
+    return (
+        CODERABBIT_REVIEW_IN_PROGRESS_RE.search(str(body or "")) is not None
+    )
+
+
+def is_ignored_coderabbit_comment(
+    author: Any, body: Any, *, post_merge: bool = False
+) -> bool:
+    """判断 CodeRabbit 评论是否应忽略触发；占位模板仅在合并/关闭后跟进中忽略。"""
+    if is_coderabbit_closed_pr_failure_comment(author, body):
+        return True
+    return post_merge and is_coderabbit_review_in_progress_comment(author, body)
+
+
+def classify_trigger(
+    env: dict[str, str], *, post_merge: bool = False
+) -> tuple[bool, str, str]:
     """判断事件是否唤醒 AI 审核，返回 (allowed, reason, mode)。
 
     mode: "manual_rerun"（维护者勾选总结评论里的手动重审）/ "comment"（讨论区新发言或
     编辑）/ "event"（CI 完成、workflow_dispatch 等非评论事件）。所有人类（不论是否仓库
     成员 / 协作者）与所有机器人（Copilot、CodeRabbit、未知机器人等）的评论 / 评审 / 行内
     评审都会唤醒审核；跳过 AI 审核自身（github-actions[bot]）的新评论以防止自我循环，并过滤
-    CodeRabbit 因 PR 已关闭而生成的审核失败模板评论。
+    CodeRabbit 因 PR 已关闭而生成的审核失败模板评论。post_merge=True 时还会过滤纯审核进行中
+    占位模板，后续编辑成真实评审或其他正文后仍可重新触发。
     """
     event = str(env.get("RUN_EVENT") or "").strip()
     if event not in ALLOWED_REVIEW_EVENTS:
@@ -3275,6 +3302,14 @@ def classify_trigger(env: dict[str, str]) -> tuple[bool, str, str]:
         trigger_author, trigger_body
     ):
         return False, "CodeRabbit 的已关闭 PR 审核失败评论被过滤", "comment"
+    if (
+        post_merge
+        and event == "issue_comment"
+        and is_coderabbit_review_in_progress_comment(
+            trigger_author, trigger_body
+        )
+    ):
+        return False, "CodeRabbit 的审核进行中占位评论在合并后跟进中被过滤", "comment"
     if event == "issue_comment" and run_action == "edited":
         rerun_marker = (
             AI_REVIEW_MARKER in trigger_body
@@ -3400,7 +3435,9 @@ def run_review(env: dict[str, str]) -> int:
 
     trigger_actor = str(env.get("TRIGGER_ACTOR") or "").strip()
     trigger_body = str(env.get("TRIGGER_BODY") or "").strip()
-    allowed, reason, trigger_mode = classify_trigger(env)
+    allowed, reason, trigger_mode = classify_trigger(
+        env, post_merge=post_merge
+    )
     if not allowed:
         message = "跳过：%s" % reason
         print(message)
@@ -3601,8 +3638,10 @@ def run_review(env: dict[str, str]) -> int:
             if str(entry.get("body") or "").strip()
             and not (
                 entry.get("kind") == "issue_comment"
-                and is_coderabbit_closed_pr_failure_comment(
-                    entry.get("author"), entry.get("body")
+                and is_ignored_coderabbit_comment(
+                    entry.get("author"),
+                    entry.get("body"),
+                    post_merge=post_merge,
                 )
             )
         ]

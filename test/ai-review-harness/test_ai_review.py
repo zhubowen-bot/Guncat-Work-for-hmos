@@ -73,6 +73,13 @@ CODERABBIT_CLOSED_PR_FAILURE_BODY = (
     "> <!-- failure_reason_end -->\n\n"
     "<!-- end of auto-generated comment: failure by coderabbit.ai -->\n"
 )
+CODERABBIT_REVIEW_IN_PROGRESS_BODY = (
+    "<!-- coderabbit-ai-generated:v1 -->\n\n"
+    "<!-- This is an auto-generated comment: review in progress by coderabbit.ai -->\n\n"
+    "> [!NOTE]\n"
+    "> Currently processing new changes in this PR.\n\n"
+    "<!-- end of auto-generated comment: review in progress by coderabbit.ai -->\n"
+)
 
 
 def load_ci_report_functions():
@@ -1446,6 +1453,110 @@ class ReviewFlowTests(unittest.TestCase):
             "CodeRabbit 的已关闭 PR 审核失败评论",
             "\n".join(fake.issue_comments),
         )
+
+    def test_post_merge_coderabbit_in_progress_placeholder_is_filtered(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+        fake.bot_issue_comments = [
+            make_comment(
+                "coderabbitai[bot]",
+                CODERABBIT_REVIEW_IN_PROGRESS_BODY,
+                created_at="2026-12-23T00:00:00Z",
+                id=303,
+            )
+        ]
+        code, fake, deepseek = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (json.dumps(verdict_payload()), {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                "TRIGGER_BODY": CODERABBIT_REVIEW_IN_PROGRESS_BODY,
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_not_called()
+        self.assertEqual(fake.merge_requests, [])
+        self.assertEqual(fake.issue_comments, [])
+
+    def test_post_merge_coderabbit_real_review_still_triggers_followup(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+        review_body = "CodeRabbit 最终评审：确认实现与文档一致，没有阻塞问题。"
+        fake.bot_issue_comments = [
+            make_comment("coderabbitai[bot]", review_body, id=304)
+        ]
+        content = json.dumps(verdict_payload(reply="已核实 CodeRabbit 最终评审。"))
+        code, fake, deepseek = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "edited",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                "TRIGGER_BODY": review_body,
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        self.assertEqual(len(fake.issue_comments), 1)
+        self.assertIn("AI 合并后跟进回复", fake.issue_comments[0])
+
+    def test_post_merge_coderabbit_in_progress_does_not_interrupt(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+
+        def side_effect(_api_key, _messages):
+            fake.bot_issue_comments.append(
+                make_comment(
+                    "coderabbitai[bot]",
+                    CODERABBIT_REVIEW_IN_PROGRESS_BODY,
+                    created_at="2026-12-23T00:00:01Z",
+                    id=305,
+                )
+            )
+            return json.dumps(verdict_payload()), {}, "stop"
+
+        code, fake, deepseek = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            None,
+            fake=fake,
+            side_effect=side_effect,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "合并后的追问",
+                "TRIGGER_ASSOCIATION": "OWNER",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 1)
+        self.assertEqual(len(fake.issue_comments), 1)
+        self.assertIn("AI 合并后跟进回复", fake.issue_comments[0])
 
     def test_trusted_human_comment_triggers_review_with_trigger_comment(self):
         content = json.dumps(verdict_payload())
@@ -3717,10 +3828,47 @@ class PreflightTests(unittest.TestCase):
                 base_env,
                 RUN_EVENT="pull_request_review",
             ),
+            dict(
+                base_env,
+                TRIGGER_BODY=CODERABBIT_REVIEW_IN_PROGRESS_BODY,
+            ),
         ]
         for env in allowed_cases:
             with self.subTest(env=env):
                 allowed, _reason = ai_review.preflight_trigger_allowed(env)
+                self.assertTrue(allowed)
+
+    def test_post_merge_filter_only_accepts_pure_coderabbit_in_progress_template(self):
+        env = {
+            "RUN_EVENT": "issue_comment",
+            "RUN_ACTION": "created",
+            "TRIGGER_AUTHOR": "coderabbitai[bot]",
+            "TRIGGER_BODY": CODERABBIT_REVIEW_IN_PROGRESS_BODY,
+        }
+        allowed, _reason, _mode = ai_review.classify_trigger(env)
+        self.assertTrue(allowed)
+        allowed, reason, mode = ai_review.classify_trigger(
+            env, post_merge=True
+        )
+        self.assertFalse(allowed)
+        self.assertIn("进行中占位", reason)
+        self.assertEqual(mode, "comment")
+
+        allowed_cases = [
+            dict(
+                env,
+                TRIGGER_BODY=(
+                    CODERABBIT_REVIEW_IN_PROGRESS_BODY
+                    + "\nCodeRabbit 最终评审：发现一个真实问题。\n"
+                ),
+            ),
+            dict(env, TRIGGER_AUTHOR="zhubowen-bot"),
+        ]
+        for case in allowed_cases:
+            with self.subTest(env=case):
+                allowed, _reason, _mode = ai_review.classify_trigger(
+                    case, post_merge=True
+                )
                 self.assertTrue(allowed)
 
     def test_preflight_filters_events_before_review_concurrency(self):
