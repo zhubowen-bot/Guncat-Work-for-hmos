@@ -60,6 +60,17 @@ def tearDownModule() -> None:
 
 REPO = "zhubowen-bot/Guncat-Work-for-hmos"
 SHA = "1111111111111111111111111111111111111111"
+CODERABBIT_CLOSED_PR_FAILURE_BODY = (
+    "<!-- coderabbit-ai-generated:v1 -->\n\n"
+    "<!-- This is an auto-generated comment: failure by coderabbit.ai -->\n\n"
+    "> [!CAUTION]\n"
+    "> ## Review failed\n"
+    "> \n"
+    "> <!-- failure_reason_start -->\n"
+    "> The pull request is closed.\n"
+    "> <!-- failure_reason_end -->\n\n"
+    "<!-- end of auto-generated comment: failure by coderabbit.ai -->\n"
+)
 
 
 def make_pr(**overrides):
@@ -1327,6 +1338,70 @@ class ReviewFlowTests(unittest.TestCase):
                 deepseek.assert_not_called()
                 self.assertEqual(fake.merge_requests, [])
                 self.assertEqual(fake.issue_comments, [])
+
+    def test_coderabbit_closed_pr_failure_event_does_not_call_model_or_reply(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+        fake.bot_issue_comments = [
+            make_comment(
+                "coderabbitai[bot]",
+                CODERABBIT_CLOSED_PR_FAILURE_BODY,
+                created_at="2026-12-23T00:00:00Z",
+                updated_at="2026-12-23T00:00:01Z",
+                id=301,
+            )
+        ]
+        code, fake, deepseek = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (json.dumps(verdict_payload()), {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "edited",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                "TRIGGER_BODY": CODERABBIT_CLOSED_PR_FAILURE_BODY,
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_not_called()
+        self.assertEqual(fake.merge_requests, [])
+        self.assertEqual(fake.issue_comments, [])
+
+    def test_coderabbit_closed_pr_failure_during_review_does_not_interrupt(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+
+        def side_effect(_api_key, _messages):
+            fake.bot_issue_comments.append(
+                make_comment(
+                    "coderabbitai[bot]",
+                    CODERABBIT_CLOSED_PR_FAILURE_BODY,
+                    created_at="2026-12-23T00:00:01Z",
+                    id=302,
+                )
+            )
+            return json.dumps(verdict_payload()), {}, "stop"
+
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            None,
+            fake=fake,
+            side_effect=side_effect,
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 1)
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertNotIn(
+            "CodeRabbit 的已关闭 PR 审核失败评论",
+            "\n".join(fake.issue_comments),
+        )
 
     def test_trusted_human_comment_triggers_review_with_trigger_comment(self):
         content = json.dumps(verdict_payload())
@@ -3331,6 +3406,48 @@ class DocsCheckInjectionGuardTests(unittest.TestCase):
 
 
 class PreflightTests(unittest.TestCase):
+    def test_preflight_filters_only_coderabbit_closed_pr_failure_template(self):
+        base_env = {
+            "RUN_EVENT": "issue_comment",
+            "RUN_ACTION": "created",
+            "TRIGGER_AUTHOR": "coderabbitai[bot]",
+            "TRIGGER_BODY": CODERABBIT_CLOSED_PR_FAILURE_BODY,
+        }
+        for action in ("created", "edited"):
+            with self.subTest(action=action):
+                allowed, reason = ai_review.preflight_trigger_allowed(
+                    dict(base_env, RUN_ACTION=action)
+                )
+                self.assertFalse(allowed)
+                self.assertIn("CodeRabbit", reason)
+                self.assertIn("已关闭 PR", reason)
+
+        allowed_cases = [
+            dict(
+                base_env,
+                TRIGGER_AUTHOR="zhubowen-bot",
+            ),
+            dict(
+                base_env,
+                TRIGGER_BODY="CodeRabbit：建议确认文档，The pull request is closed.",
+            ),
+            dict(
+                base_env,
+                TRIGGER_BODY=CODERABBIT_CLOSED_PR_FAILURE_BODY.replace(
+                    "The pull request is closed.",
+                    "The pull request is too large.",
+                ),
+            ),
+            dict(
+                base_env,
+                RUN_EVENT="pull_request_review",
+            ),
+        ]
+        for env in allowed_cases:
+            with self.subTest(env=env):
+                allowed, _reason = ai_review.preflight_trigger_allowed(env)
+                self.assertTrue(allowed)
+
     def test_preflight_filters_events_before_review_concurrency(self):
         checked_body = (
             "<!-- guncat-ai-review -->\n- [x] " + ai_review.MANUAL_RERUN_ITEM
