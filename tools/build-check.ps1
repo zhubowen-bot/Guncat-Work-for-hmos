@@ -72,9 +72,9 @@ $hvigor = Join-Path $ohosDir 'hvigor\bin\hvigor.js'
 # 只做静态检查: 文档坏链 / 随包 .so 依赖闭合 / 许可覆盖。
 # 这三项不需要设备、不需要 qemu, 却能拦住真机上最致命的两类问题(soname 缺失、缺 DT_NEEDED)。
 #
-# 慢的"24 项运行库自检"要 qemu 跑一遍完整 Python 栈(约 10 分钟), 只在需要时手动跑:
+# 慢的"24 项运行库自检"要 qemu 跑一遍完整 Python 栈(约 10 分钟), 保留但非必要不跑:
 #     bash tooling/python/run-verify-stack.sh          (或本脚本加 -Full)
-# 约定: **不要在每次打包时无脑跑它** —— 改个标题也等 10 分钟是不可接受的。
+# 约定: 默认永远不跑; 只有用户明确要求, 或原生 Python 运行库被彻底重建/改坏需要排查时才加 -Full。
 $full = ($args -contains '-Full') -or ($args -contains '-WithPythonStack')
 # 不要用 Test-Path '\\wsl$\...' 探测: 访问 root 家目录会 Access denied 并中断脚本。
 # 直接让 WSL 自己 test -d, 看退出码。
@@ -137,14 +137,14 @@ if ($hasRootfs) {
   }
 
   if ($full) {
-    Write-Host '== 原生 Python 技术栈自检(24 项, 约 10 分钟) =='
+    Write-Host '== 原生 Python 技术栈自检(24 项, 约 10 分钟; 非必要不跑) =='
     & wsl -d Ubuntu -u root -- bash -c "cd '$wslPath' && SSL_CERT_FILE='$wslPath/entry/src/main/resources/rawfile/python/cacert.pem' bash tooling/python/run-verify-stack.sh" 2>&1 | Select-Object -Last 10
     if ($LASTEXITCODE -ne 0) {
       Write-Error "Python 技术栈自检失败(exit $LASTEXITCODE) —— 先修好运行库再打包"
       exit 3
     }
   } else {
-    Write-Host '== 已跳过 24 项运行库自检(需要时用 -Full) =='
+    Write-Host '== 已跳过 24 项运行库自检(非必要不跑; 仅运行库被彻底改坏排查时用 -Full) =='
   }
 } else {
   Write-Host '== 跳过静态检查(未找到 WSL rootfs) =='

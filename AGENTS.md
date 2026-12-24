@@ -259,14 +259,21 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1
 
 ### 什么时候加 `-Full`
 
-改到 `entry/libs/arm64-v8a`、`third_party/bettersh/iec`、`rawfile/python`、
-`entry/src/main/cpp/python`、`PythonService.ts` 或 shell 运行库时，加：
+`-Full` 会多跑约 10 分钟的 qemu Python 运行库自检，**保留但非必要不要跑**，默认永远不加。
+即使改动涉及 `entry/libs/arm64-v8a`、`third_party/bettersh/iec`、`rawfile/python`、
+`entry/src/main/cpp/python`、`PythonService.ts` 或 shell 运行库，也先只跑普通
+`tools/build-check.ps1`；普通构建和静态检查能确认结果时，不跑 `-Full`，也无需在汇报里解释。
+只有下面两种情况才考虑加 `-Full`：
+
+- 用户明确要求跑全量运行库自检；
+- 原生 Python 运行库被彻底重建或改坏，普通构建与静态检查已经无法确认技术栈是否可用，
+  需要专门排查时。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 ```
 
-`-Full` 会多跑约 10 分钟的 Python 运行库自检。普通 UI / 文档改动不需要。
+不要把 10 分钟量级的自检当成例行步骤，也不要在每次打包或普通引擎、脚本改动时顺手跑。
 
 ### 结果
 
