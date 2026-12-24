@@ -293,9 +293,10 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   完成时若 CodeQL 仍在运行会短暂等待（可用仓库变量 `CODEQL_WAIT_TIMEOUT_SECONDS` /
   `CODEQL_POLL_INTERVAL_SECONDS` 调整），CodeQL 单独完成时更新同一条评论；PR 分析同时兼容
   head 与 merge ref 以及 head / merge commit SHA，CodeQL-only 评论重跑成功会刷新标题与
-  运行链接，进行中或失败只展示部分结果而不报完成，开放告警分页读取并在截断时提示，查找评论
-  失败或超页时不会误建重复评论，等待后及更新前会复查 PR head；非 PR / fork 运行不等待或
-  查询 CodeQL，只写 step summary。
+  运行链接，进行中、失败或运行记录 / 状态 / 结论不完整时只展示部分结果而不报完成，非完成
+  状态下结果为 0 也不会写成「未发现告警」，开放告警分页读取并在截断时提示，查找评论失败或
+  超页时不会误建重复评论，等待后及更新前会复查 PR head；非 PR / fork 运行不等待或查询
+  CodeQL，只写 step summary。
 - **本地 HAP 构建**：云端 runner 没有 DevEco Studio / HarmonyOS SDK。只有改到应用底层代码
   （ArkTS 实质逻辑、原生层、随包库、Python 运行库、构建配置等）时，AI 才要求本地 HAP 构建
   证明：在 PR 描述或提交信息里注明已运行 `pwsh -File tools/build-check.ps1` 且
