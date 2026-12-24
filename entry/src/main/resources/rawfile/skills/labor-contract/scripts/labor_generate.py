@@ -11,7 +11,7 @@
 输出：
   <out-dir>/<name>.md    策略判断卡 + 完整合同正文 + 已重点处理事项 + 待补充字段清单
   <out-dir>/<name>.docx  仅合同正文（标题、主体信息、条款、签署区），关键条款标题与待填占位符高亮
-  <out-dir>/<name>_meta.json  生成参数、策略判断与占位符清单（便于复现/复核）
+  <out-dir>/<name>_meta.json  非敏感生成参数、策略判断与条款统计（便于复核；不含当事人/薪资/日期原文）
 
 边界：仅生成中国大陆标准劳动合同；不编造主体、证件、日期、工资等事实，缺失值统一用占位符；不生成劳务/实习/外包/返聘协议；不含股权激励计划、专项培训协议、竞业限制协议正文（以另行签署协议承接，竞业限制基础条款可选用）。
 """
@@ -739,7 +739,11 @@ def cmd_generate(args: argparse.Namespace) -> int:
     md_path.write_text(md, encoding="utf-8")
     meta_out = out_dir / (safe + "_meta.json")
     # 元数据只留合同字段与策略卡；不再重复写原始命令行 args（避免敏感字段二次落盘，也减少泄漏面）。
-    meta_out.write_text(json.dumps({"meta": meta, "strategy": strategy_card(meta)}, ensure_ascii=False, indent=2), encoding="utf-8")
+    # _meta.json 只写非敏感结构字段与策略卡；当事人、证件号、薪资、日期原文只进入合同 Markdown/DOCX 交付物，不二次落到元数据。
+    meta_public = {k: meta[k] for k in ("term", "term_label", "position", "position_label", "years",
+                                      "trial_months", "noncompete", "work_hours", "region", "payday",
+                                      "article_count")}
+    meta_out.write_text(json.dumps({"meta": meta_public, "strategy": strategy_card(meta)}, ensure_ascii=False, indent=2), encoding="utf-8")
     lines = ["劳动合同已生成（%s / %s）：%d 条条款，试用期 %d 个月，竞业限制：%s。" % (meta["term_label"], meta["position_label"], meta["article_count"], meta["trial_months"], "含" if meta["noncompete"] else "不含")]
     for w in warnings:
         lines.append("提示：" + w)
