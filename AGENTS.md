@@ -223,7 +223,7 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 ### 推送后协作规范
 
 1. 推送即评论:每次commit+push后立即PR评论(gh pr comment <n> --body "..."或POST /repos/{repo}/issues/{n}/comments),含改动/commit SHA/本地验证/本轮处理的既有Bot意见(已修/不修+理由);不等CI/Bot复审,每次推送必发(改动小亦发);中文,勿仅写"已修复"等不可核对内容.
-2. 评审线程:每轮协作开始及push后,列全部开放PR(gh pr list --state open或GET /repos/{repo}/pulls?state=open),拉评审/普通评论/分页行内review comments,用GraphQL reviewThreads找isResolved:false线程.默认只处理本次PR(本会话创建/推送/续改):原分支修复->push->线程回复->resolveReviewThread标resolved;不修/误报写明理由再resolve;勿留unsolved.其他开放PR未解决线程默认不动,但须向用户指出其概况(编号/标题/未解决线程),用交互工具(message_user/AskUserQuestion等)问是否处理全部开放PR未解决评审(含修代码与推送);未同意不动;同意则按同流程修复/推送/回复/resolve.每轮开始首次检查记录全部开放PR编号/head SHA快照供规则5.勿sleep/轮询等CI/Bot复审:只处理已有意见,新意见留后续提交/会话.
+2. 评审线程:每轮协作开始及push后,列全部开放PR(gh pr list --state open或GET /repos/{repo}/pulls?state=open),拉评审/普通评论/分页行内review comments,用GraphQL reviewThreads找isResolved:false线程.默认只处理本次PR(本会话创建/推送/续改):原分支修复->push->线程回复->resolveReviewThread标resolved;不修/误报写明理由再resolve;勿留unsolved.其他开放PR未解决线程默认不动,但须向用户指出其概况(编号/标题/未解决线程),用交互工具(message_user/AskUserQuestion等)问是否处理全部开放PR未解决评审(含修代码与推送);未同意不动;同意则按同流程修复/推送/回复/resolve.无交互工具时勿仅在普通回复中询问后自行处理,须在收尾汇报列出这些PR的编号/标题/head SHA/未解决线程概况并跳过,留后续有交互会话确认.每轮开始首次检查记录全部开放PR编号/head SHA快照供规则5.勿sleep/轮询等CI/Bot复审:只处理已有意见,新意见留后续提交/会话.
 3. 单向同步上游:PR期间目标分支有新提交,只在该任务分支git fetch <目标远端> && git rebase <目标远端>/main(本仓库origin,fork upstream;必要时git push --force-with-lease);严禁反向PR把main合进功能分支.
 4. PR合并后:及时同步本地目标main(§1),主目录git worktree remove清理对应worktree.
 5. 收尾前询问并代为合并"已就绪"历史PR:每轮收尾(本会话改动/推送/规则2检查后),非本会话开放PR全满足下列条件时,用交互工具(message_user/AskUserQuestion等,勿只在回复提)列编号/标题/head SHA/检查与线程摘要问是否合并;仅从会话开始规则2快照筛选:
@@ -340,9 +340,9 @@ chore(release): 同步 7.3.0 版本号与发布说明
 - [ ] 已按§1开工(同步main/查重/worktree);行为已实现,相关测试/检查通过.
 - [ ] 受影响文档已同步,docs-check无坏链(纯文档可跳过);用户可见变化入CHANGELOG,未自行升版本.
 - [ ] 已按§6判定并执行构建(需构建时BUILD SUCCESSFUL);只提交相关文件,提交信息合规.
-- [ ] 已按§7交付:main与分支工作区干净,分支已推送,PR open且head SHA=本地提交(用户明确只本地提交/不要PR除外),PR下已发本次提交说明评论.
-- [ ] 本次PR未解决评审线程已处理;其他开放PR有未解决线程已按§7向用户指出并询问.
-- [ ] 汇报含提交哈希/PR链接与评论/构建结果/版本号状态/未验证项.
+- [ ] 已按§7交付:用户明确只本地提交/不要PR等例外时,按例外范围跳过推送/PR/PR评论;其余情况main与分支工作区干净,分支已推送,PR open且head SHA=本地提交,PR下已发本次提交说明评论.
+- [ ] 本次PR未解决评审线程已处理(用户明确不建PR时不适用);其他开放PR有未解决线程时已按§7向用户指出并在有交互工具时询问,无交互工具时列入收尾汇报并留后续有交互会话确认.
+- [ ] 汇报含提交哈希/构建结果/版本号状态/未验证项;存在PR时另含PR链接与评论.
 
 ## 12. 上下文预算(不可擅动)
 
