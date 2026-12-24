@@ -24,7 +24,7 @@ struct SettingsPage {
   // 聊天页注入的 ViewModel(与聊天页共享, 保存后立即生效)
   private vm: ChatViewModel | null = null;
 
-  // 当前页面: root / model / advanced / search / multimodal / reading / terminal
+  // 当前页面: root / model / advanced / search / multimodal / reading / aigc / terminal
   @State private view: string = 'root';
 
   // 自动保存: 修改后防抖落盘, 不阻塞输入; 切方案/离开页面前强制排队一次
@@ -330,6 +330,8 @@ struct SettingsPage {
         this.buildMultimodalView()
       } else if (this.view === 'reading') {
         this.buildReadingView()
+      } else if (this.view === 'aigc') {
+        this.buildAigcMarkView()
       } else if (this.view === 'terminal') {
         this.buildTerminalView()
       } else if (this.view === 'tools') {
@@ -542,7 +544,10 @@ struct SettingsPage {
               .strokeWidth(0.5)
               .color($r('app.color.divider'))
               .margin({ left: 56 })
-            this.buildAigcMarkRow()
+            this.buildOptionRow($r('sys.symbol.wand_and_stars'), 'AI生成标识',
+              this.aigcSummary(), (): void => {
+                this.view = 'aigc';
+              })
             Divider()
               .strokeWidth(0.5)
               .color($r('app.color.divider'))
@@ -581,49 +586,6 @@ struct SettingsPage {
       .width('100%')
       .padding({ left: 4 })
       .margin({ top: 12, bottom: 8 })
-  }
-
-  // 设置首页「系统 → AI生成标识」开关行(默认关闭)
-  @Builder
-  private buildAigcMarkRow() {
-    Row() {
-      Stack() {
-        SymbolGlyph($r('sys.symbol.wand_and_stars'))
-          .fontSize(23)
-          .fontColor([$r('app.color.brand')])
-      }
-      .width(28)
-      .height(40)
-      .backgroundColor(Color.Transparent)
-
-      Column() {
-        Text('AI生成标识')
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .width('100%')
-        Text(this.aigcMarkEnabled ?
-          '已开启：界面、复制文本与生成的图片、文档等带 AI 生成标识' :
-          '已关闭：界面不显示提示，生成的图片、文档等不带 AI 生成标识')
-          .fontSize(11)
-          .fontColor($r('app.color.text_secondary'))
-          .width('100%')
-          .lineHeight(17)
-          .margin({ top: 4 })
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      .margin({ left: 14 })
-
-      Toggle({ type: ToggleType.Switch, isOn: this.aigcMarkEnabled })
-        .selectedColor($r('app.color.brand'))
-        .onChange((enabled: boolean) => {
-          this.toggleAigcMark(enabled);
-        })
-    }
-    .width('100%')
-    .padding({ left: 14, right: 16, top: 14, bottom: 14 })
-    .alignItems(VerticalAlign.Center)
   }
 
   @Builder
@@ -1831,6 +1793,91 @@ struct SettingsPage {
     .edgeEffect(EdgeEffect.Spring)
   }
 
+  // ===== AI生成标识 =====
+  // 首页只显示入口与开启状态; 开关和说明放在子页, 与朗读等设置保持一致。
+  @Builder
+  private buildAigcMarkView() {
+    Scroll() {
+      Column() {
+        this.buildSectionLabel('标识设置')
+        Column() {
+          Row() {
+            Stack() {
+              SymbolGlyph($r('sys.symbol.wand_and_stars'))
+                .fontSize(23)
+                .fontColor([$r('app.color.brand')])
+            }
+            .width(28)
+            .height(40)
+            .backgroundColor(Color.Transparent)
+
+            Column() {
+              Text('AI生成标识')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('app.color.text_primary'))
+                .width('100%')
+              Text(this.aigcSummary())
+                .fontSize(11)
+                .fontColor($r('app.color.text_secondary'))
+                .width('100%')
+                .lineHeight(17)
+                .margin({ top: 4 })
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+            .margin({ left: 14 })
+
+            Toggle({ type: ToggleType.Switch, isOn: this.aigcMarkEnabled })
+              .selectedColor($r('app.color.brand'))
+              .onChange((enabled: boolean) => {
+                this.toggleAigcMark(enabled);
+              })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .backgroundColor($r('app.color.surface'))
+        .borderRadius(22)
+        .border({ width: 1, color: $r('app.color.divider') })
+
+        Column() {
+          Row() {
+            SymbolGlyph($r('sys.symbol.info_circle'))
+              .fontSize(16)
+              .fontColor([$r('app.color.brand')])
+            Text(this.aigcMarkEnabled ?
+              '界面、复制文本与生成的图片、文档等会带 AI 生成标识；仅影响之后新生成、复制或导出的内容，不追溯修改已有文件。' :
+              '界面不显示提示，复制文本与生成的图片、文档等不带 AI 生成标识；开启后仅对之后新生成、复制或导出的内容生效，不追溯修改已有文件。')
+              .fontSize(12)
+              .fontColor($r('app.color.text_secondary'))
+              .layoutWeight(1)
+              .lineHeight(18)
+              .margin({ left: 8 })
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+        }
+        .width('100%')
+        .padding(14)
+        .backgroundColor($r('app.color.surface'))
+        .borderRadius(18)
+        .border({ width: 1, color: $r('app.color.divider') })
+        .margin({ top: 10 })
+      }
+      .width('100%')
+      .constraintSize({ maxWidth: 720 })
+      .padding({ left: 16, right: 16, bottom: 24 })
+    }
+    .layoutWeight(1)
+    .width('100%')
+    .align(Alignment.Top)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+  }
+
   // ===== 终端环境(只读) =====
   @Builder
   private buildTerminalView() {
@@ -2245,6 +2292,9 @@ struct SettingsPage {
     if (this.view === 'personal') {
       return '个性化指令';
     }
+    if (this.view === 'aigc') {
+      return 'AI生成标识';
+    }
     return '设置';
   }
 
@@ -2444,6 +2494,10 @@ struct SettingsPage {
 
   private readingSummary(): string {
     return this.autoReadEnabled ? '自动朗读已开启' : '自动朗读已关闭';
+  }
+
+  private aigcSummary(): string {
+    return this.aigcMarkEnabled ? '已开启' : '已关闭';
   }
 
   // 检查更新: 已安装 AppTest 时用 Deep Linking 直达公开测试页;

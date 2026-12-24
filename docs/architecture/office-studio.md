@@ -87,7 +87,7 @@ openpyxl 3.1.5、XlsxWriter 3.3.0、Pillow 11、lxml 5.3、numpy 2.1.3、matplot
   Pillow（设备 11 / 主机 13）、lxml、numpy（motion；主机无 numpy 时有 Pillow-only 回退）、
   `guncat_fonts`。不依赖浏览器、LibreOffice、ffmpeg、网络或 pip。
 - 本地包同步后请确认 `python3 tooling/python/sync-local-pkgs.py --check` 通过。
-- **AI 生成标识开关**：设置 →「系统」→「AI生成标识」默认关闭（升级后也保持关闭）。ArkTS 侧
+- **AI 生成标识开关**：设置 →「系统」→「AI生成标识」子页内的开关默认关闭（升级后也保持关闭）。ArkTS 侧
   `AigcMark` 静态开关控制界面角标、复制/分享/导出副本、旧版 `write_*` 构建器与 SVG/PNG 预览；
   `ChatViewModel` 在恢复与切换设置时通过 `PythonService.writeAigcMarkConfig` 把同一取值写入
   `filesDir/python/aigc_mark.conf`，shell 还同时注入 `GUNCAT_AIGC_MARK`。`guncat_office.core.aigc_enabled()`
