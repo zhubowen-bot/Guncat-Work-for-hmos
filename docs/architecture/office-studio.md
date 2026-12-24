@@ -28,7 +28,7 @@ openpyxl 3.1.5、XlsxWriter 3.3.0、Pillow 11、lxml 5.3、numpy 2.1.3、matplot
         │
         ▼
  技能（rawfile/skills/{ppt,docx,xlsx}/SKILL.md + reference/*.md）   ← 工作流、设计/动效/文体规则
-        │  load_skill(name) 只取 SKILL.md（每份 ≤12000 字符，可完整送达）
+        │  load_skill(id) 取 SKILL.md + 资源索引（独立预算：单文件 32,000 / 结果 36,000 字符，可完整送达）
         ▼
  模型通过 write_file 写构建脚本 + 素材；run_python / shell python3 执行
         │
@@ -65,7 +65,7 @@ openpyxl 3.1.5、XlsxWriter 3.3.0、Pillow 11、lxml 5.3、numpy 2.1.3、matplot
 ## 3. 技能与加载
 
 - 三个办公技能在 `rawfile/skills/{ppt,docx,xlsx}/` 平铺为普通 Agent Skill：`SKILL.md` 的 frontmatter 里用 `metadata.guncat.resources` 登记全部 `reference/*.md`，经 `python3 tooling/skills.py build` 生成 `SkillCatalog.ts`；无需再手改 `WorkSkillService` 注册表。
-- `load_skill(id)` 返回 `SKILL.md` + 资源索引；`load_skill(id, file)` 按需读 reference。每份文件建议 ≤20,000 字符；技能正文/资源走独立预算（`WORK_SKILL_MAX_CHARS = 24,000`、`WORK_SKILL_RESULT_MAX_CHARS = 30,000`），不再在 12k 处被通用工具截断。旧的 `loadBundle` 一次性全量返回已移除。
+- `load_skill(id)` 返回 `SKILL.md` + 资源索引；`load_skill(id, file)` 按需读 reference。每份文件建议 ≤20,000 字符；技能正文/资源走独立预算（`WORK_SKILL_MAX_CHARS = 32,000`、`WORK_SKILL_RESULT_MAX_CHARS = 36,000`，主循环与子代理统一），不再在 12k 处被通用工具截断。旧的 `loadBundle` 一次性全量返回已移除。
 - 若后续给办公技能增加脚本/模板，放进 `scripts/` 或 `assets/` 并在 `resources` 登记；运行时先 `extract_skill_assets(id)` 释放到 `.skills/<id>/`。当前三支的正式路径仍是 `run_python`/`shell` + `guncat_office`。
 - 三个 SKILL.md 都把 `run_python` / `shell python3` + `guncat_office` 定为正式交付路径，
   要求先看预览、读 QA、再 `select_artifacts`；并声明 `write_*` 旧工具仅为草稿/兼容。

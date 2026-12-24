@@ -333,8 +333,7 @@ def md_catalog(entries: list[dict]) -> str:
             desc = e["description"].replace("|", "\\|")
             lines.append(f"| [`{e['id']}`]({link}) | {e['name']} | {desc} | {res} | {e['chars']} |")
         lines.append("")
-    lines.append("")
-    return "\n".join(lines)
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def print_issues(issues: list[Issue], as_json: bool = False):

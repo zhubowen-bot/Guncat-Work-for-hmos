@@ -137,7 +137,7 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 正式 PPT / Word / Excel 由技能 + Python 构建脚本 + 随包 `guncat_office` 生成，不再要求模型填旧版 JSON DSL：
 
 - **架构、打包、验证**：[Office Studio v4 架构](office-studio.md)。源码在 `tooling/python/local-pkgs/guncat_office/`，随包进 `rawfile/python/site-packages.zip`（`tooling/python/sync-local-pkgs.py` 幂等同步；`vendor-pure.sh` 重新 vendor 时也会带上）；`Constants.WORK_PY_RUNTIME_REV` 已递增触发旧安装重新释放。
-- **技能**：`rawfile/skills/{ppt,docx,xlsx}/SKILL.md` + `reference/*.md`（按需加载）。`load_skill(name)` 只返回 SKILL.md；`load_skill(name, file)` 读指定 reference；旧版一次性全量 `loadBundle` 已移除。每份文件控制在 12000 字符内，确保在工具结果截断前完整送达。
+- **技能**：`rawfile/skills/{ppt,docx,xlsx}/SKILL.md` + `reference/*.md`（按需加载）。`load_skill(id)` 返回 `SKILL.md` + 资源索引；`load_skill(id, file)` 读白名单内的指定 reference；旧版一次性全量 `loadBundle` 已移除。技能走独立预算：单文件 `WORK_SKILL_MAX_CHARS=32,000`、结果 `WORK_SKILL_RESULT_MAX_CHARS=36,000`（主循环与子代理一致），不再按 12k 截断。
 - **正式工具链**：`load_skill` → `write_file` 写构建脚本/素材 → `run_python` / `shell` 执行 → `view_image` 看联系表/逐页预览 → 改脚本重跑 → `select_artifacts` 登记最终 .pptx/.docx/.xlsx。产物原生可编辑，不内嵌 deck.json/doc.json/workbook.json。
 - **动效**：PPT 由 `ppt_motion` 写原生 OOXML transition/timing（Morph + fallback、入场/强调/退场、过冲曲线、自动换片）；`motion.py` 生成程序化动态 GIF/纹理。Word/Excel 不做动画。
 - **AI 生成标识**：由设置 →「系统」→「AI生成标识」统一控制，默认关闭；关闭时 Office Studio 与旧版 `write_*` 构建器、SVG/PNG、界面角标、复制与导出均不写入任何显式或隐式标识，打开后才按既有方式写入（详见 [Office Studio 架构](office-studio.md)）。
@@ -362,7 +362,7 @@ metadata:
 - `list_skills`/系统目录：按类别分组，含触发语义与资源数量；不再列每个文件名，避免目录膨胀。
 - `load_skill(id)`：读取 `SKILL.md` 并附资源索引；`load_skill(id, file)` 只允许 `SKILL.md` 或 `metadata.guncat.resources` 登记的文本资源；二进制资源提示改用 `extract_skill_assets`。
 - `extract_skill_assets(name)`：把该技能 `resources` 全部文件幂等释放到工作区 `.skills/<id>/`（自动建目录、同名覆盖、只认 catalog 中存在的技能与文件）；脚本运行前先调用，不自动执行任何代码。
-- **长度预算（1M 上下文适配）**：`WORK_SKILL_MAX_CHARS = 24,000`（单文件读取上限）、`WORK_SKILL_RESULT_MAX_CHARS = 30,000`（`load_skill` 结果送回上限，`ChatViewModel.applyToolResult` 单独放行）；其余工具仍走 `WORK_RESULT_MAX_CHARS = 12,000` 与 spill。SKILL.md 正文建议 4–16k，references 单文件 ≤20k，大参考拆主题。
+- **长度预算（1M 上下文适配）**：`WORK_SKILL_MAX_CHARS = 32,000`（单文件读取上限）、`WORK_SKILL_RESULT_MAX_CHARS = 36,000`（`load_skill` 结果送回上限；`SkillRuntime.resultLimit` 统一供 `ChatViewModel.applyToolResult` 与 `SubagentService.capResult` 使用）；其余工具仍走 `WORK_RESULT_MAX_CHARS = 12,000` 与 spill。SKILL.md 正文建议 4–16k，references 单文件建议 ≤20k（个别品牌参考最长约 30k），大参考优先拆主题。
 - 技能使用口径：目录是"有专门工作流/脚本时值得先读"的增强，不是必须打卡的形式；命中时优先遵循技能里的硬约束、步骤与验收，未覆盖处用模型判断补齐并如实说明。
 
 ### 3.3.3 旧技能/旧工具的处置

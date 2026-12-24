@@ -57,7 +57,7 @@ export const SKILL_CATALOG: SkillCatalogEntry[] = [
   new SkillCatalogEntry(
     "content-rewriter",
     "内容改写与多平台分发",
-    "对已有母稿或素材做改写、扩写、缩写、风格迁移，或把同一份内容一次改写成公众号、小红书、微博、短视频、知乎等平台版本（一稿多发）。 用户说“换一种说法/扩写/压缩到 N 字/改成 XX 风格/一稿多发/多平台分发/跨平台改写/把这篇改成小红书版”时使用； 不用于无素材从零创作、翻译、纯排版、论文代写或实际发布排期。",
+    "对已有母稿或素材做改写、扩写、缩写、风格迁移，或把同一份内容一次改写成公众号、小红书、微博、短视频、知乎等平台版本（一稿多发）。 用户说“换一种说法/扩写/压缩到 N 字/改成 XX 风格/一稿多发/多平台分发/跨平台改写/把这篇改成小红书版”时使用； 若只是去 AI 味/可读性润色而不改长度或平台，优先 humanizer。不用于无素材从零创作、翻译、纯排版、论文代写或实际发布排期。",
     "writing",
     false,
     [
@@ -114,7 +114,7 @@ export const SKILL_CATALOG: SkillCatalogEntry[] = [
   new SkillCatalogEntry(
     "data-report",
     "数据分析报告（HTML）",
-    "当用户提供 xlsx/xlsm/csv/tsv 表格并要求出一份数据分析报告、看趋势、做 KPI/同环比/排名/构成/异常/归因，或“出份报告”“做个分析”时使用。 从表格体检、事实分析到生成离线可打开的自包含 HTML 报告（KPI、内联 SVG 图表、洞察、内联数据）；不用于编辑 Excel 本体、数据库 SQL 或 PDF/图片取数。",
+    "当用户明确要交付一份可离线打开的 HTML 数据分析报告（给老板/客户/团队看，含 KPI、内联 SVG 图表、洞察与数据表）时使用：输入 xlsx/xlsm/csv/tsv，先体检再做事实分析并渲染报告。 只需结论/经营复盘而不生成 HTML 报告时用 data-analysis；不用于编辑 Excel 本体、数据库 SQL 或 PDF/图片取数。",
     "data",
     false,
     [
@@ -246,7 +246,7 @@ export const SKILL_CATALOG: SkillCatalogEntry[] = [
   new SkillCatalogEntry(
     "docx",
     "Word 文档制作与编辑",
-    "制作/修改/美化 Word 文档(.docx)时加载：Office Studio v4，用 Python 文档 API（随包 guncat_office.docx）生成原生可编辑的高端 Word——主题排版、封面、目录域、分节页眉页脚、统计卡、三线表、图表、引语、提示框、图片题注、中文排版、近似预览与 QA。正式交付默认走此路径；write_docx/read_docx/edit_docx 仅为旧版 Doc JSON 基础工具。",
+    "制作/修改/美化 Word 文档(.docx)时加载：Office Studio v4，用 Python 文档 API（随包 guncat_office.docx）生成原生可编辑的高端 Word——主题排版、封面、目录域、分节页眉页脚、统计卡、三线表、图表、引语、提示框、图片题注、中文排版、近似预览与 QA。正式交付默认走此路径；write_docx/read_docx/edit_docx 仅为旧版 Doc JSON 基础工具。不用于党政公文（gongwen）或期刊/学位论文模板排版（journal-format）。",
     "office",
     true,
     [
@@ -350,7 +350,7 @@ export const SKILL_CATALOG: SkillCatalogEntry[] = [
   new SkillCatalogEntry(
     "humanizer",
     "去 AI 味与可读性改写",
-    "当用户说某段中英文文本“AI 味太重”“太像机器写的”，需要去 AI 痕迹、拟人化改写或可读性编辑， 或只想检测风险模式时使用。覆盖内容、语言、风格、结构与中文特有套路，改写套话和机械节奏， 保留事实、数字、术语与原意；不用于翻译、纯语法纠错或从零创作。",
+    "当用户说某段中英文文本“AI 味太重”“太像机器写的”，需要去 AI 痕迹、拟人化改写或可读性编辑， 或只想检测风险模式时使用。覆盖内容、语言、风格、结构与中文特有套路，改写套话和机械节奏， 保留事实、数字、术语与原意；若需求是扩写/缩写、换风格或跨平台适配，用 content-rewriter。不用于翻译、纯语法纠错或从零创作。",
     "writing",
     false,
     [
@@ -788,7 +788,7 @@ export const SKILL_CATALOG: SkillCatalogEntry[] = [
   new SkillCatalogEntry(
     "svg",
     "SVG 矢量绘图（生图）",
-    "需要生成图片时加载——图标、徽标、示意图、流程图、架构图、信息图、插画、装饰图形，或任务要求\"画图/生图/出图/配图\"而工作区没有现成素材。任何 write_svg 任务开始前先加载：SVG 绘制规范、预览迭代工作流、可直接套用的配方。",
+    "需要生成图片时加载——图标、徽标、示意图、流程图、架构图、信息图、插画、装饰图形，或任务要求\"画图/生图/出图/配图\"而工作区没有现成素材。加载后使用 SVG 绘制规范、预览迭代工作流与可直接套用的配方。",
     "design",
     true,
     [

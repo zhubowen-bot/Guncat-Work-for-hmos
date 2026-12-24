@@ -13,6 +13,7 @@ import { AbortSignal } from '../common/Types';
 import { Constants } from '../common/Constants';
 import { ToolRegistry } from '../common/ToolRegistry';
 import { SubagentIsolation } from '../common/SubagentIsolation';
+import { SkillRuntime } from '../common/SkillRuntime';
 
 export class SubagentService {
   // 工具执行器(由宿主 ChatViewModel 注入的 .ets 实现, 规避 TS→ArkTS 导入限制);
@@ -136,7 +137,9 @@ export class SubagentService {
       'schedule_create', 'schedule_delete', 'schedule_list',
       'goal_create', 'goal_update', 'todo_write', 'select_artifacts',
       // shell / run_python 能读写整个会话工作区, 子代理的产出目录隔离约束不住它们
-      Constants.WORK_SHELL_TOOL_NAME, Constants.WORK_PY_TOOL_NAME];
+      Constants.WORK_SHELL_TOOL_NAME, Constants.WORK_PY_TOOL_NAME,
+      // 子代理没有 shell/run_python，释放技能脚本无意义且会写到主工作区根，直接不提供
+      'extract_skill_assets'];
   }
 
   private static filteredToolDefs(): Record<string, Object>[] {
@@ -298,7 +301,8 @@ export class SubagentService {
   // 工具结果截断 + 溢出暂存(与主循环 applyToolResult 同策略, 简化为独立实现)
   private static capResult(context: common.UIAbilityContext, convId: string,
     output: string, toolName: string, execStart: number, existingSpill: string): string {
-    if (output.length <= Constants.WORK_RESULT_MAX_CHARS) {
+    let limit: number = SkillRuntime.resultLimit(toolName);
+    if (output.length <= limit) {
       return output;
     }
     // shell 工具已经落了完整输出时直接复用，别再存一份截断后的头段冒充全文。

@@ -31,6 +31,8 @@ import { WorkLoopPlanner, WorkLoopTurnInfo, WorkLoopStep } from './gen/WorkLoopP
 import { PluginManifestLoader } from './gen/PluginManifestLoader.ts';
 import { SkillDirectoryFormatter } from './gen/SkillDirectoryFormatter.ts';
 import { SKILL_CATALOG } from './gen/SkillCatalog.ts';
+import { SkillRuntime } from './gen/SkillRuntime.ts';
+import { TOOL_CATALOG, toolCatalogCount } from './gen/ToolCatalog.ts';
 import { RetryPolicy } from './gen/RetryPolicy.ts';
 import { HttpTimeouts } from './gen/HttpTimeouts.ts';
 import { HttpErrorClassifier } from './gen/HttpErrorClassifier.ts';
@@ -1339,6 +1341,58 @@ console.log('[SkillCatalog]');
   check('旧路由目录/嵌套 SKILL 不再存在',
     ['ROUTE_INDEX.md', 'academic-publishing', 'content-writing', 'legal-ip', 'ai-tooling', 'research-intelligence', 'data']
       .every((n) => !existsSync(join(skillsDir, n))));
+}
+
+// ===== SkillRuntime + ToolCatalog（运行时纯逻辑回归） =====
+console.log('[SkillRuntime / ToolCatalog]');
+
+{
+  const docx = SKILL_CATALOG.find((s) => s.id === 'docx');
+  const gongwen = SKILL_CATALOG.find((s) => s.id === 'gongwen');
+  const dataAnalysis = SKILL_CATALOG.find((s) => s.id === 'data-analysis');
+  check('SkillRuntime: id 归一/查找/未知返回 null',
+    SkillRuntime.normalizeId('  DOCX ') === 'docx' && SkillRuntime.findEntry(SKILL_CATALOG, 'DOCX').id === 'docx' &&
+    SkillRuntime.findEntry(SKILL_CATALOG, 'no-such-skill') === null);
+  check('SkillRuntime: 省略 file 默认 SKILL.md 且允许文本',
+    SkillRuntime.resolveFile(docx, '').target === 'SKILL.md' && SkillRuntime.resolveFile(docx, '').allowed &&
+    SkillRuntime.resolveFile(docx, '').binary === false);
+  check('SkillRuntime: 登记文本资源可读并带 desc；反斜杠归一',
+    SkillRuntime.resolveFile(docx, 'reference/studio-api.md').allowed &&
+    SkillRuntime.resolveFile(docx, 'reference/studio-api.md').binary === false &&
+    SkillRuntime.resolveFile(docx, 'reference/studio-api.md').desc.length > 0 &&
+    SkillRuntime.resolveFile(docx, 'reference\\studio-api.md').allowed);
+  check('SkillRuntime: 未登记文件/路径穿越被拒绝并给出可用清单',
+    !SkillRuntime.resolveFile(docx, 'reference/nope.md').allowed &&
+    SkillRuntime.resolveFile(docx, 'reference/nope.md').error.indexOf('可用文件') > 0 &&
+    !SkillRuntime.resolveFile(docx, '../README.md').allowed &&
+    !SkillRuntime.resolveFile(docx, 'SKILL.md/../x').allowed);
+  const bin = gongwen ? SkillRuntime.resolveFile(gongwen, 'assets/templates/official-document.docx') : null;
+  check('SkillRuntime: 二进制资源(如 docx 模板)标记 binary 并提示 extract',
+    bin !== null && bin.allowed && bin.binary === true);
+  check('SkillRuntime: 资源索引含文件清单与 extract 提示',
+    SkillRuntime.resourceIndexText(dataAnalysis).indexOf('scripts/analysis_toolkit.py') > 0 &&
+    SkillRuntime.resourceIndexText(dataAnalysis).indexOf('extract_skill_assets') > 0 &&
+    SkillRuntime.loadFooter(dataAnalysis, SkillRuntime.resolveFile(dataAnalysis, '')).indexOf('本技能随包资源') > 0 &&
+    SkillRuntime.loadFooter(dataAnalysis, SkillRuntime.resolveFile(dataAnalysis, 'scripts/analysis_toolkit.py')).indexOf('资源: scripts/analysis_toolkit.py') > 0);
+  check('SkillRuntime: 结果预算只对 load_skill 放行 36000，其余 12000',
+    SkillRuntime.resultLimit('load_skill') === Constants.WORK_SKILL_RESULT_MAX_CHARS &&
+    Constants.WORK_SKILL_RESULT_MAX_CHARS === 36000 && Constants.WORK_SKILL_MAX_CHARS === 32000 &&
+    SkillRuntime.resultLimit('shell') === Constants.WORK_RESULT_MAX_CHARS &&
+    SkillRuntime.resultLimit('list_skills') === Constants.WORK_RESULT_MAX_CHARS);
+  check('SkillRuntime: 释放目标仅接受安全相对路径',
+    SkillRuntime.extractRelPath('data-analysis', 'scripts/analysis_toolkit.py') === '.skills/data-analysis/scripts/analysis_toolkit.py' &&
+    SkillRuntime.extractRelPath('DATA-ANALYSIS', 'references/data-quality.md') === '.skills/data-analysis/references/data-quality.md' &&
+    SkillRuntime.extractRelPath('data-analysis', '../escape.py') === '' &&
+    SkillRuntime.extractRelPath('data-analysis', '/abs.py') === '' &&
+    SkillRuntime.extractRelPath('../bad', 'x.py') === '' &&
+    SkillRuntime.extractRelPath('bad/id', 'x.py') === '');
+  check('ToolCatalog: 49 项工具与目录一一对应、含 extract_skill_assets/select_artifacts',
+    toolCatalogCount() === 49 &&
+    TOOL_CATALOG.every((g) => g.tools.every((t) => t.name.length > 0 && t.summary.length > 0)) &&
+    TOOL_CATALOG.reduce((n, g) => n + g.tools.length, 0) === 49 &&
+    new Set(TOOL_CATALOG.flatMap((g) => g.tools.map((t) => t.name))).size === 49 &&
+    TOOL_CATALOG.flatMap((g) => g.tools.map((t) => t.name)).indexOf('extract_skill_assets') >= 0 &&
+    TOOL_CATALOG.flatMap((g) => g.tools.map((t) => t.name)).indexOf('select_artifacts') >= 0);
 }
 
 // ===== RetryPolicy =====
@@ -2824,6 +2878,9 @@ console.log('[组件库与提示词]');
     // run_python: 原生 CPython 解释器, 同样是工作模式的重活工具; 交互模式的轻计算仍用 run_js
     'shell', 'run_python'
   ];
+  const catalogNames = TOOL_CATALOG.flatMap((g) => g.tools.map((t) => t.name)).sort();
+  check('ToolCatalog 与工作模式 49 工具名单完全一致',
+    JSON.stringify(catalogNames) === JSON.stringify(allToolNames.slice().sort()));
   const allDefs = allToolNames.map((name) => ({ 'name': name }));
   const keptNames = ToolRegistry.filterInteractive(allDefs).map((d) => d['name']);
   check('交互模式工具面裁剪: 工作模式 49 个工具只下发 27 个',

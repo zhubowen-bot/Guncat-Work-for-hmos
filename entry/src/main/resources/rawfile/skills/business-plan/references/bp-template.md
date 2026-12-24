@@ -184,7 +184,7 @@
 
 ## 5. Word 交付（走 docx 技能）
 
-1. **加载并遵循 `docx` 技能**：`load_skill("docx")`，按 `reference/studio-api.md` 用 `guncat_office.Doc` 构建（用 `run_python`/`shell` 运行构建脚本）；不要用旧式 `write_docx` 或把 Markdown 直接改后缀。
+1. **加载并遵循 `docx` 技能**：`load_skill("docx")` + `load_skill("docx", "reference/studio-api.md")`，再用 `guncat_office.Doc` 构建（用 `run_python`/`shell` 运行构建脚本）；不要用旧式 `write_docx` 或把 Markdown 直接改后缀。
 2. **结构设计**：封面（项目名、副标题、融资阶段/金额、日期、保密声明）、目录、执行摘要、各章 H1/H2、原生表格（市场、竞品、单位经济、财务、资金用途、风险、里程碑）、必要的图表/统计卡/提示框、页眉页脚与页码、附录来源。视觉风格参考 docx 技能的文体/排版规范，避免默认蓝标题+灰表。
 3. **内容来源**：正文与表格由 BP Markdown/模型输出驱动；数字以 `plan_model.json` 为准；表格单位、表注、来源齐全；不丢免责声明与关键假设。
 4. **构建后验收**：回读 `docx_qa_report.md`（空文档/占位/空表/缺图/标题跳级/域缺失等阻断项清零）；看 `preview/contact-sheet.png` 与封面、目录、表格页、财务页、尾页；检查表格是否溢出/字体缺字/页眉页脚/页码域存在；目录域可能需在 Word/WPS 中更新，最终以真实打开为准；如实说明未验证项与字体替换风险。

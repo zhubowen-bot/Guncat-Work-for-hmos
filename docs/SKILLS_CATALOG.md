@@ -3,7 +3,7 @@
 > 本文件由 `python3 tooling/skills.py build` 从 `entry/src/main/resources/rawfile/skills/<id>/SKILL.md` 的 frontmatter 与资源清单生成，**不要手改**。
 > 架构与编写规范见 [Skills v2 架构](architecture/skills.md)；新增/修改技能后运行 `check --strict` 与 `build`。
 
-当前共 **47** 支技能、**386** 个随包资源，SKILL.md 正文合计 **456,990** 字符。
+当前共 **47** 支技能、**386** 个随包资源，SKILL.md 正文合计 **457,684** 字符。
 
 | 类别 | 数量 | 代表能力 |
 | --- | ---: | --- |
@@ -22,18 +22,18 @@
 
 | 技能 | 名称 | 触发语义 | 资源 | 正文字符 |
 | --- | --- | --- | ---: | ---: |
-| [`docx`](../entry/src/main/resources/rawfile/skills/docx/SKILL.md) | Word 文档制作与编辑 | 制作/修改/美化 Word 文档(.docx)时加载：Office Studio v4，用 Python 文档 API（随包 guncat_office.docx）生成原生可编辑的高端 Word——主题排版、封面、目录域、分节页眉页脚、统计卡、三线表、图表、引语、提示框、图片题注、中文排版、近似预览与 QA。正式交付默认走此路径；write_docx/read_docx/edit_docx 仅为旧版 Doc JSON 基础工具。 | 4 | 6482 |
+| [`docx`](../entry/src/main/resources/rawfile/skills/docx/SKILL.md) | Word 文档制作与编辑 | 制作/修改/美化 Word 文档(.docx)时加载：Office Studio v4，用 Python 文档 API（随包 guncat_office.docx）生成原生可编辑的高端 Word——主题排版、封面、目录域、分节页眉页脚、统计卡、三线表、图表、引语、提示框、图片题注、中文排版、近似预览与 QA。正式交付默认走此路径；write_docx/read_docx/edit_docx 仅为旧版 Doc JSON 基础工具。不用于党政公文（gongwen）或期刊/学位论文模板排版（journal-format）。 | 4 | 6712 |
 | [`gongwen`](../entry/src/main/resources/rawfile/skills/gongwen/SKILL.md) | 公文写作与格式审查 | 当用户要起草、改写、润色、校核中文党政机关公文或事务文书（通知、请示、报告、函、纪要、方案、讲话稿等）， 或要求按 GB/T 9704-2012 审查版式、套用模板生成或转换规范 DOCX 时使用。覆盖文种与行文方向判断、 模板优先套写、版式规范、格式审查与 DOCX 生成；不用于学术论文、纯文学写作或仅做视觉设计的排版。 | 15（脚本 6） | 12052 |
 | [`pdf`](../entry/src/main/resources/rawfile/skills/pdf/SKILL.md) | PDF 处理与生成 | 处理 PDF 时使用：读取/搜索/扫描件阅读、逐页提取校验，以及合并、拆分、抽取、旋转、水印、元数据、表单、Markdown 转 PDF。 读取优先内置解析与视觉；确定性加工用随包 pypdf/reportlab 脚本并校验；不用于绕过加密或伪造扫描件。 | 4（脚本 2） | 2891 |
-| [`ppt`](../entry/src/main/resources/rawfile/skills/ppt/SKILL.md) | PPT 制作与编辑 | 制作/修改/美化演示文稿(.pptx)时加载：Office Studio v4，用 Python 场景图 API（随包 guncat_office）生成原生可编辑、电影感的高端 PPT，支持自由构图、矢量图表/图标、原生动画、Morph、自动播放与动态 GIF；含预览与 QA 流程。正式交付默认走此路径；write_pptx/read_ppt/edit_ppt 仅为旧版 Deck JSON 基础工具。 | 4 | 7629 |
-| [`xlsx`](../entry/src/main/resources/rawfile/skills/xlsx/SKILL.md) | Excel 表格制作与编辑 | 制作/修改/美化 Excel 工作簿(.xlsx)时加载：Office Studio v4，用 Python 工作簿 API（随包 guncat_office.xlsx）生成原生可编辑、设计级 Excel——主题化标题/KPI 看板、原生图表、条件格式、数据验证、公式与缓存、财务模型、打印设置、近似预览与 QA。正式交付默认走此路径；write_xlsx/read_xlsx/edit_xlsx 仅为旧版 Workbook JSON 基础工具。 | 4 | 6995 |
+| [`ppt`](../entry/src/main/resources/rawfile/skills/ppt/SKILL.md) | PPT 制作与编辑 | 制作/修改/美化演示文稿(.pptx)时加载：Office Studio v4，用 Python 场景图 API（随包 guncat_office）生成原生可编辑、电影感的高端 PPT，支持自由构图、矢量图表/图标、原生动画、Morph、自动播放与动态 GIF；含预览与 QA 流程。正式交付默认走此路径；write_pptx/read_ppt/edit_ppt 仅为旧版 Deck JSON 基础工具。 | 4 | 7807 |
+| [`xlsx`](../entry/src/main/resources/rawfile/skills/xlsx/SKILL.md) | Excel 表格制作与编辑 | 制作/修改/美化 Excel 工作簿(.xlsx)时加载：Office Studio v4，用 Python 工作簿 API（随包 guncat_office.xlsx）生成原生可编辑、设计级 Excel——主题化标题/KPI 看板、原生图表、条件格式、数据验证、公式与缓存、财务模型、打印设置、近似预览与 QA。正式交付默认走此路径；write_xlsx/read_xlsx/edit_xlsx 仅为旧版 Workbook JSON 基础工具。 | 4 | 7182 |
 
 ## 数据与可视化（data）
 
 | 技能 | 名称 | 触发语义 | 资源 | 正文字符 |
 | --- | --- | --- | ---: | ---: |
 | [`data-analysis`](../entry/src/main/resources/rawfile/skills/data-analysis/SKILL.md) | 数据分析与经营复盘 | 当用户要分析 Excel/CSV/业务数据、核对口径与数据质量、定位指标异动原因，或做漏斗/留存/实验/财务勾稽/投放复盘时使用。 覆盖确定性计算、证据门禁、可复核结论与交付对账；不用于仅做格式美化、图表美化或单纯生成 HTML 报告。 | 14（脚本 8） | 11634 |
-| [`data-report`](../entry/src/main/resources/rawfile/skills/data-report/SKILL.md) | 数据分析报告（HTML） | 当用户提供 xlsx/xlsm/csv/tsv 表格并要求出一份数据分析报告、看趋势、做 KPI/同环比/排名/构成/异常/归因，或“出份报告”“做个分析”时使用。 从表格体检、事实分析到生成离线可打开的自包含 HTML 报告（KPI、内联 SVG 图表、洞察、内联数据）；不用于编辑 Excel 本体、数据库 SQL 或 PDF/图片取数。 | 10（脚本 4） | 12709 |
+| [`data-report`](../entry/src/main/resources/rawfile/skills/data-report/SKILL.md) | 数据分析报告（HTML） | 当用户明确要交付一份可离线打开的 HTML 数据分析报告（给老板/客户/团队看，含 KPI、内联 SVG 图表、洞察与数据表）时使用：输入 xlsx/xlsm/csv/tsv，先体检再做事实分析并渲染报告。 只需结论/经营复盘而不生成 HTML 报告时用 data-analysis；不用于编辑 Excel 本体、数据库 SQL 或 PDF/图片取数。 | 10（脚本 4） | 12714 |
 | [`scientific-visualization`](../entry/src/main/resources/rawfile/skills/scientific-visualization/SKILL.md) | 科研图表与出版级可视化 | 当用户要用 Matplotlib 绘制论文、报告或投稿用的出版级科学图表，或需要选图型、多面板排版、误差与缺失数据表达、色板与色盲可访问性检查、期刊尺寸与导出规划、图像元数据校验时使用。 覆盖 PNG/PDF/SVG/TIFF 导出、中文标签与可复现 provenance；不用于交互式网页图表、Excel 业务看板或数据报告排版。 | 17（脚本 8） | 13535 |
 
 ## 研究与情报（research）
@@ -74,8 +74,8 @@
 
 | 技能 | 名称 | 触发语义 | 资源 | 正文字符 |
 | --- | --- | --- | ---: | ---: |
-| [`content-rewriter`](../entry/src/main/resources/rawfile/skills/content-rewriter/SKILL.md) | 内容改写与多平台分发 | 对已有母稿或素材做改写、扩写、缩写、风格迁移，或把同一份内容一次改写成公众号、小红书、微博、短视频、知乎等平台版本（一稿多发）。 用户说“换一种说法/扩写/压缩到 N 字/改成 XX 风格/一稿多发/多平台分发/跨平台改写/把这篇改成小红书版”时使用； 不用于无素材从零创作、翻译、纯排版、论文代写或实际发布排期。 | 11（脚本 2） | 11255 |
-| [`humanizer`](../entry/src/main/resources/rawfile/skills/humanizer/SKILL.md) | 去 AI 味与可读性改写 | 当用户说某段中英文文本“AI 味太重”“太像机器写的”，需要去 AI 痕迹、拟人化改写或可读性编辑， 或只想检测风险模式时使用。覆盖内容、语言、风格、结构与中文特有套路，改写套话和机械节奏， 保留事实、数字、术语与原意；不用于翻译、纯语法纠错或从零创作。 | 4（脚本 1） | 7032 |
+| [`content-rewriter`](../entry/src/main/resources/rawfile/skills/content-rewriter/SKILL.md) | 内容改写与多平台分发 | 对已有母稿或素材做改写、扩写、缩写、风格迁移，或把同一份内容一次改写成公众号、小红书、微博、短视频、知乎等平台版本（一稿多发）。 用户说“换一种说法/扩写/压缩到 N 字/改成 XX 风格/一稿多发/多平台分发/跨平台改写/把这篇改成小红书版”时使用； 若只是去 AI 味/可读性润色而不改长度或平台，优先 humanizer。不用于无素材从零创作、翻译、纯排版、论文代写或实际发布排期。 | 11（脚本 2） | 11292 |
+| [`humanizer`](../entry/src/main/resources/rawfile/skills/humanizer/SKILL.md) | 去 AI 味与可读性改写 | 当用户说某段中英文文本“AI 味太重”“太像机器写的”，需要去 AI 痕迹、拟人化改写或可读性编辑， 或只想检测风险模式时使用。覆盖内容、语言、风格、结构与中文特有套路，改写套话和机械节奏， 保留事实、数字、术语与原意；若需求是扩写/缩写、换风格或跨平台适配，用 content-rewriter。不用于翻译、纯语法纠错或从零创作。 | 4（脚本 1） | 7071 |
 | [`khazix-writer`](../entry/src/main/resources/rawfile/skills/khazix-writer/SKILL.md) | 公众号长文写作（卡兹克风格） | 以“数字生命卡兹克”的长文方法论与文风写公众号级深度文章：选题 HKR 质检、调查实验/产品体验/现象解读/工具分享/方法论五类原型， 口语化节奏、扣主线、文化升维与四层自检。用户要按卡兹克风格写长文、写稿、续写或拿素材出稿时使用； 不用于小红书短帖、纯标题摘要，也不替用户编造亲历和情绪。 | 6（脚本 2） | 11582 |
 | [`marketing-plan`](../entry/src/main/resources/rawfile/skills/marketing-plan/SKILL.md) | 首席营销策划官 · 营销方案 | 首席营销策划官：把模糊的业务诉求转成可执行的营销策划方案，覆盖品牌认知、新品上市、内容种草、活动战役、增长转化、客户经营、渠道动销与整合营销。 用户要“营销方案/活动策划/新品上市方案/推广计划/整合营销/预算分配与效果预估”时使用；不用于单条文案、海报、Slogan、口播稿或营销素材合规审查。 | 6（脚本 1） | 9926 |
 | [`social-content`](../entry/src/main/resources/rawfile/skills/social-content/SKILL.md) | 社媒内容创作与运营 | 中文社媒内容创作与运营：从选题、品牌目标或零散素材出发，按平台创作可直接发布的小红书笔记、公众号文章、抖音/视频号口播、微博与B站文案，支持母稿多平台适配、钩子与标题、CTA、内容日历排期和互动诊断。 用户说“写一条小红书/公众号/抖音/微博内容、做一周内容排期、内容没互动怎么优化”时使用；已有成稿的改写润色或一稿多发找 content-rewriter；整体营销方案与预算投放找 marketing-plan。 | 6（脚本 1） | 9804 |
@@ -86,13 +86,13 @@
 | --- | --- | --- | ---: | ---: |
 | [`design-system`](../entry/src/main/resources/rawfile/skills/design-system/SKILL.md) | 品牌设计系统 DESIGN.md | 当用户要用某个品牌气质设计界面、需要生成或应用 DESIGN.md 设计规范、挑选或组合设计系统，或要从 68 个品牌参考中提取色彩、字体、间距、圆角、阴影与动效规则时使用。覆盖品牌检索、规范骨架生成、对比度校验与 HTML 落地；不照抄品牌 Logo、专有字体或整站素材，不安装外部依赖。 | 71（脚本 1） | 15630 |
 | [`html`](../entry/src/main/resources/rawfile/skills/html/SKILL.md) | 单页 HTML 设计 | 当用户要设计制作可直接在浏览器打开的单文件 HTML 页面、高端落地页、数据看板、信息图、交互原型或轻量网页工具时使用。覆盖视觉方向与信息架构、手写 HTML/CSS/JS、离线静态自检与浏览器验收清单；不处理前后端工程、数据库、账号系统、部署发布，也不假装能做浏览器截图验收。 | 9（脚本 2） | 10591 |
-| [`svg`](../entry/src/main/resources/rawfile/skills/svg/SKILL.md) | SVG 矢量绘图（生图） | 需要生成图片时加载——图标、徽标、示意图、流程图、架构图、信息图、插画、装饰图形，或任务要求"画图/生图/出图/配图"而工作区没有现成素材。任何 write_svg 任务开始前先加载：SVG 绘制规范、预览迭代工作流、可直接套用的配方。 | 3 | 8318 |
+| [`svg`](../entry/src/main/resources/rawfile/skills/svg/SKILL.md) | SVG 矢量绘图（生图） | 需要生成图片时加载——图标、徽标、示意图、流程图、架构图、信息图、插画、装饰图形，或任务要求"画图/生图/出图/配图"而工作区没有现成素材。加载后使用 SVG 绘制规范、预览迭代工作流与可直接套用的配方。 | 3 | 8302 |
 
 ## 商业与职场（business）
 
 | 技能 | 名称 | 触发语义 | 资源 | 正文字符 |
 | --- | --- | --- | ---: | ---: |
-| [`business-plan`](../entry/src/main/resources/rawfile/skills/business-plan/SKILL.md) | 商业计划书与商业测算 | 当用户要为创业项目、新业务或融资/立项准备商业计划书（BP）、梳理商业模式与市场测算、编制 3 年财务预测与融资需求、更新 BP 章节或做路演前自检时使用。 覆盖证据分级、自上而下与自下而上 TAM/SAM/SOM、竞品矩阵、单位经济、营收/成本/现金流/融资缺口/敏感性复算与 Markdown/Word 交付；不用于上市公司财报分析、DCF/可比估值或纯市场调研。 | 7（脚本 1） | 10865 |
+| [`business-plan`](../entry/src/main/resources/rawfile/skills/business-plan/SKILL.md) | 商业计划书与商业测算 | 当用户要为创业项目、新业务或融资/立项准备商业计划书（BP）、梳理商业模式与市场测算、编制 3 年财务预测与融资需求、更新 BP 章节或做路演前自检时使用。 覆盖证据分级、自上而下与自下而上 TAM/SAM/SOM、竞品矩阵、单位经济、营收/成本/现金流/融资缺口/敏感性复算与 Markdown/Word 交付；不用于上市公司财报分析、DCF/可比估值或纯市场调研。 | 7（脚本 1） | 10899 |
 | [`financial-analysis`](../entry/src/main/resources/rawfile/skills/financial-analysis/SKILL.md) | 财务分析与估值建模 | 当用户要分析上市公司财报、年报/季报/招股书财务数据，或做财务比率、三表勾稽、现金流质量诊断、DCF/反向DCF/敏感性、可比估值与专业财报报告时使用。覆盖本地 PDF/Excel/文本或公开披露取数与脚本复算、图表、HTML/Markdown 报告；不用于行情盯盘、自动交易或仅解释术语。 | 22（脚本 5） | 11210 |
 | [`product-manager`](../entry/src/main/resources/rawfile/skills/product-manager/SKILL.md) | 产品经理与产品决策 | 当用户要把产品想法、用户反馈、研究数据、已有方案或需求转化为有依据的产品判断、MVP、优先级、Roadmap、PRD、用户故事与验收标准、实验设计、方案评审或上线复盘时使用。 覆盖需求取舍、市场规模与竞品判断、RICE/加权排序、实验样本量与显著性复算及交付检查；不用于纯转写、翻译、排版或已定规格的纯技术实现。 | 9（脚本 2） | 12180 |
 | [`resume-helper`](../entry/src/main/resources/rawfile/skills/resume-helper/SKILL.md) | 简历优化与面试准备 | 当用户要撰写、优化、排版中文或中英简历，或根据简历做面试准备、模拟面试时使用。覆盖 STAR 量化改写、 岗位关键词匹配、ATS 友好单栏结构与 Word 导出、弱经历处理、模拟题与行为面追问；不编造经历， 不用于求职信、薪资谈判或公司调研。 | 7（脚本 2） | 9786 |
@@ -114,4 +114,3 @@
 | 技能 | 名称 | 触发语义 | 资源 | 正文字符 |
 | --- | --- | --- | ---: | ---: |
 | [`skill-creator`](../entry/src/main/resources/rawfile/skills/skill-creator/SKILL.md) | 技能创作与评测 | 当用户要新建、改造、精简或评测 Guncat 技能（SKILL.md、references、scripts、frontmatter、触发描述、评测集）时使用。 覆盖从需求澄清、初始化、写作、脚本实测到校验与迭代的完整闭环；不用于只写普通提示词、业务文档或应用代码。 | 3（脚本 2） | 8827 |
-

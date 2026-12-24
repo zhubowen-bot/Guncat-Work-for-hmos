@@ -376,18 +376,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("scenarios", help="三情景推演：按不同年复合增速计算期末值")
     p.add_argument("--base", required=True, help="基期值")
     p.add_argument("--years", required=True, help="年数（>0）")
-    p.add_argument("--rates", required=True, help="'乐观=25%,中性=15%,悲观=-5%'（可用小数或百分号；支持负增长；逗号/分号分隔）")
+    p.add_argument("--rates", required=True, help="'乐观=25%%,中性=15%%,悲观=-5%%'（可用小数或百分号；支持负增长；逗号/分号分隔）")
     p.add_argument("--json", action="store_true", help="输出 JSON")
     p.set_defaults(handler=cmd_scenarios)
 
     p = sub.add_parser("concentration", help="CR3/CR5/HHI 集中度")
     p.add_argument("--shares", required=True, help="份额列表，如 '0.32,0.21,0.15,0.10,0.08'")
-    p.add_argument("--percent", action="store_true", help="输入为百分数（如 32,21,15 表示 32% 等）")
+    p.add_argument("--percent", action="store_true", help="输入为百分数（如 32,21,15 表示 32%% 等）")
     p.add_argument("--json", action="store_true", help="输出 JSON")
     p.set_defaults(handler=cmd_concentration)
 
     p = sub.add_parser("profit-pool", help="分环节利润池与毛利率剪刀差")
-    p.add_argument("--segment", action="append", default=[], help="'环节:revenue=数值,gm=毛利率'，可重复；毛利率支持 0.45 或 45%")
+    p.add_argument("--segment", action="append", default=[], help="'环节:revenue=数值,gm=毛利率'，可重复；毛利率支持 0.45 或 45%%")
     p.add_argument("--json", action="store_true", help="输出 JSON")
     p.set_defaults(handler=cmd_profit_pool)
 

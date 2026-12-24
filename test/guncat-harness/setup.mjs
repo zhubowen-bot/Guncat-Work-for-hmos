@@ -47,6 +47,7 @@ port('common/ProjectInstructions.ts', 'ProjectInstructions.ts', []);
 port('common/CompactionRetention.ts', 'CompactionRetention.ts', []);
 port('common/ShellCommandPolicy.ts', 'ShellCommandPolicy.ts', []);
 port('model/PersonalInstruction.ts', 'PersonalInstruction.ts', []);
+port('model/ToolCatalog.ts', 'ToolCatalog.ts', []);
 port('common/PersonalInstructionPrompt.ts', 'PersonalInstructionPrompt.ts',
   [["from '../model/PersonalInstruction'", "from './PersonalInstruction.ts'"]]);
 port('common/InteractiveTiers.ts', 'InteractiveTiers.ts', []);
@@ -66,6 +67,7 @@ port('common/WorkLoopStateMachine.ts', 'WorkLoopStateMachine.ts', []);
 port('common/WorkLoopPlanner.ts', 'WorkLoopPlanner.ts', []);
 port('common/PluginManifestLoader.ts', 'PluginManifestLoader.ts', []);
 port('common/SkillCatalog.ts', 'SkillCatalog.ts', []);
+port('common/SkillRuntime.ts', 'SkillRuntime.ts', []);
 port('common/SkillDirectoryFormatter.ts', 'SkillDirectoryFormatter.ts', []);
 port('common/RetryPolicy.ts', 'RetryPolicy.ts', []);
 port('common/ToolRetryPolicy.ts', 'ToolRetryPolicy.ts', []);

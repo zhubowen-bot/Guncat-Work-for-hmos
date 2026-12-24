@@ -300,6 +300,7 @@ export class PromptBuilder {
     lines.push('- 例外: 只有用户**明确**要导出文档/文件时, 才按工具说明先 load_skill 再用 write_docx / write_xlsx / write_pptx / write_svg,');
     lines.push('  并在界面里用 `Callout` 或 `Button` 告知产出位置。导出走**简化**流程: 不做技能里的前置提问, 用合理默认值直接产出,');
     lines.push('  也不写自检报告 —— 要确认参数就在界面里放 `Form` / `OptionCards`(比开问题框快)。');
+    lines.push('  **交互模式没有 run_python / shell / extract_skill_assets**：导出不要尝试 Office Studio 的 Python 构建/guncat_office/预览 QA 流程，直接用 write_docx / write_xlsx / write_pptx / write_svg 的简化导出即可（技能正文里的 Office Studio 构建说明仅适用工作模式）。');
     lines.push('');
     // 思考纪律: 交付物是界面, 思考是纯延迟 —— 不给预算时模型会把语法/组件清单/正文在思考里重念一遍。
     lines.push('## 思考纪律: 短（思考时间同样算进用户等待）');

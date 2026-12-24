@@ -120,27 +120,27 @@ CI（`.github/workflows/ci.yml` 的 logic job）与本地 `tools/build-check.ps1
 
 | 常量 | 值 | 用途 |
 | --- | ---: | --- |
-| `WORK_SKILL_MAX_CHARS` | 24,000 | `load_skill` 读取的单个文件正文上限（加载侧截断） |
-| `WORK_SKILL_RESULT_MAX_CHARS` | 30,000 | `load_skill` 结果（正文 + 头 + 资源索引）送回模型的总上限；`ChatViewModel.applyToolResult` 只对 `load_skill` 使用这个上限 |
+| `WORK_SKILL_MAX_CHARS` | 32,000 | `load_skill` 读取的单个文件正文上限（加载侧截断） |
+| `WORK_SKILL_RESULT_MAX_CHARS` | 36,000 | `load_skill` 结果（正文 + 头 + 资源索引）送回模型的总上限；`ChatViewModel.applyToolResult` 只对 `load_skill` 使用这个上限 |
 | `WORK_RESULT_MAX_CHARS` | 12,000 | 其余工具结果上限（含 spill 头尾节选，保持不变） |
 
-写作预算仍保持克制：**SKILL.md 4,000–16,000 字符**（硬上限 22,000），references 单文件建议 ≤20,000；大参考拆主题。因为正文 + 资源索引/头最多 30k，一份正常技能可一次完整送达、不被截断；references 逐份按需加载。
+写作预算仍保持克制：**SKILL.md 4,000–16,000 字符**（硬上限 22,000），references 单文件建议 ≤20,000；个别品牌参考最长约 30,000（仍在单文件 32,000 上限内），大参考优先拆主题。因为正文 + 资源索引/头最多 36k，一份正常技能/资源可一次完整送达、不被截断；references 逐份按需加载。
 
 ## 6. 内置技能地图
 
 最终清单以 [docs/SKILLS_CATALOG.md](../SKILLS_CATALOG.md) 为准。类别与定位：
 
-| 类别 | 定位 | 代表技能 |
+| 类别 | 定位 | 技能（与 `SKILLS_CATALOG.md` 一致） |
 | --- | --- | --- |
-| `office` | Office Studio 正式文档路径 | `docx` `xlsx` `ppt` |
-| `data` | 结构化数据分析、报告与出版级图表、财务/实验统计 | `data-analysis` `data-report` `scientific-visualization` `financial-analysis` `experiment-data-analysis` |
-| `research` | 深度研究、行业研究、用户研究、评测选型、谱系图 | `deep-research` `industry-research` `questionnaire` `llm-eval` `research-lineage-map` |
-| `academic` | 论文阅读/评审/rebuttal/写作/引用/立项 | `paper-reader` `paper-reviewer` `paper-rebuttal` `academic-writing` `reference-audit` `research-proposal` |
+| `office` | Office Studio 正式文档、PDF 与党政公文 | `docx` `xlsx` `ppt` `pdf` `gongwen` |
+| `data` | 结构化数据分析、HTML 数据报告与出版级图表 | `data-analysis` `data-report` `scientific-visualization` |
+| `research` | 深度/行业研究、实验统计、用户研究、评测选型、谱系图 | `deep-research` `industry-research` `experiment-data-analysis` `questionnaire` `llm-eval` `research-lineage-map` |
+| `academic` | 论文阅读/评审/rebuttal/写作/引用/排版/立项 | `paper-reader` `paper-reviewer` `paper-rebuttal` `academic-writing` `reference-audit` `journal-format` `research-proposal` |
 | `legal` | 合同/劳动/专利/法律意见/翻译/营销合规 | `contract-review` `labor-contract` `patent-drafting` `law` `translation` `marketing-material-review` |
-| `writing` | 去 AI 味、长文、多平台改写、营销方案 | `humanizer` `khazix-writer` `content-rewriter` `marketing-plan` |
+| `writing` | 去 AI 味、长文、多平台改写、营销方案与社媒 | `humanizer` `khazix-writer` `content-rewriter` `marketing-plan` `social-content` |
 | `design` | SVG 生图、单页 HTML、品牌设计系统 | `svg` `html` `design-system` |
-| `business` | 中文公文、职场与商业文档 | `gongwen` 等 |
-| `engineering` | 代码评审、调试、提示词工程、技能创作 | `review-agent` `debugging` `prompt-engineering` `skill-creator` |
+| `business` | 财务分析、产品决策、商业计划与简历 | `financial-analysis` `product-manager` `business-plan` `resume-helper` |
+| `engineering` | 代码评审/调试/测试/性能/安全/SQL/提示词 | `review-agent` `debugging` `test-engineering` `performance-engineering` `security-review` `sql-diagnose` `prompt-engineering` |
 | `meta` | 技能创作与评测 | `skill-creator` |
 
 ## 7. 选型与取舍（参考项目 → 本项目）

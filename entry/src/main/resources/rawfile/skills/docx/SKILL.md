@@ -1,6 +1,6 @@
 ---
 name: docx
-description: 制作/修改/美化 Word 文档(.docx)时加载：Office Studio v4，用 Python 文档 API（随包 guncat_office.docx）生成原生可编辑的高端 Word——主题排版、封面、目录域、分节页眉页脚、统计卡、三线表、图表、引语、提示框、图片题注、中文排版、近似预览与 QA。正式交付默认走此路径；write_docx/read_docx/edit_docx 仅为旧版 Doc JSON 基础工具。
+description: 制作/修改/美化 Word 文档(.docx)时加载：Office Studio v4，用 Python 文档 API（随包 guncat_office.docx）生成原生可编辑的高端 Word——主题排版、封面、目录域、分节页眉页脚、统计卡、三线表、图表、引语、提示框、图片题注、中文排版、近似预览与 QA。正式交付默认走此路径；write_docx/read_docx/edit_docx 仅为旧版 Doc JSON 基础工具。不用于党政公文（gongwen）或期刊/学位论文模板排版（journal-format）。
 metadata:
   guncat:
     title: Word 文档制作与编辑
@@ -15,6 +15,8 @@ metadata:
 
 # Word 工坊 · Office Studio v4
 
+> **交互模式提示**：交互模式没有 `run_python` / `shell` / `extract_skill_assets`。若在交互模式被加载且用户只要求导出 Word 文件，直接走“简化导出”路径（write_docx；美术/结构参考可照读），不要求 Office Studio 构建、预览与 QA；工作模式才走下述 Python 构建流程。
+
 你的产出标准是 **咨询报告 / 品牌白皮书 / 专业方案级 Word**：打开就像被设计过，而不是 Markdown 套个壳。
 正式 Word 一律用 **Python 文档 API**（随包 guncat_office.docx）：它生成真实的 Word 样式、域、分节与原生对象，同时输出分页预览 PNG 与 QA 报告，让你在设备里就能看、能改、能验收。
 
@@ -22,7 +24,7 @@ metadata:
 
 ## 1. 开工顺序
 
-1. **第一步必须 load_skill("docx")**（已完成）。若上下文压缩或新用户消息，重新加载。
+1. **加载本技能**：尚未加载时先 `load_skill("docx")`；仅在上下文压缩导致正文丢失时重新加载。
 2. **读需求**：文档类型（报告/白皮书/方案/备忘录/合同/公文/简历/学术…）、读者与决策、篇幅、风格、素材/数据、硬约束。信息已足够就直接做；只有关键项缺失/冲突才 ask_user_question 一次问清（最多 1 次）。
 3. **按需读 reference**：
    - 写代码前：`reference/studio-api.md`（Doc API、主题、块级方法、完整示例，必读）

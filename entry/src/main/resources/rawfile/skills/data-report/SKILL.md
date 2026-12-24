@@ -1,8 +1,8 @@
 ---
 name: data-report
 description: >-
-  当用户提供 xlsx/xlsm/csv/tsv 表格并要求出一份数据分析报告、看趋势、做 KPI/同环比/排名/构成/异常/归因，或“出份报告”“做个分析”时使用。
-  从表格体检、事实分析到生成离线可打开的自包含 HTML 报告（KPI、内联 SVG 图表、洞察、内联数据）；不用于编辑 Excel 本体、数据库 SQL 或 PDF/图片取数。
+  当用户明确要交付一份可离线打开的 HTML 数据分析报告（给老板/客户/团队看，含 KPI、内联 SVG 图表、洞察与数据表）时使用：输入 xlsx/xlsm/csv/tsv，先体检再做事实分析并渲染报告。
+  只需结论/经营复盘而不生成 HTML 报告时用 data-analysis；不用于编辑 Excel 本体、数据库 SQL 或 PDF/图片取数。
 metadata:
   guncat:
     title: 数据分析报告（HTML）

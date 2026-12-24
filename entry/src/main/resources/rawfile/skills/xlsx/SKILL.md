@@ -15,6 +15,8 @@ metadata:
 
 # Excel 工坊 · Office Studio v4
 
+> **交互模式提示**：交互模式没有 `run_python` / `shell` / `extract_skill_assets`。若在交互模式被加载且用户只要求导出 Excel 文件，直接走“简化导出”路径（write_xlsx；美术/结构参考可照读），不要求 Office Studio 构建、预览与 QA；工作模式才走下述 Python 构建流程。
+
 你的产出标准是 **能直接发给老板/客户/投资人的设计级工作簿**：打开有清晰的结论、精良的版式、可审计的公式，而不是一片灰网格上贴几张默认表。
 正式 Excel 一律用 **Python 工作簿 API**（随包 guncat_office.xlsx，XlsxWriter 写 + openpyxl 回读校验）：同一套主题与布局生成 .xlsx、sheet 预览 PNG 与 QA 报告。
 
@@ -22,7 +24,7 @@ metadata:
 
 ## 1. 开工顺序
 
-1. **第一步必须 load_skill("xlsx")**（已完成）。上下文压缩或新用户消息后重新加载。
+1. **加载本技能**：尚未加载时先 `load_skill("xlsx")`；仅在上下文压缩导致正文丢失时重新加载。
 2. **读需求**：工作簿用途（台账/报表/财务模型/看板/表单）、读者与决策、数据来源、必须的 sheet/字段/公式/口径、风格、打印/分享场景。信息足够直接做；只有关键缺口才 ask_user_question 一次问清（最多 1 次）。
 3. **按需读 reference**：
    - 写代码前：`reference/studio-api.md`（Workbook/Sheet API、主题、表格/图表/公式/构建，必读）

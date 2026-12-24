@@ -3,6 +3,7 @@
 // 元数据由 tooling/skills.py 从 frontmatter 生成到 SkillCatalog.ts，不再手写巨型注册表；
 // 系统提示词只注入紧凑目录，模型通过 list_skills / load_skill 按需加载正文，
 // 需要运行随包脚本时用 extract_skill_assets 释放到工作区 .skills/<id>/。
+// 纯逻辑（id/白名单/预算/资源索引/释放路径）在 common/SkillRuntime.ts，可被 Node harness 单测。
 import { common } from '@kit.AbilityKit';
 import { fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
@@ -10,6 +11,7 @@ import { Constants } from '../common/Constants';
 import { ToolRegistry, SkillMeta, SkillFileMeta } from '../common/ToolRegistry';
 import { SkillDirectoryFormatter } from '../common/SkillDirectoryFormatter';
 import { SKILL_CATALOG, SkillCatalogEntry, SkillCatalogFile } from '../common/SkillCatalog';
+import { SkillRuntime, SkillFileResolution } from '../common/SkillRuntime';
 
 export class WorkSkillService {
   // 技能是否已同步进 ToolRegistry(skill 作为首类插件)
@@ -38,19 +40,14 @@ export class WorkSkillService {
   }
 
   static catalogEntry(id: string): SkillCatalogEntry | null {
-    for (let i: number = 0; i < SKILL_CATALOG.length; i++) {
-      if (SKILL_CATALOG[i].id === id) {
-        return SKILL_CATALOG[i];
-      }
-    }
-    return null;
+    return SkillRuntime.findEntry(SKILL_CATALOG, id);
   }
 
   static catalog(): SkillCatalogEntry[] {
     return SKILL_CATALOG;
   }
 
-  // list_skills 输出: 按类别分组的紧凑技能清单(触发语义 + 资源索引)
+  // list_skills 输出: 按类别分组的紧凑技能清单(触发语义 + 资源数量)
   static listText(): string {
     WorkSkillService.ensureToolSkills();
     return SkillDirectoryFormatter.listText(SKILL_CATALOG);
@@ -72,20 +69,6 @@ export class WorkSkillService {
   static interactiveIndex(): string {
     WorkSkillService.ensureToolSkills();
     return SkillDirectoryFormatter.interactiveIndex(SKILL_CATALOG);
-  }
-
-  // 内部: 技能文件是否是可按文本加载的资源类型
-  private static isTextFile(path: string): boolean {
-    let lower: string = path.toLowerCase();
-    let exts: string[] = ['.md', '.txt', '.py', '.sh', '.json', '.yaml', '.yml', '.csv', '.tsv',
-      '.html', '.htm', '.css', '.js', '.mjs', '.cjs', '.ts', '.jsx', '.tsx', '.tex', '.xml',
-      '.svg', '.toml', '.ini', '.cfg', '.sql', '.r', '.jinja', '.j2'];
-    for (let i: number = 0; i < exts.length; i++) {
-      if (lower.endsWith(exts[i])) {
-        return true;
-      }
-    }
-    return false;
   }
 
   private static ensureDirRecursive(dir: string): void {
@@ -123,38 +106,17 @@ export class WorkSkillService {
   // load_skill: 读取技能文档。只允许 SKILL.md 与 catalog 登记过的文本资源（防路径探测）。
   static async load(context: common.UIAbilityContext, skillId: string, file: string): Promise<string> {
     WorkSkillService.ensureToolSkills();
-    let id: string = skillId.trim().toLowerCase();
-    let entry: SkillCatalogEntry | null = WorkSkillService.catalogEntry(id);
+    let entry: SkillCatalogEntry | null = SkillRuntime.findEntry(SKILL_CATALOG, skillId);
     if (entry === null) {
-      let ids: string[] = [];
-      for (let i: number = 0; i < SKILL_CATALOG.length; i++) {
-        ids.push(SKILL_CATALOG[i].id);
-      }
-      return 'ERROR: 未知技能 "' + skillId + '"。可用技能: ' + ids.join(' / ');
+      return 'ERROR: 未知技能 "' + skillId + '"。可用技能: ' + SkillRuntime.catalogIds(SKILL_CATALOG).join(' / ');
     }
-    let target: string = file.trim().replace(/\\/g, '/');
-    if (target === '') {
-      target = 'SKILL.md';
+    let res: SkillFileResolution = SkillRuntime.resolveFile(entry, file);
+    if (!res.allowed) {
+      return res.error;
     }
-    let allowed: boolean = target === 'SKILL.md';
-    let desc: string = '';
-    for (let i: number = 0; i < entry.files.length; i++) {
-      if (entry.files[i].file === target) {
-        allowed = true;
-        desc = entry.files[i].desc;
-        break;
-      }
-    }
-    if (!allowed) {
-      let names: string[] = ['SKILL.md'];
-      for (let i: number = 0; i < entry.files.length; i++) {
-        names.push(entry.files[i].file);
-      }
-      return 'ERROR: 技能 ' + entry.id + ' 没有 "' + file + '"。可用文件: ' + names.join(' / ');
-    }
-    let rawPath: string = 'skills/' + entry.id + '/' + target;
-    if (!WorkSkillService.isTextFile(target)) {
-      return 'ERROR: 技能资源 ' + target + ' 是二进制/不可按文本加载；请先调用 extract_skill_assets("' +
+    let rawPath: string = 'skills/' + entry.id + '/' + res.target;
+    if (res.binary) {
+      return 'ERROR: 技能资源 ' + res.target + ' 是二进制/不可按文本加载；请先调用 extract_skill_assets("' +
         entry.id + '") 释放到工作区 .skills/' + entry.id + '/ 后直接读取/运行。';
     }
     try {
@@ -167,16 +129,7 @@ export class WorkSkillService {
       if (text.length > Constants.WORK_SKILL_MAX_CHARS) {
         text = text.substring(0, Constants.WORK_SKILL_MAX_CHARS) + '\n...(过长已截断)';
       }
-      let out: string = '【技能 ' + entry.id + ' · ' + target + '】\n' + text;
-      if (target === 'SKILL.md') {
-        out += '\n\n---\n本技能随包资源（' + entry.files.length + ' 个；读取用 load_skill(name, file)，运行脚本/用模板先 extract_skill_assets(name)）：\n';
-        for (let i: number = 0; i < entry.files.length; i++) {
-          out += '- ' + entry.files[i].file + ' — ' + entry.files[i].desc + '\n';
-        }
-      } else if (desc !== '') {
-        out += '\n\n---\n资源: ' + target + ' — ' + desc;
-      }
-      return out;
+      return '【技能 ' + entry.id + ' · ' + res.target + '】\n' + text + SkillRuntime.loadFooter(entry, res);
     } catch (e) {
       let msg: string = e instanceof Error ? (e as Error).message : String(e);
       return 'ERROR: 技能文件加载失败(' + msg + '): ' + rawPath;
@@ -187,8 +140,7 @@ export class WorkSkillService {
   // 幂等：每次覆盖同名文件（技能升级后重跑即可拿到最新脚本）。仅允许 catalog 中登记的技能与文件。
   static async extract(context: common.UIAbilityContext, skillId: string, root: string): Promise<string> {
     WorkSkillService.ensureToolSkills();
-    let id: string = skillId.trim().toLowerCase();
-    let entry: SkillCatalogEntry | null = WorkSkillService.catalogEntry(id);
+    let entry: SkillCatalogEntry | null = SkillRuntime.findEntry(SKILL_CATALOG, skillId);
     if (entry === null) {
       return 'ERROR: 未知技能 "' + skillId + '"，可用 extract_skill_assets 的技能见 list_skills。';
     }
@@ -202,9 +154,13 @@ export class WorkSkillService {
       WorkSkillService.ensureDirRecursive(destAbs);
       for (let i: number = 0; i < entry.files.length; i++) {
         let rel: string = entry.files[i].file;
+        let targetRel: string = SkillRuntime.extractRelPath(entry.id, rel);
+        if (targetRel === '') {
+          return 'ERROR: 技能资源路径不安全，已拒绝释放: ' + entry.id + ' / ' + rel;
+        }
         let rawPath: string = 'skills/' + entry.id + '/' + rel;
-        await WorkSkillService.writeRawToFile(context, rawPath, destAbs + '/' + rel);
-        copied.push(rel);
+        await WorkSkillService.writeRawToFile(context, rawPath, root + '/' + targetRel);
+        copied.push(targetRel);
       }
     } catch (e) {
       let msg: string = e instanceof Error ? (e as Error).message : String(e);
@@ -212,7 +168,7 @@ export class WorkSkillService {
     }
     let out: string = '【技能资源已释放】' + entry.id + ' → ' + destRel + '/（' + copied.length + ' 个文件，已覆盖旧版本）\n';
     for (let i: number = 0; i < copied.length; i++) {
-      out += '- ' + destRel + '/' + copied[i] + '\n';
+      out += '- ' + copied[i] + '\n';
     }
     out += '运行方式：shell 里直接 python3 ' + destRel + '/scripts/<脚本> --help；run_python 里工作目录即工作区，可用相对路径。' +
       '若脚本需要以技能目录为工作目录（读取相对路径的模板/包），先进入 ' + destRel + '（或把其加入 sys.path）。';

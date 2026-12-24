@@ -93,7 +93,7 @@ python3 .skills/business-plan/scripts/business_plan_model.py --input plan_assump
 ### Phase 4 — 回读、Word 交付与验收
 
 - **Markdown**：`write_file` 写出 `{项目名}_商业计划书.md`；数字与 `plan_model.json` 核对；引用来源与附录完整；`select_artifacts` 发布（可同时交付假设 JSON、模型输出、BP）。
-- **Word**：需要正式 Word 时，按 `docx` 技能加载 `load_skill("docx")`，按 `reference/studio-api.md` 用 `guncat_office.Doc` 生成 `.docx`（封面、目录、章节、原生表格、页眉页脚/页码、来源附注；不把裸 Markdown 转储成 Word）。构建后看预览与 `docx_qa_report.md`，回读核对数字、表格、单位、来源；目录域可能需在 Word/WPS 中更新，最终以 Word/WPS 打开为准；说明字体替换与未在真实 Word 中验证的部分。交付前 `select_artifacts(paths=[...])`。
+- **Word**：需要正式 Word 时，用 `load_skill("docx")` 读 `docx` 技能，并用 `load_skill("docx", "reference/studio-api.md")` 读 Doc API，再用 `guncat_office.Doc` 生成 `.docx`（封面、目录、章节、原生表格、页眉页脚/页码、来源附注；不把裸 Markdown 转储成 Word）。构建后看预览与 `docx_qa_report.md`，回读核对数字、表格、单位、来源；目录域可能需在 Word/WPS 中更新，最终以 Word/WPS 打开为准；说明字体替换与未在真实 Word 中验证的部分。交付前 `select_artifacts(paths=[...])`。
 - **回读清单**：① 执行摘要/正文/表格/模型数字一致；② 单位、币种、年份、口径一致；③ 所有外部数字有来源+日期，所有假设有等级/依据/验证动作；④ 融资需求与资金用途/里程碑一致；⑤ 无占位、TODO、方括号模板、编造链接/来源/客户/团队；⑥ 风险有对策与预警；⑦ 免责声明与未验证项保留；⑧ Word 真实可读、表格未溢出、无乱码（或如实说明未预览到的部分）。
 
 ## 2. 输出契约（标准 BP 必须覆盖）

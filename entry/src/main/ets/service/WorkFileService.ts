@@ -1454,7 +1454,7 @@ export class WorkFileService {
       // 技能正文里到处写着"用 `search_web` 联网核查"(那是旧工具名), 直接照做会让模型一路
       // 走本机兜底搜索。这里在正文前面统一贴一条口径修正, 一处覆盖所有技能文档 ——
       // 不然要改二十多处技能散文, 而且以后导入新技能又会带进旧写法。
-      return WorkFileService.ok(WorkFileService.LOAD_SKILL_SEARCH_NOTE + loaded);
+      return WorkFileService.ok(loaded);
     }
     if (name === 'extract_skill_assets') {
       let skillName: string = WorkFileService.strArg(args, 'name', '');
@@ -1471,15 +1471,6 @@ export class WorkFileService {
     // ask_user_question/schedule_*/goal_*/subagent/session_search)由 HarnessTools 兜底
     return await HarnessTools.dispatch(context, convId, name, args, root, abortSignal);
   }
-
-  // 加载技能正文时统一前置的"联网口径修正"。
-  // 技能散文是导入的外部内容, 里面普遍写着旧工具名 `search_web` 并让模型"用它核查"。
-  // 与其改二十多处散文(而且下次导入又会带进来), 不如在投喂给模型时补一条统一口径。
-  private static readonly LOAD_SKILL_SEARCH_NOTE: string =
-    '> 联网口径（本项目统一约定，优先于下文任何写法）：技能里提到的 `search_web` 即本项目的' +
-    '本机兜底搜索工具 `local_web_search`。需要联网核查时**优先使用服务端联网搜索**（服务商的 ' +
-    'web_search，在本次请求内直接执行）；只有服务端搜索不可用/报错/无结果，或用户明确要求本机搜索时，' +
-    '才调用 `local_web_search`。同一问题不要两种搜索各查一遍。用服务端搜索查到东西后用 record_search 登记。\n\n';
 
   // record_search: 把服务端联网搜索的结论落盘为 .searches.md, 留下可追溯记录
   // (服务端搜索不产生本地工具调用, 对话历史里查不到; 该文件不参与上下文压缩, 永远可查)
