@@ -3125,6 +3125,55 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(fake.created_issues, [])
         self.assertEqual(fake.issue_comments, [])
 
+    def test_post_merge_final_freshness_check_blocks_summary_after_actions(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        moved_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        moved_pr["head"]["sha"] = "2" * 40
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+        fake.pr_versions = [merged_pr, merged_pr, merged_pr, moved_pr]
+        content = json.dumps(
+            verdict_payload(
+                summary="已复核后续事项。",
+                reply="已列入跟进。",
+                issues=[
+                    {
+                        "severity": "suggestion",
+                        "title": "补充后续清理说明",
+                        "body": "后续 PR 补充。",
+                    }
+                ],
+            )
+        )
+        summary_path = pathlib.Path(os.environ["GITHUB_STEP_SUMMARY"])
+        summary_path.write_text("", encoding="utf-8")
+        code, fake, _ = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "剩下的处理下",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(fake.created_issues), 1)
+        self.assertEqual(fake.issue_comments, [])
+        self.assertIn(
+            "本轮结果作废，不发布总结评论",
+            summary_path.read_text(encoding="utf-8"),
+        )
+
     def test_closed_unmerged_pr_followup_does_not_close_issues(self):
         closed_pr = make_pr(state="closed", merged=False)
         fake = FakeGitHub(closed_pr, DOC_FILES)
@@ -3456,6 +3505,46 @@ class CiReportCodeQLTests(unittest.TestCase):
             trigger_is_codeql,
         )
         return self.namespace["build_codeql_section"](*args)
+
+    def test_require_fresh_pr_head_fails_closed_when_head_unavailable(self):
+        self.namespace["fetch_pr_info"] = mock.Mock(
+            return_value=("", "", "HTTP 503 Service Unavailable")
+        )
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "stderr", stderr):
+            with self.assertRaises(SystemExit) as raised:
+                self.namespace["require_fresh_pr_head"](
+                    "42", SHA, "CodeQL 汇报"
+                )
+        self.assertEqual(raised.exception.code, 1)
+        self.assertIn("无法确认 PR #42 当前最新提交", stderr.getvalue())
+        self.assertIn("CodeQL 汇报", stderr.getvalue())
+        self.assertIn("HTTP 503 Service Unavailable", stderr.getvalue())
+
+    def test_require_fresh_pr_head_skips_changed_head(self):
+        new_sha = "2" * 40
+        self.namespace["fetch_pr_info"] = mock.Mock(
+            return_value=(new_sha, "", "")
+        )
+        stdout = io.StringIO()
+        with mock.patch.object(sys, "stdout", stdout):
+            with self.assertRaises(SystemExit) as raised:
+                self.namespace["require_fresh_pr_head"](
+                    "42", SHA, "等待 CodeQL 后的 CI 汇报"
+                )
+        self.assertEqual(raised.exception.code, 0)
+        self.assertIn("等待 CodeQL 后的 CI 汇报", stdout.getvalue())
+        self.assertIn("当前最新提交已变为 2222222", stdout.getvalue())
+        self.assertIn("跳过过期汇报", stdout.getvalue())
+
+    def test_require_fresh_pr_head_accepts_unchanged_head(self):
+        self.namespace["fetch_pr_info"] = mock.Mock(
+            return_value=(SHA, "b" * 40, "")
+        )
+        head = self.namespace["require_fresh_pr_head"](
+            "42", SHA, "CodeQL 汇报"
+        )
+        self.assertEqual(head, SHA)
 
     def test_missing_or_incomplete_run_info_marks_partial_results_unknown(self):
         cases = [

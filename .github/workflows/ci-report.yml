@@ -198,6 +198,23 @@ jobs:
                       time.sleep(2)
               return "", "", last_error
 
+          def require_fresh_pr_head(pr_number, expected_head, report_label):
+              latest_head, _latest_merge, head_error = fetch_pr_info(pr_number)
+              if not latest_head:
+                  print(
+                      "无法确认 PR #%s 当前最新提交，停止发布以避免发出过期结果（%s）：%s"
+                      % (pr_number, report_label, head_error),
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              if latest_head != expected_head:
+                  print(
+                      "%s：PR #%s 当前最新提交已变为 %s（原 %s），跳过过期汇报"
+                      % (report_label, pr_number, latest_head[:7], expected_head[:7])
+                  )
+                  sys.exit(0)
+              return latest_head
+
           def check_steps(job):
               steps = []
               for step in job.get("steps") or []:
@@ -821,13 +838,7 @@ jobs:
                   repo, pr, head_sha_for_report, codeql_refs, merge_commit_sha, True
               )
               if token:
-                  latest_head, _latest_merge, _head_error = fetch_pr_info(pr)
-                  if latest_head and latest_head != head_sha_for_report:
-                      print(
-                          "跳过过期 CodeQL 汇报：运行提交 %s，PR #%s 当前最新提交 %s"
-                          % (display_sha, pr, latest_head[:7])
-                      )
-                      sys.exit(0)
+                  require_fresh_pr_head(pr, head_sha_for_report, "CodeQL 汇报")
               existing = None
               lookup_error = ""
               if token:
@@ -1066,13 +1077,9 @@ jobs:
               ]
               if head_sha_for_report:
                   wait_for_codeql_run(head_sha_for_report, merge_commit_sha, pr)
-                  latest_head, _latest_merge, _head_error = fetch_pr_info(pr)
-                  if latest_head and latest_head != head_sha_for_report:
-                      print(
-                          "等待 CodeQL 后 PR #%s 最新提交已变为 %s（原 %s），跳过过期汇报"
-                          % (pr, latest_head[:7], head_sha_for_report[:7])
-                      )
-                      sys.exit(0)
+                  require_fresh_pr_head(
+                      pr, head_sha_for_report, "等待 CodeQL 后的 CI 汇报"
+                  )
               codeql_section, codeql_meta = build_codeql_section(
                   repo, pr, head_sha_for_report, codeql_refs, merge_commit_sha, False
               )
