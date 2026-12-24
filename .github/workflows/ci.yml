@@ -102,6 +102,12 @@ jobs:
         # 让 writing_test 的 Word 集成与 finance_test 的 scipy 分支真正执行而不是跳过。
         run: python3 -m pip install pyyaml pypdf reportlab python-docx openpyxl python-pptx XlsxWriter Pillow lxml numpy matplotlib pandas scipy
 
+      - name: 安装技能脚本测试系统字体（CJK）
+        # ubuntu runner 默认不含中文字体；matplotlib 中文图与 reportlab 中文水印回归需要它
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+
       - name: 技能脚本回归测试（skills-harness）
         env:
           PYTHONPATH: tooling/python/local-pkgs
