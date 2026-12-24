@@ -267,12 +267,15 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   发言时，脚本会在模型调用结束后的安全边界把新发言作为 `<interrupt>` 插话插入多轮上下文
   （最多 3 轮）重新评估；如果讨论持续更新超过上限，本轮不合并，等待后续事件触发的审核继续。
   每轮总结会记录已覆盖的讨论条目，排队中的重复触发若已被同提交总结覆盖会直接跳过，不会对
-  同一条发言分两次回复。
+  同一条发言分两次回复；工作流并发组使用 `cancel-in-progress: false` + `queue: max`，排队中
+  的有效事件不会被后来的事件取消。
 - **合并后继续跟进**：PR 合并或关闭后，讨论区的新评论 / 评审（人类或其他机器人）不会被
   跳过，AI 会进入「合并后跟进」模式：不等待 CI、不再合并，像参与者一样回答原因与问题；
   已合并 PR 确实解决的开放 issue 会复核后关闭并注明依据，需要跟踪的后续事项会创建为
   `[AI 跟进]` issue，独立维护类问题可走 `new_pr` 自动修复（新建 issue 与修复 PR 独立审核）。
-  合并后跟进评论同样带「手动重新审核」复选框。
+  模型异常或执行跟进动作前会复查 PR 状态与 head，PR 被重新打开或 head 变化时本轮结果作废、
+  不写评论；issue 创建 / 关闭失败会写入总结评论，关闭 issue 先关闭成功再写说明评论。合并后
+  跟进评论同样带「手动重新审核」复选框。
 - **模型偶发异常会重试**：DeepSeek 返回空内容、缺少 `choices`、超时、限流或输出不是合法审核
   JSON 时会自动重试（必要时关闭思考模式），不会把偶发空内容直接当成审核不通过。
 - **手动重审**：每条 AI 审核总结评论顶部都有「手动重新审核」复选框，勾选即可触发新一轮审核；
@@ -281,12 +284,16 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
 - **建议转 issue**：非阻塞 `suggestion` 会由 AI 自动新建 GitHub issue 跟踪（相同指纹不重复）；
   审核时也会读取开放 issue，PR 合并后自动关闭被本次 PR 解决的 issue；合并后跟进中确认解决
   的 issue 同样会关闭，新的后续事项以 `[AI 跟进]` 前缀创建 issue（PR 仅关闭未合并时不自动
-  关闭 issue）。自动修复成功的同 PR 轮次不会重复建建议 issue，由新一轮审核重新给出结论。
+  关闭 issue）。创建或关闭失败会写进总结评论；关闭 issue 先 PATCH 关闭成功后再写说明评论。
+  自动修复成功的同 PR 轮次不会重复建建议 issue，由新一轮审核重新给出结论。
 - **CI 与 CodeQL 汇报**：CI Report Bot 在同仓库 PR 下为每个提交维护一条汇总评论，包含 CI
   检查明细与 CodeQL 扫描结果（按语言结果数、开放告警的规则 / 严重级别 / 位置与链接）；CI
   完成时若 CodeQL 仍在运行会短暂等待（可用仓库变量 `CODEQL_WAIT_TIMEOUT_SECONDS` /
   `CODEQL_POLL_INTERVAL_SECONDS` 调整），CodeQL 单独完成时更新同一条评论；PR 分析同时兼容
-  head 与 merge ref 以及 head / merge commit SHA，非 PR / fork 运行不等待也不查询 CodeQL。
+  head 与 merge ref 以及 head / merge commit SHA，CodeQL-only 评论重跑成功会刷新标题与
+  运行链接，进行中或失败只展示部分结果而不报完成，开放告警分页读取并在截断时提示，查找评论
+  失败或超页时不会误建重复评论，等待后及更新前会复查 PR head；非 PR / fork 运行不等待或
+  查询 CodeQL，只写 step summary。
 - **本地 HAP 构建**：云端 runner 没有 DevEco Studio / HarmonyOS SDK。只有改到应用底层代码
   （ArkTS 实质逻辑、原生层、随包库、Python 运行库、构建配置等）时，AI 才要求本地 HAP 构建
   证明：在 PR 描述或提交信息里注明已运行 `pwsh -File tools/build-check.ps1` 且

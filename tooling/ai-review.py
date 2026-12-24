@@ -353,6 +353,7 @@ POST_MERGE_SYSTEM_PROMPT = """
 - `issues`：合并后发现的新缺陷、后续清理、改进建议等需要跟踪的事项，全部作为跟进 issue 列出（`severity` 填 `suggestion`，`path` / `line` 可省略）；脚本会把它们创建成 GitHub issue。不要把已经不存在的问题写成跟进事项。
 - `auto_fix`：只有在需要自动修复一个与当前 PR 无关的维护类文件问题时，才可以使用 `mode: "new_pr"`（脚本会新建 issue 与 ai-fix 修复 PR 走独立审核）；禁止使用 `same_pr`（PR 已合并，原分支不再可用），也不要把 `new_pr` 的问题重复写进 `issues`。
 - 回复要具体、可核对：引用相关 issue 编号、文件或结论；无法确认时说明还需要什么信息，不要编造。
+- 不要声称某个 issue 已经创建或关闭：这些动作由脚本在你的输出之后执行，实际成功与否会写进总结评论；可以在 `reply` 中说明「已列入跟进事项」或「将复核关闭」，但不要写成已经完成。
 - CodeQL、CI Report 等自动化评估 / 代码扫描结果只作低权重参考线索，存在误报与历史存量问题的可能；必须结合仓库实际代码独立核实后再回应或决定是否列为跟进 issue，不要直接复述工具结论当作事实，也不要因为工具告警而给出阻塞或要求回滚的结论。
 """
 
@@ -2302,6 +2303,7 @@ def run_auto_fix(
     run_url: str,
     ai_fix_pr: bool = False,
     enforce_round_limit: bool = True,
+    freshness_check: Any = None,
 ) -> dict[str, Any] | None:
     auto_fix = final.get("auto_fix")
     if not isinstance(auto_fix, dict):
@@ -2427,6 +2429,8 @@ def run_auto_fix(
         fix_parsed.get("summary") or auto_fix.get("title") or ""
     ).strip()
     result["changed_paths"] = [str(change["path"]) for change in applied]
+    if callable(freshness_check) and not freshness_check():
+        return fail("PR 状态或 head 已变化，放弃自动修复")
 
     if mode == "same_pr":
         try:
@@ -2723,11 +2727,6 @@ def close_resolved_issues(
         comment_lines.extend(["", "<sub>由 Guncat AI Review 自动关闭</sub>"])
         try:
             client.request(
-                "POST",
-                "/repos/%s/issues/%s/comments" % (repo, number),
-                {"body": "\n".join(comment_lines)},
-            )
-            client.request(
                 "PATCH",
                 "/repos/%s/issues/%s" % (repo, number),
                 {"state": "closed", "state_reason": "completed"},
@@ -2736,6 +2735,17 @@ def close_resolved_issues(
             print("关闭已解决 issue #%s 失败：%s" % (number, exc), file=sys.stderr)
             failed.append(item)
             continue
+        try:
+            client.request(
+                "POST",
+                "/repos/%s/issues/%s/comments" % (repo, number),
+                {"body": "\n".join(comment_lines)},
+            )
+        except GitHubError as exc:
+            print(
+                "issue #%s 已关闭，但写入关闭依据评论失败：%s" % (number, exc),
+                file=sys.stderr,
+            )
         closed.append(
             {
                 "number": number,
@@ -2896,6 +2906,8 @@ def build_summary_comment(
     discussion_check_failed: bool = False,
     created_issues: list[dict[str, Any]] | None = None,
     closed_issues: list[dict[str, Any]] | None = None,
+    failed_suggestions: list[dict[str, Any]] | None = None,
+    failed_closed_issues: list[dict[str, Any]] | None = None,
     auto_fix_result: dict[str, Any] | None = None,
     covered: dict[str, int] | None = None,
 ) -> str:
@@ -2990,6 +3002,13 @@ def build_summary_comment(
             number = item.get("number")
             refs.append("[#%s](%s)" % (number, url) if url else "#%s" % number)
         lines.append("- 建议已创建 issue：%s" % "、".join(refs))
+    if failed_suggestions:
+        lines.append(
+            "- 建议 issue 创建失败：%s"
+            % "、".join(
+                str(item.get("title") or "未命名建议") for item in failed_suggestions
+            )
+        )
     if closed_issues:
         refs = []
         for item in closed_issues:
@@ -2997,6 +3016,13 @@ def build_summary_comment(
             number = item.get("number")
             refs.append("[#%s](%s)" % (number, url) if url else "#%s" % number)
         lines.append("- 已解决并关闭 issue：%s" % "、".join(refs))
+    if failed_closed_issues:
+        lines.append(
+            "- 已解决 issue 关闭失败：%s"
+            % "、".join(
+                "#%s" % item.get("number") for item in failed_closed_issues
+            )
+        )
     append_auto_fix_lines(lines, auto_fix_result)
 
     issues = final.get("issues") or []
@@ -3048,6 +3074,8 @@ def build_post_merge_comment(
     discussion_check_failed: bool = False,
     created_issues: list[dict[str, Any]] | None = None,
     closed_issues: list[dict[str, Any]] | None = None,
+    failed_suggestions: list[dict[str, Any]] | None = None,
+    failed_closed_issues: list[dict[str, Any]] | None = None,
     closed_issue_skipped: bool = False,
     auto_fix_result: dict[str, Any] | None = None,
     covered: dict[str, int] | None = None,
@@ -3091,6 +3119,13 @@ def build_post_merge_comment(
             number = item.get("number")
             refs.append("[#%s](%s)" % (number, url) if url else "#%s" % number)
         lines.append("- 已创建跟进 issue：%s" % "、".join(refs))
+    if failed_suggestions:
+        lines.append(
+            "- 跟进 issue 创建失败：%s"
+            % "、".join(
+                str(item.get("title") or "未命名事项") for item in failed_suggestions
+            )
+        )
     if closed_issues:
         refs = []
         for item in closed_issues:
@@ -3098,6 +3133,13 @@ def build_post_merge_comment(
             number = item.get("number")
             refs.append("[#%s](%s)" % (number, url) if url else "#%s" % number)
         lines.append("- 已解决并关闭 issue：%s" % "、".join(refs))
+    if failed_closed_issues:
+        lines.append(
+            "- 已解决 issue 关闭失败：%s"
+            % "、".join(
+                "#%s" % item.get("number") for item in failed_closed_issues
+            )
+        )
     if closed_issue_skipped:
         lines.append("- 未自动关闭 issue：当前 PR 未合并，只在已合并 PR 上自动关闭已解决的 issue。")
     append_auto_fix_lines(lines, auto_fix_result)
@@ -3232,6 +3274,26 @@ def preflight_trigger_allowed(env: dict[str, str]) -> tuple[bool, str]:
     """在进入按 PR 串行的审核 job 之前过滤无关触发事件，避免其占用并发队列。"""
     allowed, reason, _mode = classify_trigger(env)
     return allowed, reason
+
+
+def post_merge_pr_still_current(
+    client: GitHubClient, pr_number: int, expected_sha: str
+) -> bool:
+    """合并后跟进/自动修复期间确认 PR 仍处于关闭或已合并状态且 head 未变化。"""
+    try:
+        latest = client.request(
+            "GET", "/repos/%s/pulls/%s" % (client.repo, pr_number)
+        )
+    except GitHubError:
+        return False
+    if not isinstance(latest, dict):
+        return False
+    state = str(latest.get("state") or "").strip().lower()
+    merged_now = bool(latest.get("merged"))
+    if state == "open" and not merged_now:
+        return False
+    head_sha = str((latest.get("head") or {}).get("sha") or "")
+    return head_sha == expected_sha
 
 
 def run_review(env: dict[str, str]) -> int:
@@ -3475,6 +3537,13 @@ def run_review(env: dict[str, str]) -> int:
             )
         except ReviewError as exc:
             message = redact(str(exc), api_key)
+            if post_merge and not post_merge_pr_still_current(
+                client, pr_number, current_sha
+            ):
+                print(
+                    "跟进期间 PR #%s 状态或 head 已变化，跳过异常评论" % pr_number
+                )
+                return 0
             try:
                 post_issue_comment(
                     client,
@@ -3603,6 +3672,9 @@ def run_review(env: dict[str, str]) -> int:
                     run_url=run_url,
                     ai_fix_pr=ai_fix_pr,
                     enforce_round_limit=False,
+                    freshness_check=lambda: post_merge_pr_still_current(
+                        client, pr_number, current_sha
+                    ),
                 )
             else:
                 auto_fix_result = {
@@ -3659,12 +3731,22 @@ def run_review(env: dict[str, str]) -> int:
     )
 
     if post_merge:
+        if not post_merge_pr_still_current(client, pr_number, current_sha):
+            print(
+                "跟进期间 PR #%s 状态或 head 已变化（%s），跳过后续动作与评论"
+                % (pr_number, current_sha[:7])
+            )
+            write_step_summary(
+                "PR #%s 在合并后跟进期间状态或 head 已变化（%s），本轮结果作废。"
+                % (pr_number, current_sha[:7])
+            )
+            return 0
         follow_up_issues: list[dict[str, Any]] = []
         for item in final.get("issues") or []:
             entry = dict(item)
             entry["severity"] = "suggestion"
             follow_up_issues.append(entry)
-        created_issues, _ = create_suggestion_issues(
+        created_issues, failed_suggestions = create_suggestion_issues(
             client,
             pr_number,
             str(pr.get("title") or ""),
@@ -3679,9 +3761,10 @@ def run_review(env: dict[str, str]) -> int:
         for item in created_issues:
             print("已创建跟进 issue #%s：%s" % (item.get("number"), item.get("title")))
         closed_issues: list[dict[str, Any]] = []
+        failed_closed_issues: list[dict[str, Any]] = []
         closed_issue_skipped = False
         if merged and merge_commit_sha:
-            closed_issues, _ = close_resolved_issues(
+            closed_issues, failed_closed_issues = close_resolved_issues(
                 client,
                 pr_number,
                 merge_commit_sha,
@@ -3705,6 +3788,8 @@ def run_review(env: dict[str, str]) -> int:
             discussion_check_failed=discussion_check_failed,
             created_issues=created_issues,
             closed_issues=closed_issues,
+            failed_suggestions=failed_suggestions,
+            failed_closed_issues=failed_closed_issues,
             closed_issue_skipped=closed_issue_skipped,
             auto_fix_result=auto_fix_result,
             covered=discussion_coverage_final,
@@ -3731,6 +3816,8 @@ def run_review(env: dict[str, str]) -> int:
     inline_failed: list[dict[str, Any]] = []
     created_issues: list[dict[str, Any]] = []
     closed_issues: list[dict[str, Any]] = []
+    failed_suggestions: list[dict[str, Any]] = []
+    failed_closed_issues: list[dict[str, Any]] = []
     merge_result: dict[str, Any] = {
         "attempted": False,
         "ok": False,
@@ -3743,7 +3830,7 @@ def run_review(env: dict[str, str]) -> int:
             inline_posted, inline_failed = post_inline_comments(
                 client, pr_number, current_sha, final["issues"], raw_files
             )
-        created_issues, _ = create_suggestion_issues(
+        created_issues, failed_suggestions = create_suggestion_issues(
             client,
             pr_number,
             str(pr.get("title") or ""),
@@ -3772,7 +3859,7 @@ def run_review(env: dict[str, str]) -> int:
             )
             if merge_result["ok"]:
                 print("PR #%s 已合并：%s" % (pr_number, merge_result["sha"]))
-                closed_issues, _ = close_resolved_issues(
+                closed_issues, failed_closed_issues = close_resolved_issues(
                     client,
                     pr_number,
                     merge_result["sha"],
@@ -3804,6 +3891,8 @@ def run_review(env: dict[str, str]) -> int:
         discussion_check_failed=discussion_check_failed,
         created_issues=created_issues,
         closed_issues=closed_issues,
+        failed_suggestions=failed_suggestions,
+        failed_closed_issues=failed_closed_issues,
         auto_fix_result=auto_fix_result,
         covered=discussion_coverage_final,
     )

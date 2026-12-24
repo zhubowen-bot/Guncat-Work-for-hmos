@@ -395,21 +395,25 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   模型调用结束后的安全边界把新发言作为 `<interrupt>` 插话追加进多轮对话（最多 3 轮）并重新
   评估；达到上限仍有新发言时本轮不合并，交由后续事件触发的审核继续。工作流先由独立的
   `triage` job 做来源预检，通过的事件才进入按 PR 串行的 `review` job 并发组
-  （`cancel-in-progress: false`），避免无关事件占掉排队中的有效复审。每轮总结会记录已覆盖
-  的讨论条目，排队中的重复触发启动时若已被同提交总结覆盖就直接跳过，不会对同一发言分两次
-  回复。CodeQL、CI Report 等自动化评估结果只作低权重参考，AI 必须结合代码独立核实，不能
-  仅凭工具告警阻塞。
+  （`cancel-in-progress: false` + `queue: max`），避免无关事件占掉排队中的有效复审，也不
+  让排队中的有效事件被后来的事件顶掉。每轮总结会记录已覆盖的讨论条目，排队中的重复触发
+  启动时若已被同提交总结覆盖就直接跳过，不会对同一发言分两次回复。CodeQL、CI Report 等
+  自动化评估结果只作低权重参考，AI 必须结合代码独立核实，不能仅凭工具告警阻塞。
 - **合并后继续跟进**：PR 合并或关闭后，讨论区的新评论 / 评审（人类或其他机器人）不会被
   跳过，而是进入「合并后跟进」模式：不等待 CI、不再合并，AI 继续作为参与者回应问题与解释；
   已合并 PR 确实解决的开放 issue 会复核后关闭并注明依据，需要跟踪的后续事项会创建为
   `[AI 跟进]` issue，独立维护类问题只允许走 `new_pr` 自动修复（新建 issue 与 ai-fix 修复 PR），
-  `same_pr` 会被忽略。合并后跟进评论仍带「手动重新审核」复选框。
+  `same_pr` 会被忽略。模型异常、自动修复生成后以及创建 / 关闭 issue 前都会复查 PR 状态与
+  head，PR 被重新打开或 head 变化时本轮作废、不写评论；issue 创建 / 关闭失败会写入总结评论，
+  关闭 issue 先 PATCH 关闭成功后才写说明评论。合并后跟进评论仍带「手动重新审核」复选框。
 - **CI 与 CodeQL 汇报**：CI Report Bot 在同仓库 PR 下为每个提交维护一条汇报评论，汇总 CI
   检查明细与 CodeQL 扫描结果（按语言结果数、开放告警规则 / 严重级别 / 位置与链接）；PR 场景
   同时兼容 `refs/pull/<n>/head` 与 `refs/pull/<n>/merge` 分析及 head / merge commit SHA；CI
   完成时若 CodeQL 仍在运行会短暂等待（可用仓库变量 `CODEQL_WAIT_TIMEOUT_SECONDS` /
   `CODEQL_POLL_INTERVAL_SECONDS` 调整），CodeQL 单独完成时更新同一条评论，运行失败或无结果
-  时如实标注；非 PR / fork 运行不等待也不查询 CodeQL，只写 step summary。
+  时如实标注（进行中或失败即使已有部分 analyses 也只标为部分结果，不报完成）；开放告警
+  分页读取并在超过上限时注明计数可能截断，已有评论查询失败时不会误建重复评论，等待 CodeQL
+  后及更新前会复查 PR head；非 PR / fork 运行不等待也不查询 CodeQL，只写 step summary。
 - **空内容与解析失败会重试**：DeepSeek 偶发返回空内容、缺少 `choices`、超时或限流时会自动
   重试（单次超时 300 秒、最多 4 次，首次空内容后关闭思考模式重试），结论 JSON 解析失败也会
   追加纠正提示再试一次；不会把偶发空内容直接当成审核不通过卡住。重试全部失败才发布异常说明
@@ -421,7 +425,9 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
 - **建议转 issue 与关闭已解决 issue**：非阻塞建议会自动新建 GitHub issue 跟踪（按指纹去重）；
   AI 审核时会读取开放 issue，PR 合并后把被本次 PR 解决的 issue 自动关闭；合并后跟进中确认
   被已合并 PR 解决的 issue 同样关闭，新的后续事项以 `[AI 跟进]` 前缀创建 issue（PR 仅关闭
-  未合并时不关闭 issue）。自动修复成功的同 PR 轮次不再重复建建议 issue，由新一轮审核重新给出结论。
+  未合并时不关闭 issue）。创建失败的建议 / 跟进事项与关闭失败的 issue 编号会写入总结评论；
+  关闭 issue 先关闭成功再写说明评论。自动修复成功的同 PR 轮次不再重复建建议 issue，由新一轮
+  审核重新给出结论。
 - **HAP 构建证明按改动性质判断**：只有改到应用底层代码（ArkTS 实质逻辑、原生层、随包库、
   Python 运行库、构建配置等）时，AI 才要求本地 `tools/build-check.ps1` 已通过的证据（写在
   PR 描述 / 提交信息，勾选 PR 模板里的「真实 ArkTS 编译」，或加 `hap-built` 标签）；纯文档、

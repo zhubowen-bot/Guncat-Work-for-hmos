@@ -110,11 +110,12 @@ jobs:
     # 最坏情况约 80 分钟：等待 CI 20 分钟 + 结论解析重试最多两轮模型调用（每轮 4×5 分钟）
     # + 自动修复模型调用，预留缓冲避免进程被提前终止来不及发布总结评论。
     timeout-minutes: 120
-    # 只有通过来源预检的有效事件才进入并发组；运行中的审核不取消，排队中的旧运行由
-    # 更新的事件替换，任何有效事件都会重新读取当前 head 与完整讨论区后重新评估。
+    # 只有通过来源预检的有效事件才进入并发组；运行中的审核不取消，待运行事件全部排队，
+    # 由总结评论的覆盖标记跳过已被并发插话覆盖的重复触发，保证任何有效事件都不会丢失。
     concurrency:
       group: ai-review-${{ github.event.workflow_run.pull_requests[0].number || inputs.pr_number || github.event.issue.number || github.event.pull_request.number || github.run_id }}
       cancel-in-progress: false
+      queue: max
     permissions:
       actions: write
       contents: write

@@ -165,6 +165,8 @@ class FakeGitHub:
         self.tree_contents = {"base-tree-sha": []}
         self._pr_reads = 0
         self.merge_error = None
+        self.issue_close_error = None
+        self.issue_create_error = None
 
     def request(self, method, path, body=None, *, timeout=30):
         self.calls.append((method, path, body))
@@ -275,6 +277,8 @@ class FakeGitHub:
             self.inline_comments.append(body)
             return {"id": len(self.inline_comments)}
         if method == "POST" and path == "/repos/%s/issues" % REPO:
+            if self.issue_create_error:
+                raise ai_review.GitHubError(500, self.issue_create_error)
             number = 900 + len(self.created_issues)
             self.created_issues.append(body)
             return {
@@ -289,6 +293,8 @@ class FakeGitHub:
             self.issue_thread_comments.append({"number": number, "body": body["body"]})
             return {"id": len(self.issue_thread_comments)}
         if method == "PATCH" and "/issues/" in path:
+            if "/issues/comments/" not in path and self.issue_close_error:
+                raise ai_review.GitHubError(500, self.issue_close_error)
             number = int(path.rsplit("/", 1)[-1])
             self.issue_updates.append((path, body))
             return {"number": number, "state": "closed"}
@@ -2652,6 +2658,234 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertIn("自动修复：已创建 issue", fake.issue_comments[-1])
         self.assertIn("AI 合并后跟进回复", fake.issue_comments[-1])
 
+    def test_close_resolved_issue_closes_before_comment_and_reports_patch_failure(self):
+        open_issues = [
+            {
+                "number": 52,
+                "title": "已解决的 issue",
+                "body": "issue 52",
+                "html_url": "https://github.com/%s/issues/52" % REPO,
+            }
+        ]
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        closed, failed = ai_review.close_resolved_issues(
+            fake,
+            42,
+            "b" * 40,
+            [{"number": 52, "reason": "本 PR 已修复"}],
+            open_issues,
+        )
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(failed, [])
+        patch_index = next(
+            index
+            for index, call in enumerate(fake.calls)
+            if call[0] == "PATCH" and call[1].endswith("/issues/52")
+        )
+        comment_index = next(
+            index
+            for index, call in enumerate(fake.calls)
+            if call[0] == "POST" and call[1].endswith("/issues/52/comments")
+        )
+        self.assertLess(patch_index, comment_index)
+        self.assertEqual(len(fake.issue_thread_comments), 1)
+
+        broken = FakeGitHub(make_pr(), DOC_FILES)
+        broken.issue_close_error = "关闭失败"
+        closed, failed = ai_review.close_resolved_issues(
+            broken,
+            42,
+            "b" * 40,
+            [{"number": 52, "reason": "本 PR 已修复"}],
+            open_issues,
+        )
+        self.assertEqual(closed, [])
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(broken.issue_thread_comments, [])
+        self.assertFalse(any(call[0] == "POST" for call in broken.calls))
+
+    def test_post_merge_reports_failed_followup_issue_and_close(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+        fake.open_issues = [
+            {
+                "number": 52,
+                "title": "已解决的 issue",
+                "body": "issue 52",
+                "html_url": "https://github.com/%s/issues/52" % REPO,
+            }
+        ]
+        fake.issue_create_error = "创建失败"
+        fake.issue_close_error = "关闭失败"
+        content = json.dumps(
+            verdict_payload(
+                summary="已复核并尝试记录后续事项。",
+                reply="已列入跟进事项并将复核关闭。",
+                issues=[
+                    {
+                        "severity": "suggestion",
+                        "title": "补充后续清理说明",
+                        "body": "后续 PR 补充清理说明。",
+                    }
+                ],
+                resolved_issues=[{"number": 52, "reason": "本 PR 已修复"}],
+            )
+        )
+        code, fake, _ = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "剩下的处理下",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.created_issues, [])
+        self.assertEqual(fake.issue_thread_comments, [])
+        summary = fake.issue_comments[-1]
+        self.assertIn("跟进 issue 创建失败：补充后续清理说明", summary)
+        self.assertIn("已解决 issue 关闭失败：#52", summary)
+
+    def test_post_merge_model_error_is_suppressed_when_pr_state_or_head_changes(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        variants = {
+            "reopened": make_pr(state="open", merged=False),
+            "head_moved": make_pr(
+                state="closed",
+                merged=True,
+                merge_commit_sha="b" * 40,
+                head={
+                    "sha": "9" * 40,
+                    "ref": "feat/demo",
+                    "repo": {"full_name": REPO},
+                },
+            ),
+        }
+        for name, latest_pr in variants.items():
+            with self.subTest(name=name):
+                fake = FakeGitHub(merged_pr, DOC_FILES, latest_pr=latest_pr)
+                with mock.patch.object(
+                    ai_review, "GitHubClient", return_value=fake
+                ), mock.patch.object(
+                    ai_review,
+                    "call_deepseek",
+                    side_effect=ai_review.ReviewError("模型调用失败"),
+                ):
+                    code = ai_review.run_review(
+                        make_env(
+                            RUN_EVENT="issue_comment",
+                            RUN_ACTION="created",
+                            TRIGGER_AUTHOR="zhubowen-bot",
+                            TRIGGER_BODY="合并后再看下",
+                        )
+                    )
+                self.assertEqual(code, 0)
+                self.assertEqual(fake.issue_comments, [])
+
+    def test_post_merge_new_pr_auto_fix_aborts_when_pr_reopened_after_generation(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        reopened_pr = make_pr(state="open", merged=False)
+        verdict = verdict_payload(
+            summary="合并后发现过期维护文档。",
+            reply="已安排独立修复 PR。",
+            auto_fix={
+                "mode": "new_pr",
+                "title": "更新过期维护文档",
+                "instructions": "把 docs/old.md 里的 old 改成 new",
+                "issue_title": "docs/old.md 已过期",
+                "issue_body": "说明过期内容与修复方案。",
+                "pr_title": "docs: 更新过期维护文档",
+                "target_files": ["docs/old.md"],
+            },
+        )
+        fix_payload = {
+            "summary": "更新过期维护文档",
+            "changes": [{"path": "docs/old.md", "edits": [{"old": "old", "new": "new"}]}],
+        }
+        commits = [
+            {"commit": {"message": "fix\n\nGuncat-AI-Auto-Fix: true"}},
+        ]
+        fake = FakeGitHub(merged_pr, DOC_FILES, commits=commits)
+        fake.pr_versions = [merged_pr, merged_pr, reopened_pr]
+        fake.file_contents = {"docs/old.md": "old content"}
+        code, fake, deepseek = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            None,
+            fake=fake,
+            commits=commits,
+            side_effect=[
+                (json.dumps(verdict), {}, "stop"),
+                (json.dumps(fix_payload), {}, "stop"),
+            ],
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "顺便看下过期文档",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(deepseek.call_count, 2)
+        self.assertEqual(fake.created_issues, [])
+        self.assertEqual(fake.created_pulls, [])
+        self.assertEqual(fake.created_refs, [])
+        self.assertEqual(fake.issue_comments, [])
+
+    def test_post_merge_freshness_check_blocks_followup_actions_after_reopen(self):
+        merged_pr = make_pr(
+            state="closed",
+            merged=True,
+            merge_commit_sha="b" * 40,
+        )
+        reopened_pr = make_pr(state="open", merged=False)
+        fake = FakeGitHub(merged_pr, DOC_FILES)
+        fake.pr_versions = [merged_pr, merged_pr, reopened_pr]
+        content = json.dumps(
+            verdict_payload(
+                summary="已复核后续事项。",
+                reply="已列入跟进。",
+                issues=[
+                    {
+                        "severity": "suggestion",
+                        "title": "补充后续清理说明",
+                        "body": "后续 PR 补充。",
+                    }
+                ],
+            )
+        )
+        code, fake, _ = self.run_flow(
+            merged_pr,
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "剩下的处理下",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.created_issues, [])
+        self.assertEqual(fake.issue_comments, [])
+
     def test_closed_unmerged_pr_followup_does_not_close_issues(self):
         closed_pr = make_pr(state="closed", merged=False)
         fake = FakeGitHub(closed_pr, DOC_FILES)
@@ -2983,6 +3217,7 @@ class WorkflowConfigTests(unittest.TestCase):
         self.assertIn("TRIGGER_ID:", text)
         self.assertIn("TRIGGER_TIME:", text)
         self.assertIn("timeout-minutes: 120", text)
+        self.assertIn("queue: max", text)
 
     def test_ci_report_workflow_reports_codeql_and_adds_required_permissions(self):
         text = (ROOT / ".github" / "workflows" / "ci-report.yml").read_text(
@@ -2997,6 +3232,9 @@ class WorkflowConfigTests(unittest.TestCase):
         self.assertIn("concurrency:", text)
         self.assertIn("refs/pull/%s/merge", text)
         self.assertIn("merge_commit_sha", text)
+        self.assertIn("queue: max", text)
+        self.assertIn("source_is_merge_commit", text)
+        self.assertIn("def api_get_all(", text)
         self.assertIn(
             "CODEQL_WAIT_TIMEOUT_SECONDS: ${{ vars.CODEQL_WAIT_TIMEOUT_SECONDS }}",
             text,
