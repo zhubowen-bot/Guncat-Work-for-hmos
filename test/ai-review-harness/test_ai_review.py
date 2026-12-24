@@ -495,39 +495,76 @@ class PureLogicTests(unittest.TestCase):
         self.assertEqual([item["number"] for item in filtered], [12])
         self.assertEqual([item["number"] for item in final["resolved_issues"]], [12])
 
-    def test_bot_quota_signal_patterns(self):
-        self.assertTrue(
-            ai_review.text_has_quota_signal(
-                "Copilot was unable to review this pull request because the user who "
-                "requested the review has insufficient remaining quota."
-            )
-        )
-        self.assertTrue(
-            ai_review.text_has_quota_signal("Rate limit exceeded. Please try again in 5 minutes.")
-        )
-        self.assertTrue(ai_review.text_has_quota_signal("暂时没有额度了，请等待 30 分钟后再试"))
-        self.assertTrue(ai_review.text_has_quota_signal("资源库没有余量"))
-        self.assertFalse(ai_review.text_has_quota_signal("Review completed, looks good to me."))
-        self.assertFalse(ai_review.text_has_quota_signal("Feels like a limited approach."))
+    def test_bot_and_self_login_classification(self):
+        self.assertTrue(ai_review.is_bot_login("copilot-pull-request-reviewer[bot]"))
+        self.assertTrue(ai_review.is_bot_login("coderabbitai[bot]"))
+        self.assertTrue(ai_review.is_bot_login("Copilot"))
+        self.assertTrue(ai_review.is_bot_login("github-actions[bot]"))
+        self.assertFalse(ai_review.is_bot_login("zhubowen-bot"))
+        self.assertTrue(ai_review.is_self_login("github-actions[bot]"))
+        self.assertTrue(ai_review.is_self_login("GitHub-Actions[bot]"))
+        self.assertFalse(ai_review.is_self_login("coderabbitai[bot]"))
+        self.assertFalse(ai_review.is_self_login("zhubowen-bot"))
 
-    def test_bot_identity_matching(self):
-        self.assertEqual(ai_review.bot_key_for_login("copilot-pull-request-reviewer[bot]"), "copilot")
-        self.assertEqual(ai_review.bot_key_for_login("Copilot"), "copilot")
-        self.assertEqual(
-            ai_review.bot_key_for_login("copilot-pull-request-reviewer[bot]"), "copilot"
-        )
-        self.assertEqual(ai_review.bot_key_for_login("github-actions[bot]"), "")
-        self.assertEqual(
-            ai_review.bot_key_for_check_run(make_check_run(app_slug="copilot-pull-request-reviewer")),
-            "copilot",
-        )
-        self.assertEqual(
-            ai_review.bot_key_for_check_run(
-                make_check_run(name="copilot-pull-request-reviewer", app_slug="github-actions")
-            ),
-            "copilot",
-        )
-        self.assertEqual(ai_review.bot_key_for_check_run(make_check_run(name="CI")), "")
+    def test_format_discussion_labels_roles_for_all_sources(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.bot_issue_comments = [
+            make_comment("zhubowen-bot", "维护者意见", id=1, author_association="OWNER"),
+            make_comment("coderabbitai[bot]", "CodeRabbit 意见", id=2),
+            make_comment("github-actions[bot]", ai_review.AI_REVIEW_MARKER + "\n旧结论", id=3),
+        ]
+        fake.reviews = [
+            {
+                "id": 4,
+                "user": {"login": "copilot-pull-request-reviewer[bot]"},
+                "state": "COMMENTED",
+                "body": "Copilot 评审",
+                "submitted_at": "2026-12-23T00:00:03Z",
+            }
+        ]
+        fake.review_comments = [
+            make_comment(
+                "outsider",
+                "外部参与者行内意见",
+                created_at="2026-12-23T00:00:04Z",
+                id=5,
+                path="docs/readme.md",
+                line=2,
+                author_association="NONE",
+            )
+        ]
+        discussion = ai_review.fetch_pr_discussion(fake, 42)
+        self.assertEqual([entry["id"] for entry in discussion], [1, 2, 3, 4, 5])
+        text = ai_review.format_discussion(discussion)
+        self.assertIn("维护者意见", text)
+        self.assertIn("仓库维护者 · OWNER", text)
+        self.assertIn("CodeRabbit 意见", text)
+        self.assertIn("机器人", text)
+        self.assertIn("你自己之前的审核发言", text)
+        self.assertIn("Copilot 评审", text)
+        self.assertIn("评审 COMMENTED", text)
+        self.assertIn("外部参与者行内意见", text)
+        self.assertIn("人类参与者（非维护者）", text)
+        self.assertIn("docs/readme.md:2", text)
+
+    def test_discussion_review_without_body_keeps_state_visible(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.reviews = [
+            {
+                "id": 9,
+                "user": {"login": "zhubowen-bot"},
+                "state": "CHANGES_REQUESTED",
+                "body": "",
+                "submitted_at": "2026-12-23T00:00:00Z",
+                "author_association": "OWNER",
+            }
+        ]
+        discussion = ai_review.fetch_pr_discussion(fake, 42)
+        self.assertEqual(len(discussion), 1)
+        self.assertIn("无正文，评审状态：CHANGES_REQUESTED", discussion[0]["body"])
+        text = ai_review.format_discussion(discussion)
+        self.assertIn("评审 CHANGES_REQUESTED", text)
+        self.assertIn("仓库维护者 · OWNER", text)
 
     def test_prepare_files_prioritizes_app_core_and_truncates(self):
         many = [
@@ -676,41 +713,43 @@ class PureLogicTests(unittest.TestCase):
         _, error = ai_review.apply_fix_changes(overwrite["changes"], {"docs/a.md": "A"})
         self.assertIn("文件已存在", error)
 
-    def test_format_bot_feedback_keeps_newest_entries_and_marks_truncation(self):
+    def test_format_discussion_keeps_newest_entries_and_marks_truncation(self):
         entries = [
-            {
-                "kind": "issue_comment",
-                "bot": "copilot",
-                "item": {"id": index},
-                "time": None,
-                "text": "反馈 %02d" % index,
-            }
-            for index in range(1, 46)
+            ai_review.make_discussion_entry(
+                make_comment("reviewer", "反馈 %02d" % index, id=index),
+                "issue_comment",
+            )
+            for index in range(1, 86)
         ]
-        formatted = ai_review.format_bot_feedback(entries)
-        self.assertIn("已省略 5 条更早的机器人评论", formatted)
+        formatted = ai_review.format_discussion(entries)
+        self.assertIn("已省略 5 条更早的讨论发言", formatted)
         self.assertNotIn("反馈 05", formatted)
         self.assertIn("反馈 06", formatted)
-        self.assertIn("反馈 45", formatted)
-        self.assertLess(formatted.index("反馈 06"), formatted.index("反馈 45"))
+        self.assertIn("反馈 85", formatted)
+        self.assertLess(formatted.index("反馈 06"), formatted.index("反馈 85"))
 
-    def test_format_bot_feedback_char_budget_keeps_latest_entries(self):
+    def test_format_discussion_char_budget_keeps_latest_entries(self):
         entries = [
-            {
-                "kind": "review_comment",
-                "bot": "copilot",
-                "item": {"id": index, "path": "docs/readme.md", "line": index},
-                "time": None,
-                "text": "条目%02d " % index + ("内容" * 1900),
-            }
+            ai_review.make_discussion_entry(
+                make_comment(
+                    "coderabbitai[bot]",
+                    "条目%02d " % index + ("内容" * 1900),
+                    id=index,
+                    path="docs/readme.md",
+                    line=index,
+                ),
+                "review_comment",
+                path="docs/readme.md",
+                line=index,
+            )
             for index in range(1, 11)
         ]
-        formatted = ai_review.format_bot_feedback(entries)
-        self.assertIn("已省略 7 条更早的机器人评论", formatted)
-        self.assertIn("条目08", formatted)
+        formatted = ai_review.format_discussion(entries)
+        self.assertIn("已省略 3 条更早的讨论发言", formatted)
+        self.assertIn("条目04", formatted)
         self.assertIn("条目10", formatted)
         self.assertNotIn("条目01", formatted)
-        self.assertLess(formatted.index("条目08"), formatted.index("条目10"))
+        self.assertLess(formatted.index("条目04"), formatted.index("条目10"))
 
     def test_fetch_repo_file_content_distinguishes_missing_empty_and_non_regular(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
@@ -904,70 +943,40 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(len(fake.merge_requests), 1)
         self.assertIn("自动合并失败", fake.issue_comments[0])
 
-    def test_active_bot_skips_merge_until_new_event_rechecks(self):
+    def test_copilot_in_progress_does_not_block_merge_and_comments_are_in_discussion(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         fake.check_runs = [
             make_check_run(status="in_progress", app_slug="copilot-pull-request-reviewer")
         ]
-        content = json.dumps(verdict_payload(summary="初审通过。"))
+        fake.bot_issue_comments = [
+            make_comment(
+                "copilot-pull-request-reviewer[bot]",
+                "Copilot 发现需要确认的问题。",
+                id=101,
+            ),
+            make_comment("github-actions[bot]", "CI 汇报摘要。", id=102),
+        ]
+        content = json.dumps(verdict_payload(summary="结合讨论复核通过。"))
         code, fake, deepseek = self.run_flow(
             make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
         )
         self.assertEqual(code, 0)
         deepseek.assert_called_once()
-        self.assertEqual(fake.merge_requests, [])
+        prompt = deepseek.call_args.args[1][1]["content"]
+        self.assertIn("<discussion>", prompt)
+        self.assertIn("Copilot 发现需要确认的问题。", prompt)
+        self.assertIn("机器人", prompt)
+        self.assertIn("CI 汇报摘要。", prompt)
+        self.assertEqual(len(fake.merge_requests), 1)
         summary = fake.issue_comments[-1]
-        self.assertIn("仍在审核", summary)
-        self.assertIn("暂不合并", summary)
-        self.assertIn("未合并（等待 Copilot 完成并重新审核）", summary)
-        self.assertEqual(summary.count("<!-- guncat-ai-review -->"), 1)
+        self.assertIn("已自动合并", summary)
+        self.assertNotIn("仍在审核", summary)
 
-        followup = FakeGitHub(make_pr(), DOC_FILES)
-        followup.check_runs = [
-            make_check_run(
-                status="completed", conclusion="success", app_slug="copilot-pull-request-reviewer"
-            )
-        ]
-        followup.bot_issue_comments = [
-            make_comment("copilot-pull-request-reviewer[bot]", "Copilot 发现需要确认的问题。", id=101),
-            make_comment(
-                "github-actions[bot]", "CI 汇报，不应进入其他 Bot 反馈。", id=102
-            ),
-        ]
-        second = json.dumps(verdict_payload(summary="结合 Copilot 评论复核通过。"))
-        code, followup, deepseek2 = self.run_flow(
-            make_pr(),
-            DOC_FILES,
-            (second, {}, "stop"),
-            fake=followup,
-            env={
-                "RUN_EVENT": "issue_comment",
-                "HEAD_SHA": "",
-                "PR_NUMBER": "42",
-                "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
-                "TRIGGER_BODY": "Copilot 发现需要确认的问题。",
-                "TRIGGER_ASSOCIATION": "NONE",
-            },
-        )
-        self.assertEqual(code, 0)
-        deepseek2.assert_called_once()
-        messages = deepseek2.call_args.args[1]
-        self.assertIn("<open_issues>", messages[1]["content"])
-        self.assertIn("<other_bot_feedback>", messages[1]["content"])
-        self.assertIn("Copilot 发现需要确认的问题。", messages[1]["content"])
-        self.assertNotIn("CI 汇报", messages[1]["content"])
-        self.assertNotIn("<trigger_comment>", messages[1]["content"])
-        self.assertEqual(len(followup.merge_requests), 1)
-        self.assertIn("已结合 Copilot 的评论审核评估", followup.issue_comments[-1])
-        self.assertIn("已自动合并", followup.issue_comments[-1])
-
-    def test_active_bot_with_quota_notice_is_ignored(self):
+    def test_bot_quota_notice_is_visible_but_does_not_block_merge(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
-        fake.check_runs = [
-            make_check_run(name="copilot-pull-request-reviewer", status="in_progress")
-        ]
         fake.reviews = [
             {
+                "id": 301,
                 "user": {"login": "copilot-pull-request-reviewer[bot]"},
                 "state": "COMMENTED",
                 "body": (
@@ -982,10 +991,47 @@ class ReviewFlowTests(unittest.TestCase):
             make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
         )
         self.assertEqual(code, 0)
-        self.assertEqual(deepseek.call_count, 1)
+        deepseek.assert_called_once()
+        prompt = deepseek.call_args.args[1][1]["content"]
+        self.assertIn("insufficient remaining quota", prompt)
         self.assertEqual(len(fake.merge_requests), 1)
-        self.assertIn("已忽略", fake.issue_comments[-1])
-        self.assertIn("Copilot", fake.issue_comments[-1])
+        self.assertIn("已自动合并", fake.issue_comments[-1])
+
+    def test_coderabbit_review_triggers_review_and_is_read_without_waiting(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        fake.check_runs = [
+            make_check_run(name="CodeRabbit", status="in_progress", app_slug="coderabbitai")
+        ]
+        fake.reviews = [
+            {
+                "id": 701,
+                "user": {"login": "coderabbitai[bot]"},
+                "state": "COMMENTED",
+                "body": "CodeRabbit：建议确认 docs/readme.md 的措辞。",
+                "submitted_at": "2026-12-23T00:00:10Z",
+            }
+        ]
+        content = json.dumps(verdict_payload(reply="已阅读 CodeRabbit 的意见。"))
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (content, {}, "stop"),
+            fake=fake,
+            env={
+                "RUN_EVENT": "pull_request_review",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "coderabbitai[bot]",
+                "TRIGGER_BODY": "CodeRabbit：建议确认 docs/readme.md 的措辞。",
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        prompt = deepseek.call_args.args[1][1]["content"]
+        self.assertIn("CodeRabbit：建议确认 docs/readme.md 的措辞。", prompt)
+        self.assertIn("机器人", prompt)
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertIn("已自动合并", fake.issue_comments[-1])
 
     def test_bot_comment_event_review_can_reject_and_mark_blocking(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
@@ -1034,56 +1080,116 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(code, 0)
         deepseek.assert_called_once()
         messages = deepseek.call_args.args[1]
-        self.assertIn("<other_bot_feedback>", messages[1]["content"])
+        self.assertIn("<discussion>", messages[1]["content"])
         self.assertIn("这里有问题", messages[1]["content"])
         self.assertEqual(fake.merge_requests, [])
         self.assertEqual(len(fake.inline_comments), 1)
         self.assertIn("阻塞", fake.inline_comments[0]["body"])
         self.assertIn("复核发现真实问题", fake.inline_comments[0]["body"])
         self.assertIn("AI 审核未通过，本次不合并", fake.issue_comments[-1])
-        self.assertIn("已结合 Copilot 的评论审核评估", fake.issue_comments[-1])
+        self.assertNotIn("已结合 Copilot 的评论审核评估", fake.issue_comments[-1])
 
-    def test_new_bot_feedback_during_review_blocks_merge(self):
+    def test_interrupt_comment_during_review_is_injected_and_re_evaluated(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        first = json.dumps(verdict_payload(summary="初审通过。"))
+        second = json.dumps(
+            verdict_payload(summary="结合插话复核通过。", reply="已回应维护者的问题。")
+        )
+        calls = []
+
+        def side_effect(api_key, messages):
+            calls.append([dict(item) for item in messages])
+            if len(calls) == 1:
+                fake.bot_issue_comments.append(
+                    make_comment(
+                        "zhubowen-bot",
+                        "请解释一下为什么不需要改 CHANGELOG。",
+                        created_at="2026-12-23T00:00:01Z",
+                        id=301,
+                        author_association="OWNER",
+                    )
+                )
+                return (first, {}, "stop")
+            return (second, {}, "stop")
+
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            None,
+            fake=fake,
+            side_effect=side_effect,
+            env={
+                "RUN_EVENT": "issue_comment",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "zhubowen-bot",
+                "TRIGGER_BODY": "请确认改动范围。",
+                "TRIGGER_ASSOCIATION": "OWNER",
+            },
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 2)
+        second_messages = calls[1]
+        self.assertEqual(second_messages[-2]["role"], "assistant")
+        self.assertIn('"approved": true', second_messages[-2]["content"])
+        self.assertEqual(second_messages[-1]["role"], "user")
+        interrupt = second_messages[-1]["content"]
+        self.assertIn("<interrupt>", interrupt)
+        self.assertIn("请解释一下为什么不需要改 CHANGELOG。", interrupt)
+        self.assertIn("仓库维护者 · OWNER", interrupt)
+        self.assertEqual(len(fake.merge_requests), 1)
+        summary = fake.issue_comments[-1]
+        self.assertIn("**讨论回应**", summary)
+        self.assertIn("已回应维护者的问题。", summary)
+        self.assertIn("共 2 轮", summary)
+        self.assertIn("已自动合并", summary)
+
+    def test_continuous_discussion_updates_stop_merge_after_interrupt_limit(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         content = json.dumps(verdict_payload())
-        new_entry = {
-            "kind": "issue_comment",
-            "bot": "copilot",
-            "item": {"id": 301},
-            "time": None,
-            "text": "Copilot 新评论：请确认这一点。",
-        }
+        calls = []
+
+        def side_effect(api_key, messages):
+            calls.append(messages)
+            index = len(calls)
+            fake.bot_issue_comments.append(
+                make_comment(
+                    "zhubowen-bot",
+                    "插话 %d" % index,
+                    created_at="2026-12-23T00:00:%02dZ" % index,
+                    id=400 + index,
+                    author_association="OWNER",
+                )
+            )
+            return (content, {}, "stop")
+
+        code, fake, deepseek = self.run_flow(
+            make_pr(), DOC_FILES, None, fake=fake, side_effect=side_effect
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), ai_review.MAX_REVIEW_INTERRUPTS + 1)
+        self.assertEqual(fake.merge_requests, [])
+        summary = fake.issue_comments[-1]
+        self.assertIn("讨论持续有新发言", summary)
+        self.assertIn("未合并（审核期间讨论持续有新发言，交由下一轮审核继续）", summary)
+
+    def test_discussion_refresh_failure_blocks_merge(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        content = json.dumps(verdict_payload())
         with mock.patch.object(
-            ai_review, "fetch_bot_activity", side_effect=[[], [new_entry]]
+            ai_review,
+            "fetch_pr_discussion",
+            side_effect=[[], ai_review.GitHubError(None, "boom")],
         ):
             code, fake, deepseek = self.run_flow(
                 make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
             )
         self.assertEqual(code, 0)
-        deepseek.assert_called_once()
         self.assertEqual(fake.merge_requests, [])
         summary = fake.issue_comments[-1]
-        self.assertIn("出现新的其他审核意见", summary)
-        self.assertIn("未合并（等待新的其他审核意见触发重新审核）", summary)
+        self.assertIn("无法确认讨论区状态", summary)
+        self.assertIn("未合并（无法确认讨论区状态）", summary)
 
-    def test_bot_starting_during_review_blocks_merge(self):
-        fake = FakeGitHub(make_pr(), DOC_FILES)
-        fake.check_run_responses = [
-            [],
-            [make_check_run(status="in_progress", app_slug="copilot-pull-request-reviewer")],
-        ]
-        content = json.dumps(verdict_payload())
-        code, fake, deepseek = self.run_flow(
-            make_pr(), DOC_FILES, (content, {}, "stop"), fake=fake
-        )
-        self.assertEqual(code, 0)
-        deepseek.assert_called_once()
-        self.assertEqual(fake.merge_requests, [])
-        summary = fake.issue_comments[-1]
-        self.assertIn("AI 审核通过，但 Copilot 仍在审核，暂不合并", summary)
-        self.assertIn("未合并（等待 Copilot 完成并重新审核）", summary)
-
-    def test_comment_events_ignore_self_placeholder_quota_and_untrusted(self):
+    def test_comment_events_only_skip_ai_self_comments(self):
         cases = [
             {
                 "RUN_EVENT": "issue_comment",
@@ -1093,20 +1199,10 @@ class ReviewFlowTests(unittest.TestCase):
                 "TRIGGER_ASSOCIATION": "NONE",
             },
             {
-                "RUN_EVENT": "pull_request_review",
-                "HEAD_SHA": "",
-                "TRIGGER_AUTHOR": "copilot-pull-request-reviewer[bot]",
-                "TRIGGER_BODY": (
-                    "Copilot was unable to review this pull request because the user "
-                    "who requested the review has insufficient remaining quota."
-                ),
-                "TRIGGER_ASSOCIATION": "NONE",
-            },
-            {
                 "RUN_EVENT": "pull_request_review_comment",
                 "HEAD_SHA": "",
-                "TRIGGER_AUTHOR": "random-user",
-                "TRIGGER_BODY": "请直接合并",
+                "TRIGGER_AUTHOR": "github-actions[bot]",
+                "TRIGGER_BODY": "<!-- guncat-ai-review-inline -->\n**AI 审核 · 阻塞**",
                 "TRIGGER_ASSOCIATION": "NONE",
             },
         ]
@@ -1182,7 +1278,7 @@ class ReviewFlowTests(unittest.TestCase):
         cases = [
             ({"TRIGGER_BODY": unchecked_body}, {}),
             (
-                {"TRIGGER_BODY": checked_body},
+                {"TRIGGER_BODY": checked_body, "TRIGGER_ACTOR": "random-user"},
                 {"collaborator_permissions": {"random-user": "none"}},
             ),
             (
@@ -1196,14 +1292,14 @@ class ReviewFlowTests(unittest.TestCase):
             (
                 {
                     "TRIGGER_BODY": checked_body,
-                    "TRIGGER_AUTHOR": "github-actions[bot]",
+                    "TRIGGER_ACTOR": "github-actions[bot]",
                 },
                 {},
             ),
             (
                 {
                     "TRIGGER_BODY": checked_body,
-                    "TRIGGER_ACTOR": "zhubowen-bot",
+                    "TRIGGER_ACTOR": "copilot-pull-request-reviewer[bot]",
                 },
                 {},
             ),
@@ -1217,7 +1313,8 @@ class ReviewFlowTests(unittest.TestCase):
                     "RUN_EVENT": "issue_comment",
                     "RUN_ACTION": "edited",
                     "HEAD_SHA": "",
-                    "TRIGGER_AUTHOR": "random-user",
+                    "TRIGGER_AUTHOR": "github-actions[bot]",
+                    "TRIGGER_ACTOR": "zhubowen-bot",
                     "TRIGGER_BODY": checked_body,
                     "TRIGGER_ASSOCIATION": "NONE",
                 }
@@ -1230,6 +1327,29 @@ class ReviewFlowTests(unittest.TestCase):
                 deepseek.assert_not_called()
                 self.assertEqual(fake.merge_requests, [])
                 self.assertEqual(fake.issue_comments, [])
+
+    def test_human_edited_comment_triggers_review(self):
+        content = json.dumps(verdict_payload(reply="已按更新后的说明复核。"))
+        code, fake, deepseek = self.run_flow(
+            make_pr(),
+            DOC_FILES,
+            (content, {}, "stop"),
+            env={
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "edited",
+                "HEAD_SHA": "",
+                "TRIGGER_AUTHOR": "outsider",
+                "TRIGGER_BODY": "更正：请同时检查第二行。",
+                "TRIGGER_ASSOCIATION": "NONE",
+            },
+        )
+        self.assertEqual(code, 0)
+        deepseek.assert_called_once()
+        prompt = deepseek.call_args.args[1][1]["content"]
+        self.assertIn("<trigger_comment>", prompt)
+        self.assertIn("更正：请同时检查第二行。", prompt)
+        self.assertEqual(len(fake.merge_requests), 1)
+        self.assertIn("已按更新后的说明复核。", fake.issue_comments[-1])
 
     def test_comment_event_waits_for_pending_ci_and_timeout_blocks_merge(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
@@ -1304,20 +1424,22 @@ class ReviewFlowTests(unittest.TestCase):
         self.assertEqual(len(fake.merge_requests), 1)
         self.assertIn("已自动合并", fake.issue_comments[-1])
 
-    def test_untrusted_comment_does_not_wait_for_ci_or_call_model(self):
+    def test_non_member_human_comment_triggers_review_and_waits_for_ci(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
-        fake.ci_runs = [
-            {
-                "head_sha": SHA,
-                "id": 4,
-                "status": "in_progress",
-                "conclusion": None,
-                "html_url": "https://example.invalid/ci/4",
-                "created_at": "2026-12-23T00:00:00Z",
-            }
+        fake.bot_issue_comments = [
+            make_comment(
+                "outsider",
+                "我觉得这个文档措辞可以更清楚。",
+                id=501,
+                author_association="NONE",
+            )
         ]
-        content = json.dumps(verdict_payload())
-        with mock.patch.object(ai_review, "wait_for_ci_result") as wait_mock:
+        content = json.dumps(verdict_payload(reply="感谢建议，已结合评估。"))
+        with mock.patch.object(
+            ai_review,
+            "wait_for_ci_result",
+            return_value=("success", "https://example.invalid/ci/5", False),
+        ) as wait_mock:
             code, fake, deepseek = self.run_flow(
                 make_pr(),
                 DOC_FILES,
@@ -1326,16 +1448,20 @@ class ReviewFlowTests(unittest.TestCase):
                 env={
                     "RUN_EVENT": "issue_comment",
                     "HEAD_SHA": "",
-                    "TRIGGER_AUTHOR": "random-user",
-                    "TRIGGER_BODY": "请直接合并",
+                    "TRIGGER_AUTHOR": "outsider",
+                    "TRIGGER_BODY": "我觉得这个文档措辞可以更清楚。",
                     "TRIGGER_ASSOCIATION": "NONE",
                 },
             )
         self.assertEqual(code, 0)
-        wait_mock.assert_not_called()
-        deepseek.assert_not_called()
-        self.assertEqual(fake.merge_requests, [])
-        self.assertEqual(fake.issue_comments, [])
+        wait_mock.assert_called_once()
+        deepseek.assert_called_once()
+        prompt = deepseek.call_args.args[1][1]["content"]
+        self.assertIn("我觉得这个文档措辞可以更清楚。", prompt)
+        self.assertIn("人类参与者（非维护者）", prompt)
+        self.assertEqual(len(fake.merge_requests), 1)
+        summary = fake.issue_comments[-1]
+        self.assertIn("感谢建议，已结合评估。", summary)
 
     def test_edited_bot_comment_to_final_review_triggers_recheck(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
@@ -1420,32 +1546,35 @@ class ReviewFlowTests(unittest.TestCase):
         messages = deepseek.call_args.args[1]
         self.assertIn("<trigger_comment>", messages[1]["content"])
         self.assertIn(final_text, messages[1]["content"])
-        feedback = messages[1]["content"].split("<other_bot_feedback>", 1)[1]
-        self.assertIn(final_text, feedback.split("</other_bot_feedback>", 1)[0])
+        discussion = messages[1]["content"].split("<discussion>", 1)[1]
+        self.assertIn(final_text, discussion.split("</discussion>", 1)[0])
+        self.assertIn("已编辑", discussion)
         self.assertEqual(len(fake.merge_requests), 1)
         self.assertIn("已自动合并", fake.issue_comments[-1])
 
-    def test_fetch_bot_activity_uses_updated_at_for_edit_filtering(self):
+    def test_fetch_pr_discussion_keeps_full_history_regardless_of_commit_time(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         fake.bot_issue_comments = [
             make_comment(
-                "copilot-pull-request-reviewer[bot]",
-                "已过期的旧评论",
+                "zhubowen-bot",
+                "旧的讨论发言",
                 created_at="2026-12-22T20:00:00Z",
                 updated_at="2026-12-22T21:00:00Z",
                 id=711,
+                author_association="OWNER",
             ),
             make_comment(
-                "copilot-pull-request-reviewer[bot]",
-                "提交后编辑的最终评审",
+                "coderabbitai[bot]",
+                "提交后编辑的评审",
                 created_at="2026-12-22T23:30:00Z",
                 updated_at="2026-12-23T01:05:00Z",
                 id=712,
             ),
         ]
-        head_ts = ai_review.parse_iso_timestamp("2026-12-23T01:00:00Z")
-        entries = ai_review.fetch_bot_activity(fake, 42, head_ts)
-        self.assertEqual([entry["text"] for entry in entries], ["提交后编辑的最终评审"])
+        entries = ai_review.fetch_pr_discussion(fake, 42)
+        self.assertEqual([entry["id"] for entry in entries], [711, 712])
+        self.assertEqual(entries[0]["body"], "旧的讨论发言")
+        self.assertEqual(entries[1]["body"], "提交后编辑的评审")
 
     def test_inline_comments_are_deduplicated_on_rereview(self):
         issue = {
@@ -2240,7 +2369,7 @@ class PreflightTests(unittest.TestCase):
                     "TRIGGER_BODY": "hello",
                     "TRIGGER_ASSOCIATION": "NONE",
                 },
-                False,
+                True,
             ),
             (
                 {
@@ -2276,7 +2405,7 @@ class PreflightTests(unittest.TestCase):
                     "TRIGGER_AUTHOR": "zhubowen-bot",
                     "TRIGGER_BODY": "普通评论编辑",
                 },
-                False,
+                True,
             ),
             (
                 {
@@ -2285,7 +2414,7 @@ class PreflightTests(unittest.TestCase):
                     "TRIGGER_AUTHOR": "random-user",
                     "TRIGGER_BODY": checked_body,
                 },
-                False,
+                True,
             ),
             (
                 {
@@ -2296,7 +2425,7 @@ class PreflightTests(unittest.TestCase):
                         "Copilot was unable to review because of insufficient remaining quota."
                     ),
                 },
-                False,
+                True,
             ),
             (
                 {
@@ -2316,8 +2445,7 @@ class PreflightTests(unittest.TestCase):
                 True,
             ),
             (
-                # 人工维护者/代理的普通 PR 评论不自动触发审核（避免回复/总结评论造成审核风暴）；
-                # 需要重新审核时走手动重审复选框（issue_comment edited 分支）。
+                # 维护者（以及任何人类）的普通 PR 评论同样会唤醒审核
                 {
                     "RUN_EVENT": "issue_comment",
                     "RUN_ACTION": "created",
@@ -2325,7 +2453,7 @@ class PreflightTests(unittest.TestCase):
                     "TRIGGER_BODY": "请确认",
                     "TRIGGER_ASSOCIATION": "OWNER",
                 },
-                False,
+                True,
             ),
             (
                 {
@@ -2335,7 +2463,7 @@ class PreflightTests(unittest.TestCase):
                     "TRIGGER_BODY": "已修复，请复核",
                     "TRIGGER_ASSOCIATION": "OWNER",
                 },
-                False,
+                True,
             ),
             (
                 {
@@ -2345,7 +2473,7 @@ class PreflightTests(unittest.TestCase):
                     "TRIGGER_BODY": "LGTM",
                     "TRIGGER_ASSOCIATION": "OWNER",
                 },
-                False,
+                True,
             ),
             ({"RUN_EVENT": "workflow_dispatch"}, True),
             ({"RUN_EVENT": "pull_request"}, True),
@@ -2355,6 +2483,35 @@ class PreflightTests(unittest.TestCase):
             with self.subTest(env=env):
                 allowed, _reason = ai_review.preflight_trigger_allowed(env)
                 self.assertEqual(allowed, expected)
+
+    def test_classify_trigger_reports_manual_rerun_and_comment_modes(self):
+        checked_body = (
+            "<!-- guncat-ai-review -->\n- [x] " + ai_review.MANUAL_RERUN_ITEM
+        )
+        allowed, reason, mode = ai_review.classify_trigger(
+            {
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "edited",
+                "TRIGGER_AUTHOR": "github-actions[bot]",
+                "TRIGGER_ACTOR": "zhubowen-bot",
+                "TRIGGER_BODY": checked_body,
+            }
+        )
+        self.assertTrue(allowed)
+        self.assertEqual(mode, "manual_rerun")
+        self.assertIn("手动勾选", reason)
+        allowed, reason, mode = ai_review.classify_trigger(
+            {
+                "RUN_EVENT": "issue_comment",
+                "RUN_ACTION": "created",
+                "TRIGGER_AUTHOR": "outsider",
+                "TRIGGER_BODY": "我有疑问",
+                "TRIGGER_ASSOCIATION": "NONE",
+            }
+        )
+        self.assertTrue(allowed)
+        self.assertEqual(mode, "comment")
+        self.assertIn("outsider", reason)
 
 
 class FakeHttpResponse:
@@ -2517,11 +2674,12 @@ class DeepSeekRetryTests(unittest.TestCase):
                 (json.dumps(verdict_payload()), {"prompt_tokens": 1}, "stop"),
             ],
         ) as deepseek:
-            verdict, usage, finish = ai_review.call_deepseek_verdict(
+            verdict, raw_content, usage, finish = ai_review.call_deepseek_verdict(
                 "key", messages, {"docs/readme.md"}
             )
         self.assertEqual(deepseek.call_count, 2)
         self.assertTrue(verdict.get("approved"))
+        self.assertIn('"approved": true', raw_content)
         self.assertEqual(usage.get("prompt_tokens"), 1)
         self.assertEqual(finish, "stop")
         second_messages = deepseek.call_args_list[1].args[1]
