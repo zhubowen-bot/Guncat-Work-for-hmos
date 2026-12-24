@@ -9,10 +9,14 @@ from guncat_office import Doc, get_theme, Theme
 doc = Doc(title="文档标题", subtitle="副标题", theme="editorial-ivory" | Theme,
           author="作者/机构", meta=["部门", "2026 · 03"], page="A4" | "Letter",
           margins=(2.2, 2.0, 2.0, 2.0),  # 上、右、下、左 cm（以实际签名为准）
-          header_text="页眉短标题", footer_text="页脚文字")
+          header_text="页眉短标题", footer_text="页脚文字",
+          header_right=None, brand=None, line_spacing=1.55, space_after_pt=7.0,
+          first_indent_chars=2.0, h1_page_break=True, even_odd_headers=False)
 ```
 
 主题预设同 PPT（editorial-ivory、midnight-cinema、swiss-paper、botanical-archive、signal-blue、terracotta-studio、black-gold、rose-editorial、academic-paper、neon-studio、oceanic-depths、kraft-journal、nordic-fog）。用 get_theme("...").with_(palette={"accent": "#..."}) 微调；theme.c("accent") 取色。默认主题字体：衬线标题 + 无衬线正文 + 拉丁字体；可在主题/文档参数里覆写。
+
+- **版式与白标**：`line_spacing` / `space_after_pt` / `first_indent_chars` 控制正文默认排版（传 0 可取消首行缩进；段落方法仍可逐段覆盖）；`h1_page_break=False` 让 H1 默认不分页；`brand="自定义"` 统一页眉右侧/封面署名/文档属性，`brand=""` 清除引擎署名（也可单独用 `cover_brand` / `brand_doc` / `header_right`）；`keywords`、`comments`、`last_modified_by` 覆盖文档属性；`even_odd_headers=True` 配合 `even_header_text` / `even_header_right` / `even_footer_text` 设置偶数页页眉页脚。`theme.with_(cover_style="centered", art=False)` 可把封面默认样式/装饰存入主题。
 
 ## 2. 封面、目录与章节
 
@@ -21,8 +25,9 @@ doc.cover(kicker="RESEARCH REPORT · 2026", title="体验，成为新的增长�
           subtitle="来自 12 个行业、1,280 份问卷与 46 场深访的观察",
           meta=["Guncat Research", "2026 · 03"], image=None, style="editorial",
           accent=None)
-# style 可为 editorial（编辑纸本）/ dark（深色旗舰）/ minimal（极简）/ report（商务报告）等；
-# image 传工作区真实图片路径（可选主图/满版背景），具体支持以 help(Doc.cover) 为准。
+# style: editorial / dark / minimal / report / photo / centered / poster；
+# 可选 brand（"" 隐藏）、art=False 关闭装饰或 rings|waves|dots|grid|diagonal、title_size / subtitle_size /
+# kicker_size / meta_columns；image 传工作区真实图片路径，具体以 help(Doc.cover) 为准。
 
 doc.toc(title="目录", levels="1-3", static=False)
 doc.h1("一、体验为何成为增长基础设施", kicker="CHAPTER 01", number=None, page_break=True)
@@ -30,7 +35,7 @@ doc.h2("三个正在发生的迁移")
 doc.h3("从满意度到经营结果")
 doc.h1("执行摘要", kicker="EXECUTIVE SUMMARY", page_break=False)  # 摘要页可不强制分页
 ```
-- h1 默认前分页（page_break=True）；执行摘要紧接目录时可传 False。章节编号可手写在标题里或用 number；与目录/页眉约定一致。
+- h1 默认前分页（全局 `h1_page_break=False` 可改默认，单章可传 page_break=False）；章节编号可手写在标题里或用 number；与目录/页眉约定一致。
 - 标题使用 Word 内置 Heading 样式并设 outlineLvl，TOC 域才能抓到；TOC 域 updateFields=true，打开时可能需要更新域。static=True 生成静态目录（无域，页码/条目按实现）。
 - 目录、H1/H2 的层级和编号要对应；不要跳级（H1→H3）。
 
@@ -83,6 +88,7 @@ doc.table(
 )
 ```
 - 自动生成原生 Word 表格；`variant` 可选 grid / three-line（三线表）/ lines / striped / minimal；可设列宽权重、对齐、表头填充/字号、首列加粗、斑马纹；表头跨页重复、行不拆；单元格可传 dict 做 colspan/rowspan/bold/color/fill/align。
+- 主题派生配色可覆盖：`accent`、`border_color`、`row_fill`、`alt_fill`、`text_color`（支持主题 token 或色值）；`padding` 控制单元格内边距（cm，数字 / `[x,y]` / `{x,y,header_y}`）；`line_spacing` 控制表内行距。默认不传时保持既有主题样式。
 - 第一列通常为标签列左对齐；数值列右对齐；不要所有列居中；小数位全表一致；表题在表上、来源在下；空值/缺失需检查（缺失≠0，写 “—”或“未披露”并说明口径）。
 
 ### chart（高 DPI 图表嵌入）
@@ -106,6 +112,8 @@ doc.image("assets/photo.jpg", width_cm=15.5, caption="图 2 · 现场调研",
 - 可选圆角/细边框/浅阴影（按引擎支持）；不要全篇大圆角+阴影；无真实图片时可用高质量图表/图示/材质，不要硬插低质假图。
 
 ## 5. 构建、预览、检查
+
+`doc.watermark("内部资料", color="#C94B2E", opacity=0.08, angle=-45, size=60)` 可加正文页水印（封面不显示，预览同步绘制）；不调用则无水印。文档属性默认按 `brand` 写入；`author` 存在时 `last_modified_by` 默认跟随作者，也可显式覆盖。产出的 `docProps` 不再带空白缩略图，`app.xml` 会回填页数/字数统计。
 
 ```python
 res = doc.build("doc/report.docx", preview_dir="doc/preview", qa=True, contact_sheet=True)
