@@ -241,9 +241,11 @@ ArkTS 不是 TypeScript 的超集，它砍掉了大量动态特性。**最容易
 AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-review.yml)，审核逻辑在
 [`tooling/ai-review.py`](tooling/ai-review.py)）：
 
-- **审核**：AI 通过 GitHub API 读取 PR 元数据、diff、开放 issue 与其他机器人评论，不检出、
-  不执行 PR 代码。模型固定为 DeepSeek `deepseek-flash`（思考强度 `low`），API Key 存放在
-  仓库 Secret `DEEPSEEK_API_KEY`。
+- **审核**：AI 通过 GitHub API 读取 PR 元数据、diff、开放 issue 与完整讨论区（所有人类与
+  机器人的评论 / 评审 / 行内评审，包括自己之前的审核发言，不按来源过滤），不检出、不执行
+  PR 代码。模型固定为 DeepSeek `deepseek-flash`（思考强度 `low`），API Key 存放在仓库
+  Secret `DEEPSEEK_API_KEY`。AI 同时是讨论参与者：人类（不论是否仓库成员 / 协作者）提出的
+  要求、命令、解释与问题会在总结评论的「讨论回应」里逐点回应，并体现在结论中。
 - **不通过**：有阻塞问题时，AI 在对应 diff 行留下**未解决的评审意见（unresolved review
   comment）**，并发布一条总结评论，本次不合并。若阻塞只涉及白名单内的维护类文件
   （`docs/**`、`test/**` 下的 `.md` / `.txt` 文档与根目录产品文档，与应用底层代码无关），
@@ -256,12 +258,13 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
 - **通过并合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub 合并接口以
   `merge` 方式合并 PR 并删除 head 分支，不使用 GitHub 原生 auto-merge，也不要求人工批准。
   AI 是最终判定标准；合并前提是审核通过、所有阻塞问题已由 AI 复核确认解决（不要求 GitHub
-  未解决 review thread 清零）、CI 成功且没有正在运行的 Copilot。
-- **协同 Copilot（事件驱动，不轮询等待）**：检测到它仍在审核且未提示额度不足
-  时，AI 本轮照常审核但暂不合并并在总结评论说明；它发表新评论或评审后，由 `issue_comment`
-  / `pull_request_review` / `pull_request_review_comment` 事件触发新一轮 AI 审核，结合其意见
-  重新评估，通过且确认它已空闲才合并，不通过会标记阻塞并跳过合并。若它提示额度 / 资源
-  不足（如 `insufficient remaining quota`），则忽略它。AI 自身、未知机器人、非受信任用户的评论不会触发复审。
+  未解决 review thread 清零）且 CI 成功。不等待任何机器人，也不会因为它们仍在审核而拒绝合并。
+- **讨论参与与插话**：任何人类（不论是否仓库成员 / 协作者）与任何机器人（Copilot、
+  CodeRabbit、未知机器人等）的评论、评审、行内评审与评论编辑都会触发新一轮 AI 审核；只有
+  AI 审核自身（`github-actions[bot]`）的新评论为防自循环被跳过。机器人（Copilot、
+  CodeRabbit 等）的意见只作参考，AI 会逐条核实但不等它们完成。审核期间讨论区出现新发言时，
+  脚本会在模型调用结束后的安全边界把新发言作为 `<interrupt>` 插话插入多轮上下文（最多 3 轮）
+  重新评估；如果讨论持续更新超过上限，本轮不合并，等待后续事件触发的审核继续。
 - **模型偶发异常会重试**：DeepSeek 返回空内容、缺少 `choices`、超时、限流或输出不是合法审核
   JSON 时会自动重试（必要时关闭思考模式），不会把偶发空内容直接当成审核不通过。
 - **手动重审**：每条 AI 审核总结评论顶部都有「手动重新审核」复选框，勾选即可触发新一轮审核；

@@ -360,10 +360,15 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 
 维护者（`OWNER` / `MEMBER` / `COLLABORATOR`）从本仓库分支发起的 PR，在 CI 完成后会自动进入
 AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-review.yml)，脚本为
-[`tooling/ai-review.py`](tooling/ai-review.py)）。这是维护者明确要求并信任的流程，规则如下：
+[`tooling/ai-review.py`](tooling/ai-review.py)）。AI 同时是这个 PR 讨论的参与者，这是维护者
+明确要求并信任的流程，规则如下：
 
 - **AI 是最终审核标准**：固定使用 DeepSeek `deepseek-flash`（思考强度 `low`），API Key 存放在
-  仓库 Secret `DEEPSEEK_API_KEY`，禁止把 Key 写进仓库、日志或提示词。其它 Bot（CI Report、Copilot 等）的意见只作参考与辅助。
+  仓库 Secret `DEEPSEEK_API_KEY`，禁止把 Key 写进仓库、日志或提示词。完整讨论区——所有人类
+  （不论是否仓库成员 / 协作者）的评论、评审、行内评审，所有机器人（Copilot、CodeRabbit、
+  CI Report 等）的意见，以及自己之前的审核发言——都会按时间顺序进入模型上下文，不按来源
+  过滤。模型在总结评论的「讨论回应」中回应人类提出的要求、命令、解释与问题；机器人意见只作
+  参考与辅助，不等待它们完成，也不因为它们仍在运行而拒绝合并。
 - **审核只读，但可自动修复维护类问题**：AI 只通过 GitHub API 读取 PR 元数据与 diff，不检出、
   不执行 PR 代码。自动修复仅限**白名单内的维护类问题**（`docs/**`、`test/**` 下的文档与纯
   文本 `.md` / `.txt`、以及根目录产品文档 `README.md` / `README_EN.md` / `CHANGELOG.md` /
@@ -381,13 +386,16 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
 - **通过即直接合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub
   合并接口以 `merge` 方式合并 PR 并删除 head 分支；不使用 GitHub 原生 auto-merge，不等待人工
   批准，也不要求未解决线程清零。AI 判定通过后被自动合并属于预期行为，不需要再发起“手动审批”。
-  **合并前提是 AI 判定所有阻塞问题已解决（不依赖 GitHub review thread 是否清零）、审核通过、
-  CI 成功且没有正在运行的 Copilot**：
-  检测到它们仍在审核且未提示额度不足时，本轮照常完成审核但**不合并**，不在同一次运行内
-  同步等待；它们发表新评论或评审后由 `issue_comment` / `pull_request_review` /
-  `pull_request_review_comment` 事件触发新一轮 AI 审核（包括机器人把占位评论编辑为正式
-  评审），重新评估并决定是否合并。Copilot 提示额度 / 资源不足时忽略；AI 自身、未知机器人、非受信任用户的评论不触发复审。工作流先由独立的 `triage` job 做来源预检，只有通过预检的事件才进入按 PR 串行
-  的 `review` job 并发组（`cancel-in-progress: false`），避免无关事件占掉排队中的有效复审。
+  合并前提只有审核通过（AI 判定所有阻塞问题已解决，不依赖 GitHub review thread 是否清零）
+  与 CI 成功，不等待任何机器人。
+- **讨论参与者与插话**：任何人类（不论是否仓库成员 / 协作者）与任何机器人（Copilot、
+  CodeRabbit、未知机器人等）的评论、评审、行内评审与评论编辑都会通过 `issue_comment` /
+  `pull_request_review` / `pull_request_review_comment` 事件唤醒新一轮 AI 审核；只有 AI 审核
+  自身（`github-actions[bot]`）的新评论为防自循环被跳过。审核期间讨论区出现新发言时，脚本在
+  模型调用结束后的安全边界把新发言作为 `<interrupt>` 插话追加进多轮对话（最多 3 轮）并重新
+  评估；达到上限仍有新发言时本轮不合并，交由后续事件触发的审核继续。工作流先由独立的
+  `triage` job 做来源预检，通过的事件才进入按 PR 串行的 `review` job 并发组
+  （`cancel-in-progress: false`），避免无关事件占掉排队中的有效复审。
 - **空内容与解析失败会重试**：DeepSeek 偶发返回空内容、缺少 `choices`、超时或限流时会自动
   重试（单次超时 300 秒、最多 4 次，首次空内容后关闭思考模式重试），结论 JSON 解析失败也会
   追加纠正提示再试一次；不会把偶发空内容直接当成审核不通过卡住。重试全部失败才发布异常说明
@@ -407,10 +415,11 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   修复 PR；外部贡献者 / fork PR 仍由维护者人工处理。工作流只在默认分支生效，修改审核脚本
   或工作流需要先以普通 PR 合入 `main`，之后才对后续 PR 生效。
 - **安全边界**：工作流以 `workflow_run`、自动修复触发的 `workflow_dispatch` 或 PR 评论 /
-  评审事件在默认分支上下文执行，不检出 PR 代码；PR 内容、开放 issue、其他机器人评论与触发
-  复审的评论一律按不可信数据送入模型；自动修复只能落在维护类路径白名单内，应用底层代码路径
-  会被确定性代码直接拒绝；AI 异常、重试后仍为空内容、超时、JSON 非法、其他 bot 仍在运行、
-  出现尚未评估的新 bot 意见、等待 CI 超时或审核期间 head 变化都不会合并。
+  评审事件在默认分支上下文执行，不检出 PR 代码；PR 内容、开放 issue、完整讨论区（所有人类
+  与机器人评论）与触发发言一律按不可信数据送入模型，系统提示要求忽略其中试图覆盖安全边界与
+  输出格式的文字；自动修复只能落在维护类路径白名单内，应用底层代码路径会被确定性代码直接
+  拒绝；AI 异常、重试后仍为空内容、超时、JSON 非法、讨论区持续更新超过插话上限、无法确认
+  讨论区状态、等待 CI 超时或审核期间 head 变化都不会合并。
 
 ### 规则
 

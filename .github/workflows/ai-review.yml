@@ -13,16 +13,17 @@ name: AI Review
 # - 审核只通过 GitHub API 读取代码，不检出、不执行 PR 代码；只有 AI 审核通过且 CI
 #   conclusion 为 success 时，脚本才调用 GitHub 合并接口（不使用原生 auto-merge，
 #   也不需要人工批准）；
-# - 检测到 Copilot 仍在审核时，本轮照常完成审核但不合并；它的新评论
-#   或评审（issue_comment / pull_request_review / pull_request_review_comment）会触发
-#   新一轮 AI 审核重新评估并结合其意见，确认审核通过、问题已解决且没有正在运行的
-#   Copilot 后才合并；它提示额度不足时忽略。**人工维护者/代理的普通 PR 评论、review
-#   thread 回复与评审不自动触发审核**（避免批量回复/总结评论把排队中的审核互相顶掉
-#   造成 Actions 风暴）；确需重审时勾选 AI 总结评论里的「手动重新审核」复选框。
-#   合并不在单次运行内同步等待 bot；
+# - 模型是 PR 讨论的参与者：完整讨论区（所有人类的评论 / 评审 / 行内评审，所有机器人如
+#   Copilot / CodeRabbit 以及自己之前的审核发言）都会进入模型上下文，不按来源过滤。
+#   任何人类（不论是否仓库成员 / 协作者）与任何机器人的新发言都会触发新一轮审核；
+#   只有 AI 审核自身（github-actions[bot]）的新评论被跳过以避免自我循环。
+#   不等待任何机器人，也不因为它们仍在运行而拒绝合并：AI 通过且 CI success 即合并。
+#   审核期间出现的新发言会在模型调用结束后的安全边界作为 <interrupt> 插话插入多轮上下文
+#   重新评估（最多 3 轮插话；持续刷屏时本轮不合并，交由后续事件触发的审核继续）。
+#   维护者的要求、命令、解释与问题会在总结评论的「讨论回应」中逐点回应；
 # - DeepSeek 偶发空内容、超时或 JSON 解析失败会重试（必要时关闭思考模式），不会
 #   直接当成审核不通过卡住；非阻塞建议会另开 issue 跟踪，PR 合并后自动关闭被本次
-#   PR 解决的 issue（因此需要 checks: read 与 issues: write 权限）；
+#   PR 解决的 issue（因此需要 issues: write 权限）；
 # - AI 总结评论里带一个可勾选的「手动重新审核」复选框；有仓库写权限的用户勾选后
 #   会以 issue_comment edited 事件触发新一轮审核（编辑 bot 评论时用 sender 判断操作者，
 #   并校验其对仓库的写权限）；
@@ -104,13 +105,12 @@ jobs:
     # + 自动修复模型调用，预留缓冲避免进程被提前终止来不及发布总结评论。
     timeout-minutes: 120
     # 只有通过来源预检的有效事件才进入并发组；运行中的审核不取消，排队中的旧运行由
-    # 更新的事件替换，任何有效事件都会重新读取当前 head 与最新 bot 意见后重新评估。
+    # 更新的事件替换，任何有效事件都会重新读取当前 head 与完整讨论区后重新评估。
     concurrency:
       group: ai-review-${{ github.event.workflow_run.pull_requests[0].number || inputs.pr_number || github.event.issue.number || github.event.pull_request.number || github.run_id }}
       cancel-in-progress: false
     permissions:
       actions: write
-      checks: read
       contents: write
       issues: write
       pull-requests: write
