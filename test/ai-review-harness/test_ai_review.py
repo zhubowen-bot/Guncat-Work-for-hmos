@@ -547,6 +547,36 @@ class PureLogicTests(unittest.TestCase):
         self.assertIn("人类参与者（非维护者）", text)
         self.assertIn("docs/readme.md:2", text)
 
+    def test_discussion_self_inline_suggestion_is_own_review(self):
+        fake = FakeGitHub(make_pr(), DOC_FILES)
+        issue = {"severity": "blocking", "title": "示例", "body": "历史行内意见"}
+        fake.review_comments = [
+            make_comment(
+                "github-actions[bot]",
+                ai_review.format_inline_comment(issue, SHA),
+                id=7,
+                created_at="2026-12-23T00:00:05Z",
+                path="docs/readme.md",
+                line=2,
+            ),
+            make_comment(
+                "github-actions[bot]",
+                "CI Report 结果",
+                id=8,
+                created_at="2026-12-23T00:00:06Z",
+            ),
+        ]
+        discussion = ai_review.fetch_pr_discussion(fake, 42)
+        roles = {
+            entry["id"]: ai_review.describe_discussion_role(entry)
+            for entry in discussion
+        }
+        self.assertEqual(roles[7], "你自己之前的审核发言")
+        self.assertEqual(roles[8], "GitHub Actions 机器人")
+        text = ai_review.format_discussion(discussion)
+        self.assertIn("历史行内意见", text)
+        self.assertIn("你自己之前的审核发言", text)
+
     def test_discussion_review_without_body_keeps_state_visible(self):
         fake = FakeGitHub(make_pr(), DOC_FILES)
         fake.reviews = [

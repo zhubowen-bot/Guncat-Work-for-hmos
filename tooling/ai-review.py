@@ -102,6 +102,7 @@ AUTO_FIX_PR_MARKER_PREFIX = "<!-- guncat-ai-fix-pr:"
 AUTO_FIX_BRANCH_PREFIX = "ai-fix/"
 AUTO_FIX_BOT_LOGINS = frozenset({"github-actions[bot]"})
 AI_REVIEW_MARKER = "<!-- guncat-ai-review -->"
+AI_REVIEW_INLINE_MARKER = "<!-- guncat-ai-review-inline -->"
 MANUAL_RERUN_ITEM = "手动重新审核（勾选此框即可让 AI 重新审核当前提交）"
 MANUAL_RERUN_CHECKED_RE = re.compile(
     r"(?m)^\s*-\s*\[[xX]\]\s*" + re.escape(MANUAL_RERUN_ITEM)
@@ -1232,7 +1233,7 @@ def resolve_issue_path(
 def format_inline_comment(issue: dict[str, Any], head_sha: str) -> str:
     label = "阻塞" if issue.get("severity") == "blocking" else "建议"
     lines = [
-        "<!-- guncat-ai-review-inline -->",
+        AI_REVIEW_INLINE_MARKER,
         "**AI 审核 · %s：%s**" % (label, issue.get("title") or "审核意见"),
         "",
     ]
@@ -1534,7 +1535,8 @@ def discussion_added_or_updated(
 
 def describe_discussion_role(entry: dict[str, Any]) -> str:
     if entry.get("is_self"):
-        if AI_REVIEW_MARKER in str(entry.get("body") or ""):
+        body = str(entry.get("body") or "")
+        if AI_REVIEW_MARKER in body or AI_REVIEW_INLINE_MARKER in body:
             return "你自己之前的审核发言"
         return "GitHub Actions 机器人"
     if entry.get("is_bot"):
