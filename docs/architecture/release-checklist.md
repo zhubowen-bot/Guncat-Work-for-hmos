@@ -22,7 +22,8 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1
 
 `-Full` 或 `-WithPythonStack` 才会在打包前额外跑 **24 项 Python 运行库自检**
 （`tooling/python/run-verify-stack.sh`，qemu 用户态约 10 分钟，失败 `exit 3`）。
-默认跳过是因为它慢，不是因为它不重要；改过 Python 运行库时必须跑一次。
+默认跳过且**非必要不跑**：即使改过 Python 运行库也先跑普通构建；只有用户明确要求，
+或原生 Python 运行库被彻底重建/改坏、普通检查无法确认时才加 `-Full` 排查。
 
 > 为什么要第 2 道：qemu 验证会被构建机/rootfs 里的同名库遮住（Alpine 自带 `libz.so.1`），
 > 真机上才暴露 `libz.so.1` 缺失、扩展缺 `DT_NEEDED libpython` 这类问题。
@@ -38,7 +39,8 @@ bash tooling/python/build-python-stack.sh verify   # 同上(总入口)
 bash tooling/python/build-python-stack.sh mpl      # 只重建某一层
 ```
 
-**打包门槛**：`tools/build-check.ps1 -Full` 会在调 hvigor 之前跑这 24 项，全过才继续打包。
+**全量自检（非必要不跑）**：`tools/build-check.ps1 -Full` 会在调 hvigor 之前跑这 24 项，
+全过才继续打包；约 10 分钟，仅用于运行库被彻底重建/改坏后的排查。
 
 HAP 里必须有这些（缺一个就是布局错了）：
 

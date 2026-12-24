@@ -294,7 +294,8 @@ mini import _json=FAIL ModuleNotFoundError("No module named '_json'")
 
 **打包门槛**: `tools/build-check.ps1` 在调 hvigor 之前先跑快速门槛（服务层 `tsc` + 文档链接 / soname / 许可），
 加 `-Full` 或 `-WithPythonStack` 时再跑这 24 项自检，失败即中止(exit 3)，避免带着坏掉的运行库出包。
-本机无 WSL/rootfs 时自动跳过；需要跑时显式加 `-Full`。
+本机无 WSL/rootfs 时自动跳过；该自检约 10 分钟，保留但**非必要不跑**——只有用户明确要求，
+或原生 Python 运行库被彻底重建/改坏、普通构建无法确认时，才显式加 `-Full` 排查。
 
 真机性能数字仍待补（原位对比表见 §6.2 的微基准）；`run_python` 的绝对值应接近原生
 （手机上 `sum(range(200000))` 预期 < 30 ms，对比 VM 的 1.65 s）。
