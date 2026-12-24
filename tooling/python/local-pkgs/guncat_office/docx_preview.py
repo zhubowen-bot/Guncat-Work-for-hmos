@@ -3027,9 +3027,9 @@ class _Paginator:
         self.dark = dark
         self.fb = fb
         self.base_size = float(cfg.get("body_size_pt", 11.0))
-        self.base_ls = norm_line_spacing(cfg.get("body_line_spacing", 1.55))
-        self.base_after = norm_nonneg(cfg.get("body_space_after_pt", 7.0))
-        self.first_indent_chars = norm_nonneg(cfg.get("body_first_indent_chars", 2.0))
+        self.base_ls = norm_line_spacing(cfg.get("body_line_spacing"), 1.55)
+        self.base_after = norm_nonneg(cfg.get("body_space_after_pt"), 7.0)
+        self.first_indent_chars = norm_nonneg(cfg.get("body_first_indent_chars"), 2.0)
         self.toc_n = 0
         if cover_ctx:
             self.pages.append({"kind": "cover", "ops": self._cover_ops(cover_ctx)})
@@ -3134,8 +3134,8 @@ class _Paginator:
         has_cjk = bool(_CN_RE.search(text))
         if indent is None:
             indent = (not lead) and align in ("left", "justify") and has_cjk
-        first_indent_pt = float(b.get("first_indent_pt")) if b.get("first_indent_pt") is not None else (self.first_indent_chars * size if indent else 0.0)
-        space_before = float(b.get("space_before_pt") if b.get("space_before_pt") is not None else 0.0)
+        first_indent_pt = norm_nonneg(b.get("first_indent_pt")) if b.get("first_indent_pt") is not None else (self.first_indent_chars * size if indent else 0.0)
+        space_before = norm_nonneg(b.get("space_before_pt")) if b.get("space_before_pt") is not None else 0.0
         space_after = norm_nonneg(b.get("space_after_pt") if b.get("space_after_pt") is not None else (11.0 if lead else self.base_after))
         ls = norm_line_spacing(b.get("line_spacing") or (1.62 if lead else self.base_ls))
         spans = parse_inline(text)
