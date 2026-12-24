@@ -571,20 +571,52 @@ def pil_font(family: str, size_px: float, bold: bool = False, italic: bool = Fal
     return font
 
 
-def preview_font_family(family: str, text: str = "", bold: bool = False) -> str:
-    """为预览选择实际字体族：纯拉丁文本可走拉丁字体，CJK 自动回落 CJK。"""
-    if not text or has_cjk(text):
-        return family
-    kind = _font_kind(family)
+def is_latin_family(family: str) -> bool:
+    """字体族名是否显式指向拉丁字体（而非中文/其他族名）。"""
+    f = str(family or "").strip().lower()
+    keys = ("arial", "helvetica", "georgia", "times", "consolas", "courier", "impact",
+            "calibri", "segoe", "trebuchet", "verdana", "inter", "roboto", "montserrat",
+            "futura", "menlo", "monaco", "sf mono", "sf pro", "cambria", "garamond", "palatino")
+    return any(k in f for k in keys)
+
+
+def preview_latin_family(family: str) -> str:
+    """纯拉丁文本在预览测量与 PPTX 写出时共用的拉丁字体族选择规则。
+
+    显式拉丁字体族保留原名；其他族名（含中文族名）按字族类型回退：衬线→Georgia、
+    等宽→Consolas、展示黑体→Impact，其余（含 CJK 无衬线）→Arial。
+    """
+    fam = str(family or "").strip()
+    if not fam:
+        return "Arial"
+    if is_latin_family(fam):
+        return fam
+    kind = _font_kind(fam)
     if kind == "serif":
         return "Georgia"
     if kind == "mono":
         return "Consolas"
     if kind == "black":
         return "Impact"
-    if kind == "latin_sans":
-        return family
     return "Arial"
+
+
+def preview_font_family(family: str, text: str = "", bold: bool = False) -> str:
+    """为预览选择实际字体族：纯拉丁文本可走拉丁字体，CJK 自动回落 CJK。"""
+    if not text or has_cjk(text):
+        return family
+    fam = str(family or "").strip()
+    if is_latin_family(fam):
+        # 显式拉丁字体在预览里按字族选用可定位的等价字体；写出仍保留原名。
+        kind = _font_kind(fam)
+        if kind == "serif":
+            return "Georgia"
+        if kind == "mono":
+            return "Consolas"
+        if kind == "black":
+            return "Impact"
+        return fam
+    return preview_latin_family(fam)
 
 
 def line_width_pt(text: str, family: str, size_pt: float, bold: bool = False,

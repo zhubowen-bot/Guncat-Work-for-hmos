@@ -801,8 +801,10 @@ class Sheet:
                         iro[key] = opts[key]
                 if xl["min_type"] in ("num", "percent", "percentile", "formula") and "min_value" not in xl:
                     xl["min_value"] = 0
+                    iro["min_value"] = 0
                 if xl["max_type"] in ("num", "percent", "percentile", "formula") and "max_value" not in xl:
                     xl["max_value"] = 100
+                    iro["max_value"] = 100
                 ir["options"] = iro
             else:
                 lo = normalize_color(min_c or mix(theme.c("surface"), theme.c("negative"), 0.20))
@@ -2614,7 +2616,14 @@ class Workbook:
 
     def _eval_ctx(self, current_sheet: str) -> fx.EvalContext:
         return fx.EvalContext(self._provider, current_sheet=current_sheet, max_row_hint=max(1, self._max_used_row()),
-                              max_range_cells=250000)
+                              max_range_cells=250000, get_formula=self._cell_formula)
+
+    def _cell_formula(self, sheet_name: str, row: int, col: int) -> Optional[str]:
+        sh = self._sheet_by_name(sheet_name)
+        if sh is None:
+            return None
+        cell = sh.cells.get((row - 1, col - 1))
+        return cell.formula if cell is not None else None
 
     def _provider(self, sheet_name: str, row: int, col: int) -> Any:
         sh = self._sheet_by_name(sheet_name)

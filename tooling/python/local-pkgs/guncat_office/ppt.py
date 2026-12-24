@@ -57,6 +57,7 @@ from .core import (
     contrast_ratio, readable_on, hex_to_rgb, rgb_to_hex, mix, lighten, darken,
     has_cjk, line_width_pt, prepare_image, make_contact_sheet, stamp_ooxml,
     write_qa_report, new_produce_id, resolve_aigc,
+    is_latin_family as _is_latin_family, preview_latin_family,
 )
 from . import ppt_preview as _pv
 from . import icons as _icons
@@ -133,14 +134,6 @@ def _resolve_color(value: Any, theme: Theme, default: Optional[str] = None) -> O
         f"unknown color {value!r}: use a hex value like '#C94B2E' or a theme token "
         f"({', '.join(sorted(theme.palette))})"
     )
-
-
-def _is_latin_family(family: str) -> bool:
-    f = str(family or "").strip().lower()
-    keys = ("arial", "helvetica", "georgia", "times", "consolas", "courier", "impact",
-            "calibri", "segoe", "trebuchet", "verdana", "inter", "roboto", "montserrat",
-            "futura", "menlo", "monaco", "sf mono", "sf pro", "cambria", "garamond", "palatino")
-    return any(k in f for k in keys)
 
 
 def _preview_family(family: str, text: str, theme: Theme) -> str:
@@ -1646,14 +1639,15 @@ def _chart_impl(slide: Slide, name: str, kind: str, x: float, y: float, w: float
 
             label_jobs: list[tuple[int, int, float, float, str]] = []
 
-            def _add_markers(si: int, curve: list[tuple[float, float]], color: str) -> None:
+            def _add_markers(si: int, curve: list[tuple[float, float]], color: str, force: bool = False) -> None:
                 for ci in range(n):
-                    if markers:
+                    if markers or force:
                         nm_p = f"{name}.point.{si}.{ci}"
                         slide.ellipse(nm_p, xs[ci] - pt_r, curve[ci][1] - pt_r, 2.0 * pt_r, 2.0 * pt_r,
                                       fill=color, line=marker_ring, line_width=1.6)
                         points[si][ci] = nm_p
 
+            single = n == 1
             if stacked:
                 cum = [0.0] * n
                 prev_curve: list[tuple[float, float]] = [(xs[i], yv(0.0)) for i in range(n)]
@@ -1661,20 +1655,21 @@ def _chart_impl(slide: Slide, name: str, kind: str, x: float, y: float, w: float
                     cur_vals = [cum[i] + ser[si]["values"][i] for i in range(n)]
                     color = scolor(si)
                     top_curve = [(xs[i], yv(cur_vals[i])) for i in range(n)]
-                    dense_top = _catmull_rom(top_curve, 12) if smooth else top_curve
-                    if si == 0:
-                        base_curve = [(xs[i], yv(0.0)) for i in range(n)]
-                        dense_base = base_curve
-                    else:
-                        dense_base = _catmull_rom(prev_curve, 12) if smooth else prev_curve
-                    nm_area = f"{name}.area.{si}"
-                    poly = list(dense_top) + list(reversed(dense_base))
-                    slide.polygon(nm_area, poly, fill=color, opacity=_clamp(area_op * 0.92, 0.05, 1.0))
-                    areas.append(nm_area)
-                    nm_line = f"{name}.line.{si}"
-                    slide.polyline(nm_line, dense_top, color=color, width=line_w)
-                    lines.append(nm_line)
-                    _add_markers(si, top_curve, color)
+                    if not single:
+                        dense_top = _catmull_rom(top_curve, 12) if smooth else top_curve
+                        if si == 0:
+                            base_curve = [(xs[i], yv(0.0)) for i in range(n)]
+                            dense_base = base_curve
+                        else:
+                            dense_base = _catmull_rom(prev_curve, 12) if smooth else prev_curve
+                        nm_area = f"{name}.area.{si}"
+                        poly = list(dense_top) + list(reversed(dense_base))
+                        slide.polygon(nm_area, poly, fill=color, opacity=_clamp(area_op * 0.92, 0.05, 1.0))
+                        areas.append(nm_area)
+                        nm_line = f"{name}.line.{si}"
+                        slide.polyline(nm_line, dense_top, color=color, width=line_w)
+                        lines.append(nm_line)
+                    _add_markers(si, top_curve, color, force=single)
                     for ci in range(n):
                         label_jobs.append((si, ci, xs[ci], top_curve[ci][1], fmt(cur_vals[ci])))
                     prev_curve = top_curve
@@ -1684,17 +1679,18 @@ def _chart_impl(slide: Slide, name: str, kind: str, x: float, y: float, w: float
                     vals_ = ser[si]["values"]
                     color = scolor(si)
                     curve = [(xs[i], yv(vals_[i])) for i in range(n)]
-                    dense = _catmull_rom(curve, 12) if smooth else curve
-                    if k == "area":
-                        y0 = yv(0.0)
-                        nm_area = f"{name}.area.{si}"
-                        poly = [(xs[0], y0)] + dense + [(xs[-1], y0)]
-                        slide.polygon(nm_area, poly, gradient=[(0.0, color, area_op), (0.62, color, _clamp(area_op * 0.36, 0.02, 1.0)), (1.0, color, 0.025)], gradient_angle=90)
-                        areas.append(nm_area)
-                    nm_line = f"{name}.line.{si}"
-                    slide.polyline(nm_line, dense, color=color, width=line_w)
-                    lines.append(nm_line)
-                    _add_markers(si, curve, color)
+                    if not single:
+                        dense = _catmull_rom(curve, 12) if smooth else curve
+                        if k == "area":
+                            y0 = yv(0.0)
+                            nm_area = f"{name}.area.{si}"
+                            poly = [(xs[0], y0)] + dense + [(xs[-1], y0)]
+                            slide.polygon(nm_area, poly, gradient=[(0.0, color, area_op), (0.62, color, _clamp(area_op * 0.36, 0.02, 1.0)), (1.0, color, 0.025)], gradient_angle=90)
+                            areas.append(nm_area)
+                        nm_line = f"{name}.line.{si}"
+                        slide.polyline(nm_line, dense, color=color, width=line_w)
+                        lines.append(nm_line)
+                    _add_markers(si, curve, color, force=single)
                     for ci in range(n):
                         label_jobs.append((si, ci, xs[ci], curve[ci][1], fmt(vals_[ci])))
             # ---- 数据标签避让：上方优先；若与其它系列数据点或已放置标签重叠则改放下方 ----
@@ -2081,10 +2077,10 @@ def _ring_custgeom_xml(ring: dict) -> str:
 
 
 def _set_east_asian_fonts(rPr: Any, family: str, theme: Theme, text: str) -> None:
-    """在 a:rPr 中设置 a:latin / a:ea / a:cs：纯拉丁文本在 CJK 主题字体下用 Arial（与预览一致），
+    """在 a:rPr 中设置 a:latin / a:ea / a:cs：纯拉丁文本按与预览相同的族名回退规则选拉丁字体，
     拉丁字体遇到中文时 ea 回退主题正文字体。"""
     fam = str(family or theme.f("body"))
-    latin_face = "Arial" if (not has_cjk(text) and not _is_latin_family(fam)) else fam
+    latin_face = fam if has_cjk(text) else preview_latin_family(fam)
     ea_face = theme.f("body") if _is_latin_family(fam) else fam
     latin = rPr.find(qn("a:latin"))
     if latin is None:
@@ -2123,7 +2119,7 @@ def _style_ppt_run(run_obj: Any, run: dict, theme: Theme) -> None:
     f.italic = bool(run.get("italic"))
     family = str(run.get("ooxml_font") or run.get("font") or theme.f("body"))
     text = str(run.get("text", ""))
-    f.name = "Arial" if (not has_cjk(text) and not _is_latin_family(family)) else family
+    f.name = family if has_cjk(text) else preview_latin_family(family)
     f.color.rgb = RGBColor.from_string(str(run["color"]).upper())
     rPr = run_obj._r.get_or_add_rPr()
     rPr.set("lang", "zh-CN" if has_cjk(text) else "en-US")
@@ -2474,6 +2470,10 @@ def _build_presentation(deck: "Deck", asset_dir: Path, runtime_issues: list[dict
     prs = Presentation()
     prs.slide_width = Pt(deck.width)
     prs.slide_height = Pt(deck.height)
+    for s in deck.slides:
+        for ref in s.shapes:
+            ref.shape = None
+            ref.shape_id = None
     try:
         cp = prs.core_properties
         cp.title = deck.title or "Presentation"
@@ -2655,18 +2655,27 @@ def _shape_extent(sh: ShapeRef) -> tuple[float, float, float, float]:
 
 
 def _anim_total_ms(slide: Slide) -> float:
-    t = 0.0
+    total = 0.0
     prev_start = 0.0
+    group_end = 0.0
     for a in slide._animations:
         trig = a.get("trigger", "afterPrev")
-        dur = float(a.get("durationMs", 500) or 0)
-        dly = float(a.get("delayMs", 0) or 0)
-        if trig == "withPrev":
-            t = max(t, prev_start + dly + dur)
+        dur = max(1.0, float(a.get("durationMs", 500) or 0))
+        dly = max(0.0, float(a.get("delayMs", 0) or 0))
+        if trig == "onClick":
+            prev_start = 0.0
+            group_end = 0.0
+            base = 0.0
+        elif trig == "withPrev":
+            base = prev_start
         else:
-            prev_start = t
-            t = t + dly + dur
-    return t
+            base = group_end
+        start = base + dly
+        end = start + dur
+        total = max(total, end)
+        prev_start = start
+        group_end = max(group_end, end)
+    return total
 
 
 def _read_aigc(path: Path) -> dict:
@@ -2788,7 +2797,7 @@ class Deck:
             s._transition_spec["advanceAfterMs"] = max(1, adv)
 
     def _ensure_footers(self) -> None:
-        """为每页追加可见 AIGC 标识（左下角小字）；幂等。"""
+        """为每页追加可见 AIGC 标识（左下角小字）；幂等，并始终置于最后渲染/序列化。"""
         if not self.aigc:
             return
         bg = self.theme.c("bg")
@@ -2802,24 +2811,33 @@ class Deck:
         if contrast_ratio(col, bg) < 4.8:
             col = ink if contrast_ratio(ink, bg) >= contrast_ratio(bg, "FFFFFF") else "FFFFFF"
         for s in self.slides:
-            if s._footer_added:
-                continue
-            if any(r.name == "_aigc_footer" for r in s.shapes):
-                s._footer_added = True
-                continue
-            s.text("_aigc_footer", 26.0, self.height - 20.0, 120.0, 11.0, AIGC_LABEL, size=7.5, color=col,
-                   opacity=1.0, line_spacing=1.1)
+            existing = [r for r in s.shapes if r.name == "_aigc_footer"]
+            footer = existing[-1] if existing else None
+            if footer is None:
+                footer = s.text("_aigc_footer", 26.0, self.height - 20.0, 120.0, 11.0, AIGC_LABEL, size=7.5, color=col,
+                                opacity=1.0, line_spacing=1.1)
+            elif not s.shapes or s.shapes[-1] is not footer:
+                # check() 之后调用方又追加了背景等元素：把 footer 移回末尾，避免被不透明元素遮盖
+                try:
+                    s.shapes.remove(footer)
+                    s.shapes.append(footer)
+                except ValueError:
+                    pass
             s._footer_added = True
 
-    def _motion_specs(self) -> dict:
+    def _motion_specs(self, serialized_only: bool = False) -> dict:
         specs: dict[int, dict] = {}
         for s in self.slides:
             anims: list[dict] = []
             for a in s._animations:
                 d = {k: v for k, v in a.items() if not k.startswith("_")}
                 ref = a.get("_ref")
-                if isinstance(ref, ShapeRef) and ref.shape_id is not None:
-                    d["target"] = int(ref.shape_id)
+                if isinstance(ref, ShapeRef):
+                    if ref.shape_id is None and serialized_only:
+                        # 目标在本次构建中未成功写出（如缺图）：丢弃动画，避免沿用旧 id 指向其他形状
+                        continue
+                    if ref.shape_id is not None:
+                        d["target"] = int(ref.shape_id)
                 anims.append(d)
             specs[s.index] = {"transition": copy.deepcopy(s._transition_spec), "animations": anims}
         return specs
@@ -3064,7 +3082,7 @@ class Deck:
             asset_dir = temp_dir
         try:
             prs = _build_presentation(self, asset_dir, self._runtime_issues)
-            specs = self._motion_specs()
+            specs = self._motion_specs(serialized_only=True)
             _motion = None
             try:
                 from . import ppt_motion as _motion  # type: ignore
