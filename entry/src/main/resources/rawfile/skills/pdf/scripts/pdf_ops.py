@@ -150,6 +150,7 @@ def cmd_watermark(args):
     if any(ord(ch) > 127 for ch in args.text):
         if not _register_cjk_font():
             die("水印含非 ASCII 字符但没有可嵌入的 TTF 中文字体；请设 PDF_CJK_FONT 或改用英文水印")
+        font_name = 'GuncatCJK'
     w = PdfWriter()
     for page in r.pages:
         try: pw, ph = float(page.mediabox.width), float(page.mediabox.height)
@@ -157,7 +158,9 @@ def cmd_watermark(args):
         buf = io.BytesIO(); c = canvas.Canvas(buf, pagesize=(pw, ph)); c.saveState()
         c.setFillColor(Color(0.35, 0.35, 0.35, alpha=args.opacity)); c.setFont(font_name, args.size)
         c.translate(pw / 2, ph / 2); c.rotate(args.angle); c.drawCentredString(0, 0, args.text); c.restoreState(); c.save(); buf.seek(0)
-        page.merge_page(PdfReader(buf).pages[0]); w.add_page(page)
+        # pypdf 7+ 要求页面先归属 writer 才能 merge_page（旧版先 merge 再 add_page 会在 7.x 抛 DeprecationError）
+        w.add_page(page)
+        w.pages[-1].merge_page(PdfReader(buf).pages[0])
     out = ensure_parent(args.output)
     with open(out, 'wb') as fh: w.write(fh)
     print(f"已叠加水印「{args.text}」→ {out}"); return 0
