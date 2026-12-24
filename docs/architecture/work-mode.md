@@ -12,7 +12,7 @@
 > - `docs/BACKLOG.md`——当前待办与已完成的审计维度；
 > - `docs/PORT_NOTES.md`——dsh 移植对照与后续核心层迭代说明；
 > - `test/pptx-harness/README.md`——PPT 生成器与 CSV 写入器的离线验证环境（Node 构建 + python-pptx 校验 + PNG 目检），改 `export/` 下任何文件后必跑；
-> - `entry/src/main/resources/rawfile/skills/`——**模型看到的**操作指南（5 个主 Skill：`research-intelligence`/`academic-publishing`/`content-writing`/`legal-ip`/`ai-tooling`，各含 `SKILL.md` + `ROUTING.md` + 分支子目录；7 个格式分支顶层直连：`ppt`/`docx`/`xlsx`/`svg`/`data`/`html`/`pdf`；`list_skills` 只暴露这 12 个可见技能，25 个分支由主 Skill 路由后按原 id 加载），是随工具演进同步维护的文档，也是可移植到其他 Agent 框架的复用资产。
+> - `entry/src/main/resources/rawfile/skills/`——**模型看到的** Agent Skills v2：平铺的 `SKILL.md`（frontmatter + 专家手册）+ `references/` + `scripts/` + `assets/`；目录由 frontmatter 经 `tooling/skills.py build` 生成到 `SkillCatalog.ts`，不再有手写注册表与主/分支路由。`list_skills` 看按类别分组的目录，`load_skill` 读正文/参考，`extract_skill_assets` 释放脚本/模板到工作区 `.skills/<id>/`；详见 [Skills v2](skills.md) 与 [SKILLS_CATALOG](../SKILLS_CATALOG.md)。
 
 ## 1. 身份与会话模型
 
@@ -81,7 +81,7 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 
 每轮改动与验证记录在 `docs/ITERATION_LOG.md`；当前待办见 `docs/BACKLOG.md`；dsh 移植对照见 `docs/PORT_NOTES.md`。
 
-## 3. 工具系统（48 个）
+## 3. 工具系统（49 个）
 
 分发链：`ChatViewModel` → `WorkToolRunner.execute()`（.ets 入口）→ Office 生成/parse_document/PPT/transform_file 就地实现，其余委托 `WorkFileService.executeTool()`（.ts），6.1 新增工具由 `HarnessTools.dispatch()`（.ts）兜底。
 
@@ -105,12 +105,12 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 | `read_xlsx`                                             | WorkToolRunner.toolReadXlsx → XlsxImporter.import                           | .xlsx → Workbook JSON 源（自家文件无损还原，外来近似导入：数值/文本/公式还原）                                                                                                                                                |
 | `edit_xlsx`                                             | WorkToolRunner.toolEditXlsx → XlsxImporter + XlsxOps + XlsxBuilder          | 读回→应用操作（改名/加删移表/增删改行/改单元格/全文替换）→重建（外来文件先备份）                                                                                                                                                        |
 | `write_csv`                                             | WorkToolRunner.toolWriteCsv → CsvWriter.buildCsvBytes                       | Markdown 表格/CSV/TSV→CSV（RFC 4180 转义，默认 UTF-8 BOM；输入解析走 CsvParser，引号字段正确处理）                                                                                                                         |
-| `transform_file`                                        | WorkToolRunner.toolTransformFile → DataPipeline                             | **本地数据管道**（数据不经模型上下文）：CSV/TSV/MD/JSON/JSONL/文本行 输入，过滤/派生列/正则提取/拆列/去重/排序 + CSV↔TSV↔JSON↔MD↔XLSX 互转；受限 DSL（ops 白名单 + 表达式求值器，无 I/O），先预览后写盘；语法见 `load_skill("data")`；≤2MB/10 万行/30 步                   |
+| `transform_file` | WorkToolRunner.toolTransformFile → DataPipeline | **旧版兼容**：本地数据管道（受限 DSL，≤2MB/10 万行/30 步）。新任务统一用 `run_python`（pandas/csv/openpyxl）或 `data-analysis` 等技能脚本；不再有 `data` 技能 |
 | `write_pptx`                                            | WorkToolRunner.toolWritePptx → PptxBuilder.buildPptxBytes                   | **Deck JSON / deck 文件 / outline 大纲 → PPT**（详见下节）                                                                                                                                                   |
 | `read_ppt`                                              | WorkToolRunner.toolReadPpt → PptxImporter.import                            | .pptx → Deck JSON 源（自家文件无损还原，外来近似导入）                                                                                                                                                               |
 | `edit_ppt`                                              | WorkToolRunner.toolEditPpt → PptxImporter + DeckOps + PptxBuilder           | 读回→应用操作→重建（外来文件先备份）                                                                                                                                                                                |
 | `write_svg`                                             | WorkToolRunner.toolWriteSvg → SvgUtil                                       | SVG 源码→工作区 .svg + 栅格化 PNG 预览；xmlns/禁 script 校验，缺 width/height 自动按 viewBox 补齐（实机引擎必需），解码失败报精确诊断                                                                                                     |
-| `list_skills` / `load_skill`                            | WorkFileService.dispatchTool → WorkSkillService                             | 技能清单与技能文档按需加载（rawfile/skills/ 下 5 个主 Skill + 7 个格式分支 = 12 个可见技能；25 个分支技能位于主 Skill 子目录；注册表共 37 项 = 32 原始 + 5 主路由）                                                                                   |
+| `list_skills` / `load_skill` / `extract_skill_assets` | WorkFileService.dispatchTool → WorkSkillService | 技能目录、按需加载与资源释放：`list_skills` 返回按类别分组的紧凑目录；`load_skill` 读 SKILL.md 或白名单文本资源；`extract_skill_assets` 把 resources 幂等释放到工作区 `.skills/<id>/`（供 `shell`/`run_python` 运行脚本）。目录来自生成的 `SkillCatalog.ts`，详见 [Skills v2](skills.md) |
 | `glob`                                                  | HarnessTools.toolGlob → FileSearchCore                                      | glob 模式按路径找文件（`**`/`*`/`?`/`{a,b}`/`[...]`，顶层逗号不破坏 `{}` 分支），返回相对路径与大小（≤500 个）                                                                                                                      |
 | `grep`                                                  | HarnessTools.toolGrep → FileSearchCore                                      | 正则搜索文本文件内容，返回 `文件:行号: 内容`（≤200 命中；支持 glob 文件名过滤与 ignore_case，非法正则明确报错）                                                                                                                             |
 | `edit`                                                  | HarnessTools.toolEdit → DiffUtil                                            | 逐字符唯一匹配替换（多处匹配拒绝，`replace_all` 全替）；结果附行级 diff hunks（meta 随会话持久化，UI 渲染 diff 卡片）                                                                                                                     |
@@ -122,7 +122,7 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 | `goal_create` / `goal_get` / `goal_update`              | HarnessTools → GoalService                                                  | 会话自主目标（`.goal.json`），随运行时快照注入；`bump_round` 计轮，达轮次上限自动暂停                                                                                                                                            |
 | `subagent`                                              | HarnessTools → SubagentService（经 `WorkFileService.subagentHook` 注入）         | 进程内子代理：与主任务共享工作区、独立上下文（工具面排除 subagent/ask_user/schedule/goal/todo_write），≤40 步；可并行派发（全局上限 4），每个子代理默认获得独立产出目录 `subagents/sa_<时间戳>_<序号>/`（可用 `output_dir` 指定），可读全工作区、写入自动重定向到该目录，最终报告作为工具结果交还并标注产出目录 |
 | `session_search`                                        | HarnessTools.toolSessionSearch → SessionLogService                          | 检索会话事件日志（JSONL），找回被上下文压缩掉的历史细节                                                                                                                                                                     |
-| `run_js`                                                | HarnessTools → JsCodeService → 原生 `libguncatjs.so`（JSVM-API）                | **设备内 JS 执行沙箱**：任意小程序化处理（计算/正则/JSON 重塑/统计/程序化生成）＋显式文件进出（`files` 只读预载、`write()` 落盘）；详见下节                                                                                                            |
+| `run_js`（旧版兼容） | HarnessTools → JsCodeService → 原生 `libguncatjs.so`（JSVM-API） | **旧版设备内 JS 沙箱**：工作模式中由 `run_python` 取代；交互模式仍用它做轻量算术。保留用于旧会话兼容；详见下节 |
 | `shell`                                                 | HarnessTools → IecShellService → `IecRuntime`（IEC exec 服务）            | **设备内原生执行**（mksh + toybox/libarchive/git/dropbear/node，命令是 HarmonyOS `.so`，fork 后直接跑）：工作目录就是本会话工作区（同一文件系统，与 `read_file` 同 inode）；无虚拟机、无冷启动，单条命令 0.2~1.5 秒；最多 8 条并发。详见 [iec-runtime.md](iec-runtime.md)                                                  |
 | `run_python`                                            | HarnessTools → PythonService → 原生 `libguncatpy.so` + CPython 3.12           | **原生 CPython**：应用进程内直接执行，无指令仿真，接近原生速度；工作区同一份目录，可直接 `open("data/a.csv")`；无 shell、运行期不能 pip install（网络与 ssl 可用）；默认 30s、上限 180s。详见 [native-python.md](native-python.md) |
 
@@ -313,108 +313,75 @@ node check-setup.mjs && npx -y -p typescript@5.5.4 tsc -p check/tsconfig.json   
 
 视觉自检（装了 Excel/WPS 的机器）：打开 `gen/out_all.xlsx` 检查表头底纹、金额格式、公式联动（改 B2 看 D2 重算）与冻结窗格。
 
-## 3.3 技能系统（可复用的领域操作指南）
+## 3.3 技能系统（Skills v2：Agent Skills + 可执行资产）
 
-技能 = 按 id 组织的**纯 Markdown 领域操作指南**（无代码）。模型接到对应任务时自行加载。解决的核心问题：领域知识（Deck JSON 语法、设计规范……）不能写进系统提示词——系统提示词必须逐字节静态（KV 缓存红线），而技能文档可以随时增改、按需加载、按文件分层，**不动一行提示词代码**。
+技能 = `rawfile/skills/<id>/` 下的标准 Agent Skill 目录：`SKILL.md`（frontmatter + 专家工作手册）+ `references/`（按需加载的深度资料）+ `scripts/`（可执行 Python 脚本）+ `assets/`（模板/样例/样式）。它解决的核心问题是：**领域硬规则、专业流程、可执行校验与专用工具**不应全部塞进静态系统提示词，也不该靠模型"觉得自己会"来保证质量；技能按需加载，脚本按需释放运行。
 
-### 结构约定
+v2 已把旧的"主 Skill → 分支 Skill"两层路由、`ROUTE_INDEX.md`/`ROUTING.md`、手写 1000 行 `registry()` 与"命中即加载/未加载即违规"口号全部移除。完整架构、frontmatter 规范、长度预算、脚本约定与安全边界见 **[Skills v2 架构](skills.md)**；逐技能目录见 [docs/SKILLS_CATALOG.md](../SKILLS_CATALOG.md)。这里只保留维护者最常用的速查：
+
+### 3.3.1 目录与元数据
 
 ```text
 entry/src/main/resources/rawfile/skills/
-├── ROUTE_INDEX.md               ← 全局路由总索引（【新增】，不属于任何原始技能正文）
-├── research-intelligence/       ← 主 Skill：情报调研与分析（路由入口）
-│   ├── SKILL.md                 ← 主 Skill 正文：命中即先加载、意图分流
-│   ├── ROUTING.md               ← 分支路由清单
-│   └── research/ sift/ llm-eval/ sentiment-tracker/
-│       industry-analysis/ research-lineage-map/ questionnaire/
-│                                ← 7 个分支 Skill 子目录（原 id 仍可直接 load_skill）
-├── academic-publishing/         ← 主 Skill：学术写作与论文全流程（路由入口）
-│   ├── SKILL.md / ROUTING.md
-│   └── paper/ paper-close-reading/ paper-reviewer/ paper-rebuttal/
-│       research-proposal/ reference-audit/ journal-format/   ← 7 个分支
-├── content-writing/             ← 主 Skill：内容创作与营销文案（5 个分支）
-│   ├── SKILL.md / ROUTING.md
-│   └── khazix-writer/ newmedia-writing/ content-rewrite/ humanizer/ marketing-plan/
-├── legal-ip/                    ← 主 Skill：法律/IP/合规（4 个分支）
-│   ├── SKILL.md / ROUTING.md
-│   └── law/ patent-drafting/ translation/ marketing-material-review/
-├── ai-tooling/                  ← 主 Skill：AI 工程与提示词（2 个分支）
-│   ├── SKILL.md / ROUTING.md
-│   └── prompt-engineering/ review-agent/
-├── ppt/                         ← 格式分支（保持顶层直连）
-│   ├── SKILL.md                 ← 技能正文（必备）：何时用 / 工具链 / 工作流 / 速查 / 自检清单
-│   └── reference/              ← 深入资料，按需逐文件加载（可选）
-│       ├── studio-api.md       # Office Studio PPT API
-│       ├── art-direction.md    # 视觉/叙事/数据规范
-│       ├── motion.md           # 动画/Morph/自动播放/GIF
-│       └── qa-and-delivery.md  # 验收与交付
-├── docx/ xlsx/ data/ svg/ html/ pdf/
-│                                ← 其余 6 个格式分支同样保持顶层直连
-└── …/
+├── docx/ SKILL.md + reference/*.md           # 办公核心（Office Studio v4）
+├── data-analysis/ SKILL.md + references/ + scripts/ + assets/
+├── paper-reader/ ...
+├── skill-creator/ ...
+└── …                                          # 全部平铺；不再有嵌套主/分支路由
 ```
 
-注册表在 `WorkSkillService.registry()`（**代码即注册表，无配置文件**）。每个 `SkillInfo = { id, name, description, files: SkillFileInfo[] }`；`files` 是 `load_skill` 允许的文件白名单（`SKILL.md` 恒可用），防路径探测。**没有登记的技能对模型不存在**——文档放了对目录里也不会被加载。
+每个 `SKILL.md` 的 frontmatter 是唯一事实源：
 
-**物理嵌套 + 原 id 加载**：分支 Skill 已从 `skills/` 顶层移入主 Skill 子目录，但 `load_skill` 仍按原 id 使用——`WorkSkillService.skillPath()` 把 id 映射到嵌套目录（如 `research` → `research-intelligence/research`），模型无需关心文件物理位置。**对外可见性**：`list_skills` 只返回 12 个可见技能（5 个主 Skill + 7 个格式分支），25 个分支 Skill 不在清单中，由主 Skill 的 `ROUTING.md` 路由后按原 id 加载。注册表共 37 项 = 32 个原始 Skill + 5 个主 Skill 路由入口。
+```yaml
+---
+name: <目录名，小写连字符>
+description: <做什么 + 何时触发 + 不适用边界，80–220 中文字符>
+metadata:
+  guncat:
+    title: <展示名>
+    category: office|data|research|academic|legal|writing|design|business|engineering|meta
+    interactive: false          # 只有 docx/xlsx/ppt/svg 为 true
+    resources:                  # 除 SKILL.md 外所有文件都要登记
+      references/xxx.md: <用途>
+      scripts/xxx.py: <用途>
+---
+```
 
-### 加载链路（渐进披露）
+`SkillCatalog.ts` 由 `python3 tooling/skills.py build` 从 frontmatter + 实际文件生成，**不要手改**；`python3 tooling/skills.py check --strict` 校验目录名、类别、资源清单、长度上限（SKILL.md 硬上限 22,000 字符，建议 ≤16,000）、垃圾文件与过期工具名。新增技能不再改 `WorkSkillService`：写好目录 → check → build → 测试，即完成注册。
+
+### 3.3.2 加载链路与预算
 
 ```text
-系统提示词「技能库」段(默认 full_index: 技能清单 + 技能使用铁律, 静态)
-  → 模型 list_skills()                        → WorkSkillService.listText()
-      返回: 12 个可见技能(5 主 Skill + 7 格式分支) id + name + 触发语义 + 文件索引
-  → 命中主 Skill 领域 → load_skill("<主 Skill>")   → 读 SKILL.md/ROUTING.md, 路由到分支
-  → load_skill("research")                    → skillPath() 映射到 research-intelligence/research, 读 SKILL.md 全文
-  → load_skill("ppt", "reference/studio-api.md") → 按文件加载深入资料
-分发: WorkFileService.dispatchTool()（纯 TS, 无需 .ets）; 二者登记在 isReadOnlyTool() 可并发。
-结果与普通工具一致: 超 1.2 万字符被头尾保留式截断(WORK_SKILL_MAX_CHARS 是加载侧硬上限)。
+系统提示词「技能库」（full_index：按类别分组的紧凑目录，每支一行；静态、KV 缓存友好）
+  → 模型判断命中 → load_skill(id)                 → SKILL.md 正文 + 资源索引
+  → 需要深入      → load_skill(id, file)           → 白名单中的文本资源
+  → 需要脚本/模板 → extract_skill_assets(id)       → 释放到工作区 .skills/<id>/
+  → shell: python3 .skills/<id>/scripts/xxx.py --help → 执行 → 预览/校验 → select_artifacts
 ```
 
-### SKILL.md 写作约定（可复用骨架）
+- `list_skills`/系统目录：按类别分组，含触发语义与资源数量；不再列每个文件名，避免目录膨胀。
+- `load_skill(id)`：读取 `SKILL.md` 并附资源索引；`load_skill(id, file)` 只允许 `SKILL.md` 或 `metadata.guncat.resources` 登记的文本资源；二进制资源提示改用 `extract_skill_assets`。
+- `extract_skill_assets(name)`：把该技能 `resources` 全部文件幂等释放到工作区 `.skills/<id>/`（自动建目录、同名覆盖、只认 catalog 中存在的技能与文件）；脚本运行前先调用，不自动执行任何代码。
+- **长度预算（1M 上下文适配）**：`WORK_SKILL_MAX_CHARS = 24,000`（单文件读取上限）、`WORK_SKILL_RESULT_MAX_CHARS = 30,000`（`load_skill` 结果送回上限，`ChatViewModel.applyToolResult` 单独放行）；其余工具仍走 `WORK_RESULT_MAX_CHARS = 12,000` 与 spill。SKILL.md 正文建议 4–16k，references 单文件 ≤20k，大参考拆主题。
+- 技能使用口径：目录是"有专门工作流/脚本时值得先读"的增强，不是必须打卡的形式；命中时优先遵循技能里的硬约束、步骤与验收，未覆盖处用模型判断补齐并如实说明。
 
-```markdown
----
-name: <id>
-description: <一句话触发语义, 写法见下>
----
-# <技能名>
+### 3.3.3 旧技能/旧工具的处置
 
-## 何时用          ← 触发场景清单（模型据此决定是否加载）
-## 工具链          ← 涉及哪些工具、参数怎么传、图片来源等硬约束
-## 工作流 A/B      ← 分场景编号步骤, 每步一个动作; 附最小可用示例
-## 速查            ← 表格/JSON 样例（放最常用的 20%, 长尾放 reference）
-## 交付前自检清单   ← checkbox 列表, 模型交付前逐项自查
-```
+- 旧 `data` 技能（`transform_file` DSL）删除，由 `data-analysis` 等 Python/pandas 技能取代；`transform_file` 与 `run_js` 仅保留为旧会话/交互模式兼容工具，不再是工作模式数据处理主线。
+- 旧路由层（5 个主 Skill、`ROUTE_INDEX.md`、`ROUTING.md`）删除；分支技能平铺为独立 id，或按最新参考重写/合并。
+- 保留的旧高专业壁垒技能（Office Studio 四支、`law`、`translation`、`questionnaire`、`llm-eval`、`research-proposal`、`academic-writing`、`marketing-material-review` 等）已补 v2 frontmatter 并接受新校验；过时/重复/平台绑定的旧目录已删或重写。详见 [重建报告](../SKILLS_V2_REBUILD_REPORT.md)。
 
-- `reference/` 文件按主题内聚拆分，**单文件 < 1.2 万字符**（超出会被截断、中段丢失，等于白写）；
-- 示例代码块必须是**可原样跑通的最小样例**，与当前工具实现一致；
-- 长度预算：SKILL.md 控制在 4~6k 字符，把细节留给 reference。
+### 3.3.4 维护规则
 
-### description 触发语义怎么写
+1. 只改 `rawfile/skills/<id>/` 与 `tooling/skills.py` 生成物；不再改 `WorkSkillService.registry()`/`skillPath()`。
+2. 新增脚本必须离线可跑、只用随包库/标准库、有 `--help`、用工作区相对路径，并在主机或设备上至少实测一个真实样例；设备特有依赖无法在主机实测的须在报告标注。
+3. 技能与工具实现同步演进：工具签名/行为变化时同步对应技能的说明与脚本；`check` 的过期工具名警告要清零或说明理由。
+4. 标准 frontmatter（`name`/`description`/`metadata`）保持跨 Agent 可移植；整目录拷入支持 Agent Skills 的框架即可被识别，脚本/资源部分按本项目的 `extract_skill_assets` 约定使用。
+5. 文档：每次技能增删在 `docs/SKILLS_CATALOG.md`、`docs/SKILLS_V2_REBUILD_REPORT.md`、`docs/features.md` 与 `CHANGELOG.md` 同步；纯技能内容改动仍需过 `docs-check`。
 
-description 同时承担两个职责：系统提示词触发提示的展开、`list_skills` 的展示文本。写法 = **枚举任务关键词 + 指明涉及的工具 + 声明先加载**：
+## 3.4 run_js：设备内 JS 执行沙箱（JSVM-API，旧版兼容）
 
-- ✅ `制作/修改/美化演示文稿(.pptx)时加载: Deck JSON 完整语法(13 种版式/图表/表格/图片/备注)、8 套主题、设计规范与自检清单。任何 write_pptx / read_ppt / edit_ppt 任务开始前先加载。`
-- ❌ `PPT 技能`（模型无法判断何时该加载，等于没写）
-
-### 新增一个技能的步骤（写文档 + 1~2 处代码）
-
-1. 建 `rawfile/skills/<id>/SKILL.md`（+ 按需 `reference/*.md`），按上面的骨架写；
-2. `WorkSkillService.registry()` 登记条目：id / name / description / files 白名单（每个 reference 文件都要登记，否则 load 不到）；
-3. 需要主动触发时，在 `AgentLoopService.buildWorkSystemPrompt()` 的「技能系统」段补一句（追加行不改历史行，静态红线不破坏）；
-4. **不用改 toolDefs / dispatchTool**：`list_skills`/`load_skill` 是通用工具，自动覆盖新技能；
-5. 自测：工作模式里 `list_skills` → 逐文件 `load_skill` 确认完整无截断 → 实跑一个对应任务看模型是否按技能执行。
-6. 若新技能是**分支 Skill**：物理目录放在对应主 Skill 子目录下，在 `WorkSkillService.skillPath()` 增加 id→子目录映射，并同步登记到对应主 Skill 的 `ROUTING.md`；若新增**主 Skill**：建 `SKILL.md` + `ROUTING.md`，在 `ROUTE_INDEX.md` 登记，并在 `registry()` 注册。
-
-### 维护红线与可移植性
-
-- 技能文档与工具实现**同步演进**：改 Deck 字段/工具参数 → 同步对应技能文档 → 再改系统提示词（若有涉及）；
-- description 措辞 = 触发行为，改动要当回事（建议在 git 提交说明里单独标注）；
-- 技能文档是**跨 Agent 可复用资产**：frontmatter（name/description）刻意对齐标准 Agent Skills 约定（同 open-kimi-ppt-skill 的 SKILL.md 结构），整目录拷入其他 Agent 框架的技能目录（如 `~/.claude/skills/<id>/`）即可被支持 SKILL.md 的框架识别，无需改写。
-
-## 3.4 run_js：设备内 JS 执行沙箱（JSVM-API）
-
-工作模式没有 shell/终端/PTC，确定性加工只能靠固定工具；`run_js` 用 **JSVM-API**（`libjsvm.so`，NDK C 接口，API 11 起可用，syscap `SystemCapability.ArkCompiler.JSVM`）在应用内嵌一个标准 JS 引擎，补上"写几行代码算一下"的通用能力——日期/数值/单位换算、正则清洗、JSON 重塑与合并、统计汇总、算法试算，以及程序化批量生成结构化数据（产出 JSON 再交给 `write_docx`/`write_xlsx`/`write_pptx` 成文）。
+（历史背景：早期工作模式没有 shell/终端/PTC，确定性加工只能靠固定工具。）`run_js` 用 **JSVM-API**（`libjsvm.so`，NDK C 接口，API 11 起可用，syscap `SystemCapability.ArkCompiler.JSVM`）在应用内嵌一个标准 JS 引擎，补上"写几行代码算一下"的通用能力——日期/数值/单位换算、正则清洗、JSON 重塑与合并、统计汇总、算法试算，以及程序化批量生成结构化数据（产出 JSON 再交给 `write_docx`/`write_xlsx`/`write_pptx` 成文）。
 
 **链路**：`HarnessTools.dispatch('run_js')` → `JsCodeService.run()`（.ts）→ 原生 `libguncatjs.so`（`entry/src/main/cpp`）→ JSVM 引擎实例。
 

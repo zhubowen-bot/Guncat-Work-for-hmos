@@ -30,6 +30,7 @@ import { WorkLoopStateMachine, WorkLoopState } from './gen/WorkLoopStateMachine.
 import { WorkLoopPlanner, WorkLoopTurnInfo, WorkLoopStep } from './gen/WorkLoopPlanner.ts';
 import { PluginManifestLoader } from './gen/PluginManifestLoader.ts';
 import { SkillDirectoryFormatter } from './gen/SkillDirectoryFormatter.ts';
+import { SKILL_CATALOG } from './gen/SkillCatalog.ts';
 import { RetryPolicy } from './gen/RetryPolicy.ts';
 import { HttpTimeouts } from './gen/HttpTimeouts.ts';
 import { HttpErrorClassifier } from './gen/HttpErrorClassifier.ts';
@@ -61,7 +62,7 @@ import {
   GuncatUiTrailer
 } from './gen/GuncatUiRuntime.ts';
 import { GuncatUiParts, GuncatUiSegType } from './gen/GuncatUiParts.ts';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -1283,18 +1284,61 @@ console.log('[PluginManifestLoader]');
 console.log('[SkillDirectoryFormatter]');
 
 {
-  const sk = new SkillMeta();
-  sk.id = 'ppt'; sk.name = 'PPT'; sk.description = '制作 PPT';
-  const skf = new SkillFileMeta();
-  skf.file = 'reference/deck-dsl.md'; skf.desc = 'Deck 语法';
-  sk.files.push(skf);
+  const sk = { id: 'ppt', name: 'PPT', description: '制作 PPT', category: 'office', interactive: true,
+    files: [{ file: 'reference/studio-api.md', desc: 'Deck 语法' }] };
   const list = [sk];
   const full = SkillDirectoryFormatter.format(list, 'full_index');
-  check('完整索引含技能 id', full.indexOf('ppt') !== -1 && full.indexOf('制作 PPT') !== -1);
+  check('完整索引含技能 id 与触发语义', full.indexOf('ppt') !== -1 && full.indexOf('制作 PPT') !== -1);
+  check('完整索引按类别分组且不再用命中必加载口号', full.indexOf('办公文档') !== -1 &&
+    full.indexOf('技能使用方式') !== -1 && full.indexOf('命中即**第一步 load_skill**') === -1);
   const trigger = SkillDirectoryFormatter.format(list, 'trigger_only');
   check('触发模式不含技能 id', trigger.indexOf('ppt') === -1 && trigger.indexOf('list_skills') !== -1);
   const txt = SkillDirectoryFormatter.listText(list);
-  check('listText 含文件', txt.indexOf('reference/deck-dsl.md') !== -1);
+  check('listText 含触发语义与资源数量', txt.indexOf('制作 PPT') !== -1 && txt.indexOf('资源 1 个') !== -1);
+  check('技能使用方式说明 extract_skill_assets 与按需加载',
+    full.indexOf('extract_skill_assets') !== -1 && full.indexOf('技能是增强而非枷锁') !== -1);
+}
+
+// ===== SkillCatalog（生成物与 rawfile 实际目录一致性） =====
+console.log('[SkillCatalog]');
+
+{
+  const skillsDir = join(RAW_DIR, 'skills');
+  const dirs = readdirSync(skillsDir).filter((n) => {
+    try { return statSync(join(skillsDir, n)).isDirectory(); } catch (e) { return false; }
+  }).sort();
+  check('Catalog 与 rawfile/skills 顶层目录一一对应',
+    SKILL_CATALOG.length === dirs.length && dirs.every((d, i) => SKILL_CATALOG[i].id === d));
+  check('技能 id 唯一且为小写连字符',
+    new Set(SKILL_CATALOG.map((s) => s.id)).size === SKILL_CATALOG.length &&
+    SKILL_CATALOG.every((s) => /^[a-z0-9][a-z0-9-]{0,63}$/.test(s.id)));
+  check('每个技能都有触发描述、合法类别与 SKILL.md',
+    SKILL_CATALOG.length > 20 && SKILL_CATALOG.every((s) =>
+      s.description.length >= 20 && s.description.length <= 320 &&
+      ['office', 'data', 'research', 'academic', 'legal', 'writing', 'design', 'business', 'engineering', 'meta'].indexOf(s.category) >= 0 &&
+      existsSync(join(skillsDir, s.id, 'SKILL.md'))));
+  check('SKILL.md 长度受控（<=22000 字符）',
+    SKILL_CATALOG.every((s) => readFileSync(join(skillsDir, s.id, 'SKILL.md'), 'utf8').length <= 22000));
+  check('Catalog 中每个资源都真实存在，且没有未登记的散落文件',
+    SKILL_CATALOG.every((s) => {
+      const root = join(skillsDir, s.id);
+      const listed = new Set(s.files.map((f) => f.file));
+      if (s.files.some((f) => !existsSync(join(root, f.file)) || !f.desc)) return false;
+      const actual = [];
+      const walk = (rel) => {
+        for (const n of readdirSync(join(root, rel))) {
+          const r = rel ? rel + '/' + n : n;
+          if (statSync(join(root, r)).isDirectory()) walk(r); else actual.push(r);
+        }
+      };
+      walk('');
+      return actual.filter((r) => r !== 'SKILL.md').every((r) => listed.has(r));
+    }));
+  check('交互模式技能仅 docx/xlsx/ppt/svg',
+    SKILL_CATALOG.filter((s) => s.interactive).map((s) => s.id).sort().join(',') === 'docx,ppt,svg,xlsx');
+  check('旧路由目录/嵌套 SKILL 不再存在',
+    ['ROUTE_INDEX.md', 'academic-publishing', 'content-writing', 'legal-ip', 'ai-tooling', 'research-intelligence', 'data']
+      .every((n) => !existsSync(join(skillsDir, n))));
 }
 
 // ===== RetryPolicy =====
@@ -2772,7 +2816,7 @@ console.log('[组件库与提示词]');
     'write_xlsx', 'read_xlsx', 'edit_xlsx', 'transform_file', 'write_pptx', 'read_ppt', 'edit_ppt',
     'parse_document', 'search_pdf', 'pdf_to_images', 'view_image', 'todo_write', 'select_artifacts',
     'local_web_search',
-    'record_search', 'list_skills', 'load_skill',
+    'record_search', 'list_skills', 'load_skill', 'extract_skill_assets',
     'glob', 'grep', 'edit', 'str_replace_editor', 'web_fetch', 'ask_user_question',
     'schedule_create', 'schedule_list', 'schedule_delete',
     'goal_create', 'goal_get', 'goal_update', 'subagent', 'session_search', 'run_js',
@@ -2782,8 +2826,8 @@ console.log('[组件库与提示词]');
   ];
   const allDefs = allToolNames.map((name) => ({ 'name': name }));
   const keptNames = ToolRegistry.filterInteractive(allDefs).map((d) => d['name']);
-  check('交互模式工具面裁剪: 工作模式 48 个工具只下发 27 个',
-    allToolNames.length === 48 && keptNames.length === 27);
+  check('交互模式工具面裁剪: 工作模式 49 个工具只下发 27 个',
+    allToolNames.length === 49 && keptNames.length === 27);
   check('交互模式工具面保留"读素材 / 算数字 / 查事实 / 出文件"四类',
     keptNames.indexOf('read_file') >= 0 && keptNames.indexOf('run_js') >= 0 &&
     keptNames.indexOf('web_fetch') >= 0 && keptNames.indexOf('write_docx') >= 0 &&
@@ -2812,15 +2856,17 @@ console.log('[组件库与提示词]');
 
   // ===== 交互模式技能段: 极小索引 =====
   const skillListAll = [
-    { id: 'ppt', name: '演示文稿', description: '触发: 做 PPT', files: [] },
-    { id: 'docx', name: 'Word 文档', description: '触发: 写文档', files: [] },
-    { id: 'research', name: '深度研究', description: '触发: 调研', files: [] },
-    { id: 'data', name: '数据清洗与转换', description: '触发: 转换数据', files: [] }
+    { id: 'ppt', name: '演示文稿', description: '触发: 做 PPT', category: 'office', interactive: true, files: [] },
+    { id: 'docx', name: 'Word 文档', description: '触发: 写文档', category: 'office', interactive: true, files: [] },
+    { id: 'svg', name: 'SVG 矢量绘图', description: '触发: 画图', category: 'design', interactive: true, files: [] },
+    { id: 'research', name: '深度研究', description: '触发: 调研', category: 'research', interactive: false, files: [] },
+    { id: 'data-analysis', name: '数据分析', description: '触发: 分析数据', category: 'data', interactive: false, files: [] }
   ];
   const skillIdx = SkillDirectoryFormatter.interactiveIndex(skillListAll);
-  check('交互模式技能段只列"出文件 / 数据转换"几支',
+  check('交互模式技能段只列 interactive 的四个格式技能',
     skillIdx.indexOf('- ppt —') > 0 && skillIdx.indexOf('- docx —') > 0 &&
-    skillIdx.indexOf('- data —') > 0 && skillIdx.indexOf('research') < 0);
+    skillIdx.indexOf('- svg —') > 0 && skillIdx.indexOf('research') < 0 &&
+    skillIdx.indexOf('data-analysis') < 0);
   check('交互模式技能段写明"做界面不需要任何技能"',
     skillIdx.indexOf('# 技能库（默认一个都不加载）') >= 0 &&
     skillIdx.indexOf('做界面不需要任何技能') > 0 &&

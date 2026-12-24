@@ -1,6 +1,16 @@
 ---
 name: ppt
 description: 制作/修改/美化演示文稿(.pptx)时加载：Office Studio v4，用 Python 场景图 API（随包 guncat_office）生成原生可编辑、电影感的高端 PPT，支持自由构图、矢量图表/图标、原生动画、Morph、自动播放与动态 GIF；含预览与 QA 流程。正式交付默认走此路径；write_pptx/read_ppt/edit_ppt 仅为旧版 Deck JSON 基础工具。
+metadata:
+  guncat:
+    title: PPT 制作与编辑
+    category: office
+    interactive: true
+    resources:
+      reference/studio-api.md: "Deck/Slide 场景图 API、主题、图表、图标、构建/预览/QA 与完整示例"
+      reference/art-direction.md: "叙事、视觉指纹、配色/字体/构图、数据可视化与反 AI 模板化规范"
+      reference/motion.md: "原生动画时间线、Morph 规则、自动播放、GIF 动态分层与兼容性坑位"
+      reference/qa-and-delivery.md: "预览验收、自检清单、交付/编辑边界与汇报要求"
 ---
 
 # PPT 工坊 · Office Studio v4

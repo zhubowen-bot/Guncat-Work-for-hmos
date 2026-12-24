@@ -1,6 +1,16 @@
 ---
 name: docx
 description: 制作/修改/美化 Word 文档(.docx)时加载：Office Studio v4，用 Python 文档 API（随包 guncat_office.docx）生成原生可编辑的高端 Word——主题排版、封面、目录域、分节页眉页脚、统计卡、三线表、图表、引语、提示框、图片题注、中文排版、近似预览与 QA。正式交付默认走此路径；write_docx/read_docx/edit_docx 仅为旧版 Doc JSON 基础工具。
+metadata:
+  guncat:
+    title: Word 文档制作与编辑
+    category: office
+    interactive: true
+    resources:
+      reference/studio-api.md: "Doc API、主题、块级方法、构建/预览/QA 与完整示例"
+      reference/typography-and-layout.md: "中文排版、字体/色彩/网格、封面、表格、图表、图片与反模板化规范"
+      reference/playbooks.md: "报告/白皮书/方案/备忘录/公文/简历/学术等文体的结构与设计选择"
+      reference/qa-and-delivery.md: "回读校验、域/分页限制、预览验收与交付边界"
 ---
 
 # Word 工坊 · Office Studio v4

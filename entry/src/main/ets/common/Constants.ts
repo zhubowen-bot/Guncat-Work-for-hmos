@@ -190,8 +190,10 @@ export class Constants {
   static readonly WORK_XLSX_IMPORT_MAX_ROWS: number = 5000;
   static readonly WORK_XLSX_IMPORT_MAX_COLS: number = 100;
   static readonly WORK_XLSX_IMPORT_MAX_BYTES: number = 20 * 1024 * 1024;
-  // 技能文档单文件送回模型的字符上限
-  static readonly WORK_SKILL_MAX_CHARS: number = 20000;
+  // 技能文档单文件送入模型的字符上限(1M 上下文时代不再按 12k 截断；正文一般 4-16k，硬上限 22k)
+  static readonly WORK_SKILL_MAX_CHARS: number = 24000;
+  // load_skill 结果(正文 + 资源索引 + 头)送回模型的总上限，高于通用工具结果上限
+  static readonly WORK_SKILL_RESULT_MAX_CHARS: number = 30000;
   // download_file 单文件下载字节上限
   static readonly WORK_DOWNLOAD_MAX_BYTES: number = 20 * 1024 * 1024;
   // write_svg 的 SVG 源码字符上限

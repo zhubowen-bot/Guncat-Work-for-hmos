@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{COMPANY_NAME}} {{YEAR}} 财务分析报告</title>
+<style>
+  :root { --navy:#0f3460; --dark:#16213e; --accent:#e94560; --ink:#1e293b; --muted:#64748b; --line:#e2e8f0; --bg:#f4f6fb; }
+  * { box-sizing: border-box; }
+  body { font-family: "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif; max-width: 1120px; margin: 0 auto; padding: 32px 24px 56px; color: var(--ink); background: var(--bg); line-height: 1.75; font-size: 15px; }
+  header.hero { background: linear-gradient(135deg,#0f3460 0%,#16213e 100%); color:#fff; border-radius: 14px; padding: 30px 32px; margin-bottom: 22px; }
+  header.hero h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: .5px; }
+  header.hero .subtitle { color: #cbd5e1; font-size: 13.5px; margin: 0; }
+  header.hero .badges { margin-top: 12px; }
+  .badge { display:inline-block; background: rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.22); color:#e2e8f0; border-radius: 999px; padding: 2px 12px; font-size: 12.5px; margin-right: 8px; }
+  h2 { font-size: 20px; color: var(--navy); margin: 34px 0 14px; padding-left: 12px; border-left: 4px solid var(--accent); }
+  h3 { font-size: 16.5px; color: var(--dark); margin: 22px 0 10px; }
+  p { margin: 8px 0; }
+  .card { background:#fff; border:1px solid var(--line); border-radius: 12px; padding: 20px 24px; margin: 14px 0; box-shadow: 0 1px 3px rgba(15,23,42,.04); }
+  .grid-2 { display:grid; grid-template-columns: repeat(auto-fit,minmax(300px,1fr)); gap: 14px; }
+  .kpi { background:#fff; border:1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .kpi .label { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+  .kpi .value { font-size: 22px; font-weight: 700; color: var(--dark); line-height: 1.3; }
+  .kpi .delta { font-size: 12.5px; margin-top: 4px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; margin: 12px 0 18px; background:#fff; border-radius: 10px; overflow: hidden; font-size: 14px; }
+  thead th { background: var(--navy); color:#fff; font-weight: 600; padding: 10px 14px; text-align: left; white-space: nowrap; }
+  tbody td { padding: 9px 14px; border-bottom: 1px solid #eef2f7; vertical-align: top; }
+  tbody tr:nth-child(even) { background: #fafbfe; }
+  tbody tr:last-child td { border-bottom: none; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.muted { color: var(--muted); font-size: 12.5px; }
+  .delta-good { color: #15803d; font-weight: 600; }
+  .delta-bad { color: #b91c1c; font-weight: 600; }
+  .chart-container { text-align: center; margin: 16px 0; }
+  .chart-container img { max-width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); background:#fff; }
+  .chart-caption { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  .positive { color:#15803d; font-weight:600; }
+  .negative { color:#b91c1c; font-weight:600; }
+  .tag { display:inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .tag-pass { background:#dcfce7; color:#166534; }
+  .tag-warn { background:#fef3c7; color:#92400e; }
+  .tag-fail { background:#fee2e2; color:#991b1b; }
+  .tag-info { background:#e0f2fe; color:#075985; }
+  .tag-insufficient { background:#e2e8f0; color:#475569; }
+  .flag { border-left: 4px solid var(--muted); background:#fff; border-radius: 8px; padding: 10px 14px; margin: 8px 0; }
+  .flag-high { border-left-color:#dc2626; }
+  .flag-medium { border-left-color:#d97706; }
+  .flag-info { border-left-color:#0284c7; }
+  .flag .flag-title { font-weight: 700; color: var(--dark); }
+  .flag .flag-msg { color: #334155; font-size: 14px; }
+  .conclusion { background: linear-gradient(135deg,#f8fafc 0%,#eef2f8 100%); border:1px solid var(--line); border-radius: 12px; padding: 20px 24px; }
+  .conclusion h3 { margin-top: 12px; }
+  ul { padding-left: 22px; margin: 6px 0 10px; }
+  li { margin: 5px 0; }
+  .muted { color: var(--muted); }
+  .disclaimer { margin-top: 30px; padding: 14px 16px; background:#fff; border:1px dashed #cbd5e1; border-radius: 10px; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+  footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: center; }
+  @media print { body { background:#fff; padding: 0; } .card, table { box-shadow:none; } header.hero { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+</style>
+</head>
+<body>
+<header class="hero">
+  <h1>{{COMPANY_NAME}} {{YEAR}} 财务分析报告</h1>
+  <p class="subtitle">报告期截至 {{REPORT_DATE}} ｜ 数据来源：{{DATA_SOURCE}} ｜ 生成时间：{{GENERATED_AT}}</p>
+  <div class="badges">
+    <span class="badge">币种与单位：{{CURRENCY_UNIT}}</span>
+    <span class="badge">口径：以原始披露为准，金额经脚本复算</span>
+    <span class="badge">分析结论仅供研究参考</span>
+  </div>
+</header>
+
+<!-- ==================== 第1章 核心财务摘要 ==================== -->
+<h2>1. 核心财务摘要</h2>
+<div class="grid-2">
+  <div class="kpi"><div class="label">营业收入</div><div class="value">{{REVENUE}}</div><div class="delta">同比 <span class="{{REVENUE_GROWTH_CLASS}}">{{REVENUE_GROWTH}}</span></div></div>
+  <div class="kpi"><div class="label">归母净利润</div><div class="value">{{NET_PROFIT}}</div><div class="delta">同比 <span class="{{NET_PROFIT_GROWTH_CLASS}}">{{NET_PROFIT_GROWTH}}</span></div></div>
+  <div class="kpi"><div class="label">扣非归母净利润</div><div class="value">{{DEDUCTED_NET_PROFIT}}</div><div class="delta">同比 <span class="{{DEDUCTED_GROWTH_CLASS}}">{{DEDUCTED_GROWTH}}</span></div></div>
+  <div class="kpi"><div class="label">毛利率 / 净利率</div><div class="value">{{GROSS_MARGIN}} <span class="muted" style="font-size:15px;font-weight:500">/ {{NET_MARGIN}}</span></div><div class="delta">毛利率变动 <span class="{{GROSS_MARGIN_CHANGE_CLASS}}">{{GROSS_MARGIN_CHANGE}}</span> ｜ 净利率变动 <span class="{{NET_MARGIN_CHANGE_CLASS}}">{{NET_MARGIN_CHANGE}}</span></div></div>
+  <div class="kpi"><div class="label">ROE（期末归母净资产口径）</div><div class="value">{{ROE}}</div><div class="delta">较上期 <span class="{{ROE_CHANGE_CLASS}}">{{ROE_CHANGE}}</span></div></div>
+  <div class="kpi"><div class="label">资产负债率</div><div class="value">{{DEBT_RATIO}}</div><div class="delta">较上期 <span class="{{DEBT_RATIO_CHANGE_CLASS}}">{{DEBT_RATIO_CHANGE}}</span></div></div>
+</div>
+
+<h3>主要指标一览</h3>
+<table>
+  <thead><tr><th>指标</th><th class="num">本期数值</th><th class="num">同比 / 变动</th><th>口径与说明</th></tr></thead>
+  <tbody>
+    <tr><td>营业收入</td><td class="num">{{REVENUE}}</td><td class="num {{REVENUE_GROWTH_CLASS}}">{{REVENUE_GROWTH}}</td><td class="muted">合并报表营业收入</td></tr>
+    <tr><td>归母净利润</td><td class="num">{{NET_PROFIT}}</td><td class="num {{NET_PROFIT_GROWTH_CLASS}}">{{NET_PROFIT_GROWTH}}</td><td class="muted">归属于母公司股东的净利润</td></tr>
+    <tr><td>扣非归母净利润</td><td class="num">{{DEDUCTED_NET_PROFIT}}</td><td class="num {{DEDUCTED_GROWTH_CLASS}}">{{DEDUCTED_GROWTH}}</td><td class="muted">扣除非经常性损益后的归母净利润</td></tr>
+    <tr><td>毛利率</td><td class="num">{{GROSS_MARGIN}}</td><td class="num {{GROSS_MARGIN_CHANGE_CLASS}}">{{GROSS_MARGIN_CHANGE}}</td><td class="muted">(营业收入 − 营业成本) / 营业收入</td></tr>
+    <tr><td>净利率</td><td class="num">{{NET_MARGIN}}</td><td class="num {{NET_MARGIN_CHANGE_CLASS}}">{{NET_MARGIN_CHANGE}}</td><td class="muted">归母净利润 / 营业收入</td></tr>
+    <tr><td>ROE</td><td class="num">{{ROE}}</td><td class="num {{ROE_CHANGE_CLASS}}">{{ROE_CHANGE}}</td><td class="muted">归母净利润 / 期末归母净资产；平均净资产口径见附录</td></tr>
+    <tr><td>ROA</td><td class="num">{{ROA}}</td><td class="num {{ROA_CHANGE_CLASS}}">{{ROA_CHANGE}}</td><td class="muted">归母净利润 / 期末总资产</td></tr>
+    <tr><td>资产负债率</td><td class="num">{{DEBT_RATIO}}</td><td class="num {{DEBT_RATIO_CHANGE_CLASS}}">{{DEBT_RATIO_CHANGE}}</td><td class="muted">总负债 / 总资产</td></tr>
+    <tr><td>经营现金流净额</td><td class="num">{{OPERATING_CASH_FLOW}}</td><td class="num">{{OCF_TO_REVENUE}}</td><td class="muted">右列为经营现金流 / 营业收入；净现比 {{OCF_TO_NP}}</td></tr>
+    <tr><td>流动比率 / 速动比率</td><td class="num">{{CURRENT_RATIO}} / {{QUICK_RATIO}}</td><td class="num">{{INTEREST_COVERAGE}}</td><td class="muted">右列为利息保障倍数（EBIT / 利息费用）</td></tr>
+    <tr><td>应收账款周转天数 / 存货周转天数</td><td class="num">{{AR_DAYS}} / {{INVENTORY_DAYS}}</td><td class="num">{{ASSET_TURNOVER}}</td><td class="muted">右列为总资产周转率；周转率优先按平均余额计算</td></tr>
+  </tbody>
+</table>
+{{CHART_OVERVIEW_BLOCK}}
+
+<!-- ==================== 第2章 财务状况深度分析 ==================== -->
+<h2>2. 财务状况深度分析</h2>
+
+<h3>2.1 盈利能力分析</h3>
+<div class="card">
+  {{PROFITABILITY_ANALYSIS}}
+</div>
+{{CHART_PROFITABILITY_BLOCK}}
+
+<h3>2.2 偿债与风险分析</h3>
+<div class="card">
+  {{SOLVENCY_ANALYSIS}}
+</div>
+
+<h3>2.3 营运效率分析</h3>
+<div class="card">
+  {{EFFICIENCY_ANALYSIS}}
+</div>
+
+<h3>2.4 行业与竞争位置</h3>
+<div class="card">
+  {{INDUSTRY_POSITION_ANALYSIS}}
+</div>
+
+<!-- ==================== 第3章 现金流与利润质量 ==================== -->
+<h2>3. 现金流与利润质量</h2>
+<div class="card">
+  {{CASHFLOW_ANALYSIS}}
+</div>
+{{CHART_ASSET_BLOCK}}
+
+<!-- ==================== 第4章 估值与情景分析 ==================== -->
+<h2>4. 估值与情景分析</h2>
+<div class="card">
+  {{VALUATION_ANALYSIS}}
+</div>
+{{VALUATION_TABLE}}
+
+<!-- ==================== 第5章 结论与建议 ==================== -->
+<h2>5. 结论与建议</h2>
+<div class="conclusion">
+  <h3>核心优势</h3>
+  <ul>{{ADVANTAGES_LIST}}</ul>
+  <h3>主要风险与关注点</h3>
+  <ul>{{RISKS_LIST}}</ul>
+  <h3>综合评价</h3>
+  {{OVERALL_ASSESSMENT}}
+</div>
+
+<!-- ==================== 附录 ==================== -->
+<h2>附录 A：核心指标与口径</h2>
+{{RATIO_TABLE}}
+
+<h2>附录 B：三表勾稽与质量检查</h2>
+{{CHECK_TABLE}}
+
+<h2>附录 C：风险信号清单</h2>
+{{FLAG_LIST}}
+
+<div class="disclaimer">
+  <strong>口径与免责声明：</strong>本报告由财务分析技能脚本基于用户提供或公开披露的数据自动复算、渲染；所有金额已统一换算为元，同比与变动为脚本计算结果。提取环节可能存在版面/单位误差，关键结论请对照原始财报复核。阈值与风险信号为通用经验值，不构成审计、法律、税务或投资建议；估值部分依赖假设，实际结果可能显著偏离。原始数据口径与来源以 {{DATA_SOURCE}} 及用户说明为准。
+</div>
+<footer>{{COMPANY_NAME}} · {{YEAR}} · 由 financial-analysis 技能生成</footer>
+</body>
+</html>

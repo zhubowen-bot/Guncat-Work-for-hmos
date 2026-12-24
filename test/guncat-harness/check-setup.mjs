@@ -73,6 +73,7 @@ for (const [relSrc, relDst, replaces] of [
   ['common/WorkLoopStateMachine.ts', 'WorkLoopStateMachine.ts', []],
   ['common/WorkLoopPlanner.ts', 'WorkLoopPlanner.ts', []],
   ['common/PluginManifestLoader.ts', 'PluginManifestLoader.ts', []],
+  ['common/SkillCatalog.ts', 'SkillCatalog.ts', []],
   ['common/SkillDirectoryFormatter.ts', 'SkillDirectoryFormatter.ts', []],
   ['common/RetryPolicy.ts', 'RetryPolicy.ts', []],
   ['common/ToolRetryPolicy.ts', 'ToolRetryPolicy.ts', []],

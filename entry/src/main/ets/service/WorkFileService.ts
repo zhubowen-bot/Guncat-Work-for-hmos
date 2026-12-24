@@ -130,7 +130,7 @@ export class WorkFileService {
       'write_docx', 'edit_docx', 'write_xlsx', 'edit_xlsx', 'write_pptx',
       'edit_ppt', 'write_csv', 'download_file', 'write_svg', 'todo_write', 'record_search',
       LOCAL_SEARCH_TOOL_NAME, LOCAL_SEARCH_LEGACY_TOOL_NAME, 'transform_file',
-      Constants.WORK_SHELL_TOOL_NAME, Constants.WORK_PY_TOOL_NAME];
+      Constants.WORK_SHELL_TOOL_NAME, Constants.WORK_PY_TOOL_NAME, 'extract_skill_assets'];
   }
 
   // ===== 路径基础 =====
@@ -1456,6 +1456,17 @@ export class WorkFileService {
       // 不然要改二十多处技能散文, 而且以后导入新技能又会带进旧写法。
       return WorkFileService.ok(WorkFileService.LOAD_SKILL_SEARCH_NOTE + loaded);
     }
+    if (name === 'extract_skill_assets') {
+      let skillName: string = WorkFileService.strArg(args, 'name', '');
+      if (skillName === '') {
+        return WorkFileService.fail('缺少参数 name(技能 id, 见 list_skills)');
+      }
+      let extracted: string = await WorkSkillService.extract(context, skillName, root);
+      if (extracted.startsWith('ERROR:')) {
+        return WorkFileService.fail(extracted.substring(6).trim());
+      }
+      return WorkFileService.ok(extracted);
+    }
     // Guncat Work 6.1 新增工具(glob/grep/edit/str_replace_editor/web_fetch/
     // ask_user_question/schedule_*/goal_*/subagent/session_search)由 HarnessTools 兜底
     return await HarnessTools.dispatch(context, convId, name, args, root, abortSignal);
@@ -2508,7 +2519,7 @@ export class WorkFileService {
       ['path', 'ops']));
     let tfProps: Record<string, Object> = {};
     tfProps['input'] = WorkFileService.strProp('要转换的工作区数据文件相对路径(csv/tsv/markdown 表格/json/jsonl/纯文本行)');
-    tfProps['steps'] = WorkFileService.strProp('转换步骤 JSON 数组, 如 [{"op":"filter","expr":"col(\'年龄\') >= 18"},{"op":"derive","name":"全名","expr":"trim(col(\'姓\')) + \' \' + col(\'名\')}"]; 完整语法先 load_skill("data")');
+    tfProps['steps'] = WorkFileService.strProp('转换步骤 JSON 数组, 如 [{"op":"filter","expr":"col(\'年龄\') >= 18"},{"op":"derive","name":"全名","expr":"trim(col(\'姓\')) + \' \' + col(\'名\')}"]; 旧版兼容工具；新数据任务请改用 run_python（pandas/csv/openpyxl）或 data-analysis 技能');
     tfProps['output'] = WorkFileService.strProp('可选: 结果写盘路径(.csv/.tsv/.json/.md/.xlsx/.txt); 省略则只预览前 3 行, 确认后再带 output 写盘');
     tfProps['format'] = WorkFileService.strProp('可选: 输入格式 csv/tsv/md/json/jsonl/lines, 留空按内容自动识别');
     tfProps['json_path'] = WorkFileService.strProp('可选: JSON 输入时定位数组的点分路径, 如 data.items(数组下标用 0 起数字段)');
@@ -2517,7 +2528,7 @@ export class WorkFileService {
     tfProps['bom'] = WorkFileService.strProp('可选: csv 输出是否带 UTF-8 BOM, 默认 true');
     tfProps['preview'] = WorkFileService.strProp('可选: true 时即使给了 output 也只预览不写盘');
     defs.push(WorkFileService.makeTool('transform_file',
-      '对工作区文本数据文件执行本地转换管道(数据不经过模型上下文, 是处理大文件与非标格式的专用工具): 过滤/派生列/重算列/正则提取/拆列/去重/排序/替换/数值化, 以及 CSV↔TSV↔JSON↔Markdown表格↔XLSX 互转。流程: 先省略 output 预览前 3 行 → 修改 steps → 带 output 写盘 → read_file 抽查。全部操作与表达式语法见 load_skill("data")。限制: 输入 ≤2MB 文本、≤10 万行、steps ≤30 步。小表格直接 write_file/write_csv 更快, 不要滥用。',
+      '【旧版兼容】对工作区文本数据文件执行受限本地转换管道（不进入模型上下文）：过滤/派生列/重算列/正则提取/拆列/去重/排序/替换/数值化，以及 CSV↔TSV↔JSON↔Markdown 表格↔XLSX 互转。新任务统一用 run_python（pandas/csv/openpyxl）或 data-analysis 技能；仅旧会话/简单格式互转时使用。流程: 先省略 output 预览前 3 行 → 修改 steps → 带 output 写盘 → read_file 抽查。限制: 输入 ≤2MB 文本、≤10 万行、steps ≤30 步。小表格直接 write_file/write_csv 更快, 不要滥用。',
       tfProps, ['input', 'steps']));
     defs.push(WorkFileService.makeTool('write_pptx',
       '【旧版基础工具，仅用于快速大纲草稿或旧 Deck JSON 兼容】生成/重建简单 PowerPoint(.pptx, 16:9)。正式/高质量交付不要用它：先 load_skill("ppt")，再用 run_python 或 shell 写构建脚本，调用随包 guncat_office.ppt 的 Deck/Slide 生成（自由构图/主题/矢量图表/图标/动效/Morph/自动播放/动态 GIF/预览/QA），交付前 select_artifacts 登记产物。本工具输入三选一：deck（旧版 Deck JSON，13 版式/8 主题）、deck_file（工作区 Deck JSON 路径）、outline（简易大纲）。theme 可选旧版预设，title 可选。',
@@ -2586,14 +2597,19 @@ export class WorkFileService {
         'sources', WorkFileService.strProp('主要来源 URL, 多个用换行分隔, 可省略')),
       ['query', 'summary']));
     defs.push(WorkFileService.makeTool('list_skills',
-      '列出当前可用的技能(领域操作指南)。任务开始前无法确定是否命中技能时, 先调用本工具检查; 命中即 load_skill, 不要直接自行处理。',
+      '列出当前可用的技能目录（按领域分组，含触发语义与资源数量）。不确定任务是否有专门工作流时先查看；命中时再用 load_skill 读正文，不必为了形式加载无关技能。',
       WorkFileService.props0(),
       []));
     defs.push(WorkFileService.makeTool('load_skill',
-      '加载技能文档。命中技能触发条件时，第一步必须调用本工具，未加载前不得开始处理。name 为技能 id（见 list_skills）；省略 file 返回 SKILL.md 正文（每个文件按 12000 字符以内设计，可一次读完）；需要深入时用 file 显式读取对应 reference（如 reference/studio-api.md、reference/art-direction.md、reference/motion.md、reference/qa-and-delivery.md），按需加载，不要一次读取全部参考。',
+      '加载技能正文或指定资源（渐进披露）。name 为技能 id（见 list_skills）；省略 file 返回 SKILL.md 正文（含资源索引），需要深入时用 file 读对应 reference/说明（如 references/xxx.md、scripts/xxx.py）。只有 SKILL.md 与资源索引里列出的文本文件可读；二进制/脚本运行请用 extract_skill_assets 释放。',
       WorkFileService.props2(
-        'name', WorkFileService.strProp('技能 id, 如 ppt'),
-        'file', WorkFileService.strProp('可选: 技能内的参考文件相对路径(如 reference/studio-api.md)，省略返回 SKILL.md')),
+        'name', WorkFileService.strProp('技能 id, 如 data-analysis'),
+        'file', WorkFileService.strProp('可选: 技能内资源相对路径（如 references/xxx.md、scripts/xxx.py）；省略返回 SKILL.md')),
+      ['name']));
+    defs.push(WorkFileService.makeTool('extract_skill_assets',
+      '把技能的随包资源（脚本、模板、参考文件等）释放到工作区 .skills/<id>/，返回文件清单与运行提示。运行技能自带 Python 脚本或使用模板前先调用；纯指导型技能会直接提示无需释放。重复调用幂等覆盖。',
+      WorkFileService.props1(
+        'name', WorkFileService.strProp('技能 id, 如 data-analysis、paper-reader')),
       ['name']));
     let harnessDefs: Record<string, Object>[] = HarnessTools.toolDefs();
     for (let i: number = 0; i < harnessDefs.length; i++) {

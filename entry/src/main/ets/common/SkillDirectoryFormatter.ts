@@ -1,92 +1,104 @@
 // SkillDirectoryFormatter: 技能目录提示词格式化(纯逻辑, 无 HarmonyOS 依赖)
 // 支持两种目录模式:
-//   full_index   → 完整技能清单(触发条件)直接进系统提示词(默认, 命中即先 load_skill)
-//   trigger_only → 只保留一句触发提示, 模型经 list_skills 自行发现(渐进披露, 省 token)
-import { SkillMeta } from './ToolRegistry';
+//   full_index   → 按类别分组的紧凑清单(id + 触发语义)直接进系统提示词(默认)
+//   trigger_only → 只保留一句触发提示, 模型经 list_skills 自行发现
+// 设计原则: 技能是增强而非枷锁。目录只负责让模型知道"有什么、何时用", 不强制命中即加载;
+// 详细工作流/脚本/验收在 SKILL.md 与 references 中按需读取。
+import { SkillCatalogEntry } from './SkillCatalog';
 
 export class SkillDirectoryFormatter {
   static readonly MODE_FULL_INDEX: string = 'full_index';
   static readonly MODE_TRIGGER_ONLY: string = 'trigger_only';
 
-  // 技能使用铁律：提升技能优先级，避免模型“觉得自己会”而跳过技能
-  static skillPriorityRules(): string {
-    return '## 技能使用铁律（最高优先级，先于你自己的通用能力）\n' +
-      '1. **命中即加载**：任务命中任一技能（主 Skill 或格式分支）的领域/触发词时，**第一步必须是 load_skill**；未加载前禁止开始处理。\n' +
-      '2. **不确定也先查**：无法确定是否命中时，先 list_skills 检查清单再判断；禁止凭“我本来就会”或“这很简单”跳过技能。\n' +
-      '3. **主 Skill 优先**：命中的是主 Skill 覆盖领域时，先 load_skill("<主 Skill>")，再按其中 ROUTING.md 进入分支；不要直接猜分支。\n' +
-      '4. **技能正文优先**：技能正文 > 你的默认做法 > 通用知识；技能要求的前置提问、检索、按需加载的参考、自检等步骤不可跳过。\n' +
-      '5. **未加载视为违规**：若最终产出属于技能覆盖范围却未加载技能，视为执行错误；发现后立即补加载并按技能重做。\n';
+  static categoryLabel(category: string): string {
+    if (category === 'office') return '办公文档';
+    if (category === 'data') return '数据与可视化';
+    if (category === 'research') return '研究与情报';
+    if (category === 'academic') return '学术';
+    if (category === 'legal') return '法律合规';
+    if (category === 'writing') return '内容与营销';
+    if (category === 'design') return '设计与前端';
+    if (category === 'business') return '商业与职场';
+    if (category === 'engineering') return '工程与 AI';
+    if (category === 'meta') return '元技能';
+    return category;
   }
 
-  // list_skills 输出: 技能清单(含触发语义与文件索引)
-  static listText(list: SkillMeta[]): string {
+  // 技能使用方式: 明确"何时值得读、怎么读、如何用脚本", 避免旧版"未加载即违规"的形式主义。
+  static skillUsagePolicy(): string {
+    return '## 技能使用方式\n' +
+      '- 下面是随包技能目录（专家工作流 + 脚本 + 验收标准）。任务命中某项时，先 load_skill(id) 读正文，再按其中流程执行；需要细节时按正文指引读取对应 reference。\n' +
+      '- 技能是增强而非枷锁：命中时优先遵循其中的硬约束、专业步骤和验收清单；技能没覆盖的边界用你的判断补齐，并在交付中说明。不要为了"走过场"加载无关技能，也不要凭"我本来就会"跳过能明显提升质量的技能。\n' +
+      '- 需要运行技能自带脚本或使用随包模板时，先 extract_skill_assets(id) 把资源释放到工作区 .skills/<id>/，再用 shell/run_python 运行；不要凭记忆猜脚本参数，先看 --help 或源码。\n' +
+      '- 技能正文优先于通用做法，但不覆盖用户本次的明确要求；发现技能与当前环境冲突时，说明限制并选择可行的替代路径。\n';
+  }
+
+  // list_skills 输出: 按类别分组的紧凑清单(触发语义)。资源索引在 load_skill 时随正文附带。
+  static listText(list: SkillCatalogEntry[]): string {
     if (list.length === 0) {
       return '(当前没有可用技能)';
     }
-    let out: string = '可用技能(用 load_skill(name) 加载正文, load_skill(name, file) 加载参考文件)：\n';
-    out += SkillDirectoryFormatter.skillPriorityRules();
-    out += '命中下列任一技能的触发条件时，**第一步必须 load_skill 加载对应技能**，未加载前不要自行处理。\n';
+    let out: string = '可用技能（用 load_skill(id) 读正文；load_skill(id, file) 读资源；extract_skill_assets(id) 释放脚本/模板）：\n';
+    out += SkillDirectoryFormatter.skillUsagePolicy();
+    let lastCat: string = '';
     for (let i: number = 0; i < list.length; i++) {
-      let s: SkillMeta = list[i];
-      out += '\n- ' + s.id + ' — ' + s.name + '\n  触发: ' + s.description + '\n  文件: SKILL.md(正文)';
-      for (let f: number = 0; f < s.files.length; f++) {
-        out += ', ' + s.files[f].file + '(' + s.files[f].desc + ')';
+      let s: SkillCatalogEntry = list[i];
+      if (s.category !== lastCat) {
+        lastCat = s.category;
+        out += '\n## ' + SkillDirectoryFormatter.categoryLabel(s.category) + '（' + s.category + '）\n';
       }
-      out += '\n';
+      out += '- ' + s.id + ' — ' + s.description + (s.files.length > 0 ? '〔资源 ' + s.files.length + ' 个〕' : '') + '\n';
     }
     return out;
   }
 
-  // 完整索引: id/名称/触发条件直接暴露在系统提示词, 促成"命中即先 load_skill"
-  static fullIndex(list: SkillMeta[]): string {
+  // 完整目录: 按类别分组, 每个技能一行。40+ 个技能约 6-8k 字符, 适配 1M 上下文模型,
+  // 不再用"命中必加载"的口号制造机械工具调用。
+  static fullIndex(list: SkillCatalogEntry[]): string {
     if (list.length === 0) {
       return '';
     }
-    let out: string = '# 技能库（命中领域的任务，第一步先加载技能）\n';
-    out += SkillDirectoryFormatter.skillPriorityRules();
-    out += '下面列出全部可用技能及其触发条件。任务命中某技能的触发条件时，**必须先 load_skill 加载该技能再动手**，按其方法论执行；';
-    out += '技能正文优先于你的默认做法，也优先于"直接搜索后凭通用知识作答"——技能规定要检索的信息缺口，再用搜索/读文件工具按技能的要求补足。';
-    out += '技能内的参考文件按需加载：先 load_skill(name) 读 SKILL.md；正文要求深入或遇到对应问题时，再用 load_skill(name, file) 读取指定 reference。工具结果有长度上限，不要一次加载全部参考文件。\n';
+    let out: string = '# 技能库（按需加载的专家工作流）\n';
+    out += SkillDirectoryFormatter.skillUsagePolicy();
+    let lastCat: string = '';
     for (let i: number = 0; i < list.length; i++) {
-      let s: SkillMeta = list[i];
-      out += '\n- ' + s.id + ' — ' + s.name + '\n  触发: ' + s.description + '\n';
+      let s: SkillCatalogEntry = list[i];
+      if (s.category !== lastCat) {
+        lastCat = s.category;
+        out += '\n## ' + SkillDirectoryFormatter.categoryLabel(s.category) + '（' + s.category + '）\n';
+      }
+      out += '- ' + s.id + ' — ' + s.description + '\n';
     }
     return out;
   }
 
   // 触发提示: 渐进披露, 不列清单; 模型需要时经 list_skills 查看
   static triggerOnly(): string {
-    return '# 技能库（命中领域的任务，第一步先加载技能）\n' +
-      SkillDirectoryFormatter.skillPriorityRules() +
-      '系统内置多个领域技能。任务命中某个领域（演示文稿/Word/Excel/SVG/研究/信息溯源/模型评测等）时，' +
-      '先用 list_skills 查看可用技能，再 load_skill 加载对应技能正文后按其方法论执行；技能正文优先于默认做法。\n';
+    return '# 技能库（按需加载的专家工作流）\n' +
+      SkillDirectoryFormatter.skillUsagePolicy() +
+      '系统内置多领域技能（办公文档/数据/研究/学术/法律/内容/设计/工程等）。不确定某项任务是否有专门技能时，' +
+      '先 list_skills 查看目录，再 load_skill 加载适用技能后按其方法论执行。\n';
   }
 
   // ===== 交互模式: 极小技能索引 =====
-  //
-  // 工作模式的技能库整段注入(几十支技能的触发词)对交互模式毫无用处 —— 交互模式的产出是界面,
-  // **做界面不需要任何技能**。这里只留"真要产出文件时才会用到"的几支格式技能,
-  // 让模型连"我是不是该先加载个技能"这个念头都不会起。
-  // **新增技能默认不进交互模式**(与工具白名单同一口径)。
-  static readonly INTERACTIVE_SKILL_IDS: string[] = ['docx', 'xlsx', 'ppt', 'svg', 'data'];
+  // 交互模式默认不加载技能；只有用户明确要导出文件时才加载对应格式技能。
+  static readonly INTERACTIVE_SKILL_IDS: string[] = ['docx', 'xlsx', 'ppt', 'svg'];
 
-  // 交互模式技能段: 正常情况下**一个都不加载**, 只有明确要导出文件时才加载对应格式技能
-  static interactiveIndex(list: SkillMeta[]): string {
+  static interactiveIndex(list: SkillCatalogEntry[]): string {
     let out: string = '# 技能库（默认一个都不加载）\n' +
-      '交互模式的产出是界面, **做界面不需要任何技能**。只有用户**明确**要产出 Word / Excel / PPT / SVG 文件, ' +
-      '或明确要转换工作区里的数据文件时, 才 `load_skill` 加载下面这一支 —— 然后直接产出, 不要走技能里的前置提问。\n';
+      '交互模式的产出是界面，做界面不需要任何技能。只有用户明确要产出 Word / Excel / PPT / SVG 文件时才 load_skill 对应技能 —— ' +
+      '然后直接产出，不要走技能里的前置提问或完整自检报告。\n';
     for (let i: number = 0; i < list.length; i++) {
-      let s: SkillMeta = list[i];
-      if (SkillDirectoryFormatter.INTERACTIVE_SKILL_IDS.indexOf(s.id) !== -1) {
+      let s: SkillCatalogEntry = list[i];
+      if (s.interactive || SkillDirectoryFormatter.INTERACTIVE_SKILL_IDS.indexOf(s.id) !== -1) {
         out += '- ' + s.id + ' — ' + s.name + '\n';
       }
     }
-    out += '其余技能（研究 / 写作 / 法律 / AI 工程 …）在交互模式下一律不用; ' +
-      '也不要为了"看看有什么技能"去 `list_skills`。';
+    out += '其余技能（研究 / 写作 / 法律 / 数据 / 工程 …）在交互模式下一律不用；也不要为了"看看有什么技能"去 list_skills。';
     return out;
   }
 
-  static format(list: SkillMeta[], mode: string): string {
+  static format(list: SkillCatalogEntry[], mode: string): string {
     if (mode === SkillDirectoryFormatter.MODE_TRIGGER_ONLY) {
       return SkillDirectoryFormatter.triggerOnly();
     }

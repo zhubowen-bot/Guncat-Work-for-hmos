@@ -1,0 +1,241 @@
+{
+  "company_name": "星河智造股份有限公司",
+  "currency": "CNY",
+  "valuation_date": "2024-12-31",
+  "wacc_detail": {
+    "mode": "capm",
+    "risk_free": 0.022,
+    "beta": 1.05,
+    "erp": 0.06,
+    "size_premium": 0.0,
+    "other_premium": 0.0,
+    "cost_of_equity": 0.08499999999999999,
+    "cost_of_debt": 0.042,
+    "tax_rate": 0.25,
+    "after_tax_cost_of_debt": 0.0315,
+    "equity_weight": 0.78,
+    "debt_weight": 0.22,
+    "wacc": 0.07323,
+    "warnings": []
+  },
+  "base": {
+    "wacc": 0.07323,
+    "growth": 0.025,
+    "exit_multiple": null,
+    "terminal_method": "gordon",
+    "mid_year": true,
+    "projection": [
+      {
+        "year": 2025,
+        "revenue": 20800000000.0,
+        "ebit": 2870400000.0000005,
+        "tax_rate": 0.25,
+        "nopat": 2152800000.0000005,
+        "da": 620000000.0,
+        "capex": 900000000.0,
+        "nwc_change": 200000000.0,
+        "fcff": 1672800000.0000005,
+        "discount_period": 0.5,
+        "discount_factor": 0.9652806446227228,
+        "pv": 1614721462.324891
+      },
+      {
+        "year": 2026,
+        "revenue": 23000000000.0,
+        "ebit": 3265999999.9999995,
+        "tax_rate": 0.25,
+        "nopat": 2449499999.9999995,
+        "da": 680000000.0,
+        "capex": 960000000.0,
+        "nwc_change": 220000000.0,
+        "fcff": 1949499999.9999995,
+        "discount_period": 1.5,
+        "discount_factor": 0.8994163829027542,
+        "pv": 1753412238.4689188
+      },
+      {
+        "year": 2027,
+        "revenue": 25200000000.0,
+        "ebit": 3628799999.9999995,
+        "tax_rate": 0.25,
+        "nopat": 2721599999.9999995,
+        "da": 740000000.0,
+        "capex": 1000000000.0,
+        "nwc_change": 220000000.0,
+        "fcff": 2241599999.9999995,
+        "discount_period": 2.5,
+        "discount_factor": 0.8380462556048137,
+        "pv": 1878564486.56375
+      },
+      {
+        "year": 2028,
+        "revenue": 27200000000.0,
+        "ebit": 3943999999.9999995,
+        "tax_rate": 0.25,
+        "nopat": 2957999999.9999995,
+        "da": 790000000.0,
+        "capex": 1040000000.0,
+        "nwc_change": 200000000.0,
+        "fcff": 2507999999.9999995,
+        "discount_period": 3.5,
+        "discount_factor": 0.7808636132094832,
+        "pv": 1958405941.9293835
+      },
+      {
+        "year": 2029,
+        "revenue": 29000000000.0,
+        "ebit": 4204999999.9999995,
+        "tax_rate": 0.25,
+        "nopat": 3153749999.9999995,
+        "da": 830000000.0,
+        "capex": 1080000000.0,
+        "nwc_change": 180000000.0,
+        "fcff": 2723749999.9999995,
+        "discount_period": 4.5,
+        "discount_factor": 0.727582729898981,
+        "pv": 1981753460.562349
+      }
+    ],
+    "pv_fcff": 9186857589.849293,
+    "fcff_sum": 11095649999.999998,
+    "terminal_value": 57886040845.94649,
+    "terminal_discount_period": 4.5,
+    "terminal_discount_factor": 0.727582729898981,
+    "pv_terminal": 42116883621.73766,
+    "enterprise_value": 51303741211.58696,
+    "pv_terminal_pct": 0.8209320144517172,
+    "ebitda_terminal": 5035000000.0,
+    "implied_exit_multiple": 11.496731051826512,
+    "bridge": {
+      "cash": 4200000000.0,
+      "non_operating_assets": 300000000.0,
+      "debt": 4800000000.0,
+      "lease_liabilities": 200000000.0,
+      "preferred": 0.0,
+      "minority_interest": 500000000.0
+    },
+    "equity_value": 50303741211.58696,
+    "diluted_shares": 1000000000.0,
+    "value_per_share": 50.30374121158696,
+    "current_price": 42.0,
+    "upside": 0.19770812408540372
+  },
+  "sensitivity": {
+    "wacc_growth": {
+      "wacc_values": [
+        0.06323000000000001,
+        0.06823,
+        0.07323,
+        0.07823000000000001,
+        0.08323
+      ],
+      "growth_values": [
+        0.015000000000000001,
+        0.02,
+        0.025,
+        0.030000000000000002,
+        0.035
+      ],
+      "values": [
+        [
+          51.9146353116578,
+          57.18498549818301,
+          63.833925845975585,
+          72.48375104113278,
+          84.19763050308319
+        ],
+        [
+          46.89031207404923,
+          51.100842625077235,
+          56.285356648468856,
+          62.82600826626061,
+          71.3349570907306
+        ],
+        [
+          42.73055950416809,
+          46.161468331416,
+          50.30374121158696,
+          55.4042081422254,
+          61.838828075908175
+        ],
+        [
+          39.230239512095935,
+          42.07193368331044,
+          45.44747984986862,
+          49.52291118469516,
+          54.541074727438996
+        ],
+        [
+          36.24434628364065,
+          38.630598347644316,
+          41.42664812142018,
+          44.747974952076746,
+          48.7579451231141
+        ]
+      ],
+      "unit": "每股价值"
+    }
+  },
+  "reverse": {
+    "available": true,
+    "target_share_price": 42.0,
+    "target_enterprise_value": 43000000000.0,
+    "implied_exit_multiple": 9.230041989763269,
+    "implied_exit_multiple_note": "按基准 WACC 与年中折现约定，反解退出 EBITDA 倍数",
+    "implied_growth": 0.013811548996221158,
+    "implied_growth_note": "Gordon 永续增长口径，基准 WACC 与其他输入不变",
+    "implied_wacc": 0.08246023572463446,
+    "implied_wacc_note": "保持基准现金流与终值假设不变，反解使每股价值等于现价的 WACC"
+  },
+  "scenarios": {
+    "bull": {
+      "label": "乐观情景：WACC −0.5pp，g +0.5pp",
+      "wacc": 0.06823,
+      "growth": 0.030000000000000002,
+      "exit_multiple": null,
+      "enterprise_value": 63826008266.260605,
+      "equity_value": 62826008266.260605,
+      "value_per_share": 62.82600826626061,
+      "upside": 0.4958573396728716
+    },
+    "bear": {
+      "label": "悲观情景：WACC +0.5pp，g −0.5pp",
+      "wacc": 0.07823000000000001,
+      "growth": 0.02,
+      "exit_multiple": null,
+      "enterprise_value": 43071933683.31044,
+      "equity_value": 42071933683.31044,
+      "value_per_share": 42.07193368331044,
+      "upside": 0.0017127067454867362
+    }
+  },
+  "checks": [
+    {
+      "id": "wacc_gt_growth",
+      "label": "WACC > 永续增长率 g",
+      "status": "pass",
+      "detail": "WACC 7.32% > g 2.50%"
+    },
+    {
+      "id": "terminal_share",
+      "label": "终值占企业价值比例",
+      "status": "warn",
+      "detail": "终值现值占 EV 82.1%（>75%）：关注永续增长率/退出倍数与再投资假设。"
+    },
+    {
+      "id": "steady_state_reinvestment",
+      "label": "稳态再投资假设",
+      "status": "pass",
+      "detail": "末年资本开支与折旧摊销关系未见明显异常（仍需结合 g/ROIC≈再投资率判断）。"
+    },
+    {
+      "id": "price_position",
+      "label": "相对现价的空间",
+      "status": "info",
+      "detail": "每股价值 50.30 vs 现价 42.00，上行空间 +19.8%。"
+    }
+  ],
+  "warnings": [
+    "终值占企业价值比例超过 75%，关注永续假设。"
+  ]
+}

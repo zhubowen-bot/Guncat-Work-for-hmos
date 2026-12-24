@@ -1,0 +1,166 @@
+{
+  "schema_version": "1.0",
+  "item_id": "beichen-ide",
+  "title": "北辰 IDE",
+  "researched_at": "2026-12-24",
+  "fields": {
+    "positioning": {
+      "value": "主打团队知识库与私有化部署的 AI 原生 IDE。",
+      "confidence": "high",
+      "source_ids": [
+        "S1",
+        "S3"
+      ]
+    },
+    "target_users": {
+      "value": "对代码出域敏感的中大型团队与受监管行业研发部门；典型场景为内部框架问答、代码规范审查与离线环境补全。",
+      "confidence": "high",
+      "source_ids": [
+        "S1",
+        "S2"
+      ]
+    },
+    "core_capabilities": {
+      "value": "内置仓库级检索与团队知识库，支持私有化部署；公开材料未披露具体模型与上下文窗口。",
+      "confidence": "high",
+      "source_ids": [
+        "S1",
+        "S2"
+      ]
+    },
+    "pricing": {
+      "value": "SaaS 专业版 159 元/席位/月；私有化部署按年报价，官方未公开具体价格。",
+      "confidence": "high",
+      "source_ids": [
+        "S2"
+      ]
+    },
+    "recent_release": {
+      "value": "2026-10-29 发布 3.8 版本，新增知识库引用溯源与审计日志。",
+      "confidence": "high",
+      "source_ids": [
+        "S1"
+      ]
+    },
+    "ecosystem": {
+      "value": "兼容 VS Code 插件与 GitLab/Gitea 自建仓库；无公开第三方插件市场。",
+      "confidence": "medium",
+      "source_ids": [
+        "S1",
+        "S3"
+      ]
+    },
+    "market_share": {
+      "value": "",
+      "confidence": "low",
+      "source_ids": []
+    }
+  },
+  "uncertain": [
+    "market_share"
+  ],
+  "sources": [
+    {
+      "id": "S1",
+      "title": "北辰 IDE 3.8 发布说明",
+      "publisher": "北辰软件（虚构）",
+      "source_type": "official",
+      "grade": "S",
+      "url": "https://example.com/beichen-ide/releases/3-8",
+      "published_at": "2026-10-29",
+      "accessed_at": "2026-12-24",
+      "locator": "Release notes · 3.8 新增能力",
+      "quote": "3.8 版本新增知识库引用溯源与审计日志，私有化部署客户可在离线环境启用仓库级检索。"
+    },
+    {
+      "id": "S2",
+      "title": "北辰 IDE 官方定价与部署说明",
+      "publisher": "北辰软件（虚构）",
+      "source_type": "official",
+      "grade": "S",
+      "url": "https://example.com/beichen-ide/pricing",
+      "published_at": "2026-11-05",
+      "accessed_at": "2026-12-24",
+      "locator": "定价页 · 专业版/私有化两栏",
+      "quote": "专业版 159 元/席位/月；私有化部署按年报价，请联系销售团队获取方案。"
+    },
+    {
+      "id": "S3",
+      "title": "《企业研发工具选型参考》2026 年 Q4",
+      "publisher": "企业软件观察（虚构）",
+      "source_type": "industry_media",
+      "grade": "B",
+      "url": "https://example.com/enterprise-devtools/2026q4",
+      "published_at": "2026-12-05",
+      "accessed_at": "2026-12-24",
+      "locator": "案例篇 · 北辰 IDE 段",
+      "quote": "从公开定价看，北辰 IDE 的 SaaS 档位略低于星图 Code 的 Team 档，但私有化项目通常需要额外实施费用。"
+    }
+  ],
+  "claims": [
+    {
+      "id": "C1",
+      "claim": "北辰 IDE 3.8 于 2026-10-29 发布，新增知识库引用溯源与审计日志。",
+      "source_ids": [
+        "S1"
+      ],
+      "confidence": "high",
+      "verified": "VERIFIED",
+      "evidence_type": "官方发布说明"
+    },
+    {
+      "id": "C2",
+      "claim": "SaaS 专业版定价 159 元/席位/月；私有化部署需询价。",
+      "source_ids": [
+        "S2"
+      ],
+      "confidence": "high",
+      "verified": "VERIFIED",
+      "evidence_type": "官方定价页"
+    },
+    {
+      "id": "C3",
+      "claim": "其公开定价相对星图 Code Team 档更低，但私有化总成本需另计实施费用。",
+      "source_ids": [
+        "S2",
+        "S3"
+      ],
+      "confidence": "medium",
+      "verified": "MINOR",
+      "evidence_type": "第三方选型参考"
+    }
+  ],
+  "conflicts": [
+    {
+      "topic": "私有化部署价格",
+      "positions": [
+        {
+          "view": "官方定价页仅写“按年报价”。",
+          "source_ids": [
+            "S2"
+          ]
+        },
+        {
+          "view": "第三方选型参考称实施费用另计，但未给出金额。",
+          "source_ids": [
+            "S3"
+          ]
+        }
+      ],
+      "resolution": "两者不矛盾：均表明私有化没有公开标价，本报告不估算总价，并在 gaps 标注。"
+    }
+  ],
+  "counter_evidence": [
+    {
+      "claim": "第三方指出私有化项目通常另计实施费用，SaaS 标价不能直接用于比较私有化方案成本。",
+      "source_ids": [
+        "S2",
+        "S3"
+      ],
+      "impact": "限定“北辰更便宜”的结论：仅 SaaS 标价可比，私有化需按报价单逐项核算。"
+    }
+  ],
+  "gaps": [
+    "未公开私有化报价与实施周期；未获取按收入或客户数计算的市场份额。"
+  ]
+}

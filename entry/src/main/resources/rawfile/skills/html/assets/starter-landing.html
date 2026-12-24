@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northwind 字族 · 为中文长阅读而做</title>
+<meta name="description" content="Northwind 是一套面向中文长阅读的可变字族：更松的字面、更慢的节奏、更清晰的字重过渡。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23191713'/%3E%3Cpath d='M8 23V9h4.2l7.6 9.2V9H24v14h-4.2l-7.6-9.2V23z' fill='%23f3eee3'/%3E%3C/svg%3E">
+<style>
+/* ============================================================
+   Northwind 字族 · 高端落地页起手模板（单文件自包含，离线可用）
+   视觉方向：印刷感暖纸底 + 墨色衬线大字 + 单一锈红强调色 + 大字面标本。
+   使用前请把品牌名/文案/色板替换为你的项目内容；本页不依赖任何外部资源。
+   ============================================================ */
+:root {
+  --paper: #f3eee3;
+  --paper-2: #e8e0d0;
+  --card: #fbf8f0;
+  --ink: #191713;
+  --ink-soft: #4a443b;
+  --ink-faint: #6f675a;
+  --rust: #a83a1b;
+  --rust-deep: #7f2a12;
+  --moss: #2e4437;
+  --line: rgba(25, 23, 19, .16);
+  --line-strong: rgba(25, 23, 19, .34);
+  --font-display: "Iowan Old Style", "Palatino Linotype", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+  --font-body: "Avenir Next", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "SFMono-Regular", ui-monospace, Consolas, "Liberation Mono", monospace;
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --pad-inline: clamp(20px, 5.5vw, 84px);
+  --section-y: clamp(72px, 10vw, 132px);
+  --radius: 2px;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 17px;
+  line-height: 1.7;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+/* 纸面颗粒：一层极轻的 SVG 噪点，失败时页面仍是纯色底 */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: .5;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .06 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+::selection { background: var(--ink); color: var(--paper); }
+a { color: inherit; }
+button, input { font: inherit; }
+:focus-visible { outline: 2px solid var(--rust); outline-offset: 3px; border-radius: var(--radius); }
+.dark :focus-visible { outline-color: var(--paper); }
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -64px;
+  z-index: 50;
+  padding: 10px 16px;
+  background: var(--ink);
+  color: var(--paper);
+  text-decoration: none;
+  transition: top .2s ease-out;
+}
+.skip-link:focus { top: 12px; }
+
+.wrap { width: min(1200px, calc(100% - 2 * var(--pad-inline))); margin-inline: auto; }
+.mono { font-family: var(--font-mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; }
+
+/* ---------- 顶栏 ---------- */
+.site-head { position: absolute; inset: 0 0 auto; z-index: 20; }
+.site-head .wrap { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-block: 26px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-family: var(--font-display); font-size: 21px; font-weight: 600; letter-spacing: -.01em; }
+.brand svg { width: 28px; height: 28px; flex: none; }
+.nav { display: flex; align-items: center; gap: clamp(18px, 2.6vw, 36px); }
+.nav a { position: relative; text-decoration: none; font-size: 14px; letter-spacing: .02em; padding-block: 6px; }
+.nav a::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: currentColor; transform: scaleX(0); transform-origin: left; transition: transform .35s var(--ease-out); }
+.nav a:hover::after, .nav a:focus-visible::after { transform: scaleX(1); }
+.nav-toggle { display: none; width: 44px; height: 44px; align-items: center; justify-content: center; border: 1px solid var(--line-strong); background: transparent; color: var(--ink); border-radius: 999px; cursor: pointer; }
+.nav-toggle svg { width: 18px; height: 18px; }
+
+/* ---------- Hero：排版即主视觉 ---------- */
+.hero { position: relative; min-height: 100svh; display: flex; flex-direction: column; justify-content: flex-end; padding: 150px 0 46px; overflow: hidden; }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, .55fr); gap: clamp(24px, 4vw, 64px); align-items: end; }
+.hero-kicker { margin: 0 0 clamp(20px, 3vw, 36px); display: inline-flex; align-items: center; gap: 12px; color: var(--ink-soft); }
+.hero-kicker::before { content: ""; width: 34px; height: 1px; background: var(--rust); }
+.hero h1 { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: clamp(3.4rem, 9.4vw, 9rem); line-height: .94; letter-spacing: -.035em; }
+.hero h1 .line { display: block; overflow: hidden; padding-bottom: .08em; }
+.hero h1 .line > span { display: inline-block; }
+.hero h1 em { font-style: italic; font-weight: 400; color: var(--rust); }
+.hero-lead { max-width: 34em; margin: clamp(24px, 3vw, 36px) 0 0; font-size: clamp(1rem, 1.25vw, 1.125rem); color: var(--ink-soft); line-height: 1.85; }
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; margin-top: clamp(28px, 3.4vw, 44px); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 12px 24px; border-radius: 999px; border: 1px solid var(--ink); font-size: 15px; font-weight: 500; letter-spacing: .02em; text-decoration: none; cursor: pointer; transition: transform .25s var(--ease-out), background-color .25s var(--ease-out), color .25s var(--ease-out), border-color .25s var(--ease-out); }
+.btn svg { width: 16px; height: 16px; transition: transform .3s var(--ease-out); }
+.btn:hover svg { transform: translateX(3px); }
+.btn-primary { background: var(--ink); color: var(--paper); }
+.btn-primary:hover { background: var(--rust-deep); border-color: var(--rust-deep); transform: translateY(-2px); }
+.btn-ghost { background: transparent; color: var(--ink); }
+.btn-ghost:hover { background: rgba(25, 23, 19, .07); transform: translateY(-2px); }
+.hero-side { display: flex; flex-direction: column; align-items: flex-end; gap: 18px; padding-bottom: 8px; }
+.hero-glyph { font-family: var(--font-display); font-size: clamp(8rem, 18vw, 17rem); line-height: .78; font-weight: 500; color: transparent; -webkit-text-stroke: 1.5px var(--ink); user-select: none; margin-right: -.06em; }
+.hero-glyph-caption { max-width: 15em; text-align: right; color: var(--ink-faint); font-size: 13px; line-height: 1.65; }
+.hero-strip { margin-top: clamp(36px, 5vw, 64px); border-top: 1px solid var(--line-strong); }
+.hero-strip .wrap { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; padding: 0; }
+.hero-strip dl { margin: 0; padding: 18px 22px 6px; border-left: 1px solid var(--line); }
+.hero-strip dl:first-child { border-left: 0; padding-left: 0; }
+.hero-strip dt { color: var(--ink-faint); margin-bottom: 4px; }
+.hero-strip dd { margin: 0; font-family: var(--font-display); font-size: clamp(1.15rem, 1.8vw, 1.55rem); letter-spacing: -.01em; }
+
+/* 入场编排：只用一次，标题行依次抬起 */
+@keyframes rise { from { opacity: 0; transform: translateY(26px); } to { opacity: 1; transform: none; } }
+.hero-kicker, .hero-lead, .hero-actions, .hero-side { animation: rise .95s var(--ease-out) both; }
+.hero-kicker { animation-delay: .08s; }
+.hero h1 .line > span { animation: rise 1.05s var(--ease-out) both; }
+.hero h1 .line:nth-child(1) > span { animation-delay: .16s; }
+.hero h1 .line:nth-child(2) > span { animation-delay: .28s; }
+.hero-lead { animation-delay: .42s; }
+.hero-actions { animation-delay: .52s; }
+.hero-side { animation-delay: .62s; }
+
+/* ---------- 通用 section ---------- */
+.section { padding-block: var(--section-y); }
+.section + .section { border-top: 1px solid var(--line); }
+.section-head { display: grid; grid-template-columns: minmax(0, .38fr) minmax(0, .62fr); gap: clamp(20px, 4vw, 64px); align-items: start; margin-bottom: clamp(36px, 5vw, 64px); }
+.section-head h2 { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: clamp(2rem, 4.4vw, 3.6rem); line-height: 1.06; letter-spacing: -.025em; }
+.section-head p { margin: 8px 0 0; color: var(--ink-soft); max-width: 34em; }
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 14px; color: var(--rust); }
+.eyebrow::before { content: ""; width: 18px; height: 1px; background: currentColor; }
+
+/* ---------- 样张试排（交互式解释） ---------- */
+.specimen { background: var(--paper-2); }
+.specimen-grid { display: grid; grid-template-columns: minmax(0, 280px) minmax(0, 1fr); gap: clamp(24px, 4vw, 56px); align-items: stretch; }
+.specimen-controls { display: flex; flex-direction: column; gap: 26px; }
+.specimen-controls fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.specimen-controls legend { padding: 0; margin-bottom: 10px; color: var(--ink-faint); }
+.sample-pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill { min-height: 40px; padding: 8px 16px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--ink-soft); font-size: 14px; cursor: pointer; transition: background-color .2s ease-out, color .2s ease-out, border-color .2s ease-out; }
+.pill:hover { border-color: var(--ink); color: var(--ink); }
+.pill[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.range-row { display: flex; align-items: center; gap: 14px; }
+.range-row input[type="range"] { flex: 1; min-width: 0; height: 32px; accent-color: var(--rust); cursor: pointer; }
+.range-output { min-width: 3.2ch; font-family: var(--font-display); font-size: 26px; line-height: 1; }
+.hint { margin: 10px 0 0; font-size: 13px; color: var(--ink-faint); line-height: 1.65; }
+.specimen-card { position: relative; display: flex; flex-direction: column; justify-content: space-between; gap: 32px; min-height: 340px; padding: clamp(24px, 3.6vw, 48px); background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 1px 0 rgba(25, 23, 19, .04), 0 24px 48px -36px rgba(25, 23, 19, .4); }
+.specimen-label { display: flex; justify-content: space-between; gap: 16px; color: var(--ink-faint); }
+.specimen-text { margin: 0; font-family: var(--font-display); font-weight: 400; font-variation-settings: "wght" 400; font-size: clamp(1.45rem, 2.7vw, 2.35rem); line-height: 1.55; letter-spacing: .005em; color: var(--ink); transition: font-weight .18s ease-out; }
+.specimen-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--ink-faint); font-size: 13px; }
+
+/* ---------- 字族卡片 ---------- */
+.families-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(16px, 2vw, 28px); }
+.family { display: flex; flex-direction: column; gap: 16px; padding: clamp(22px, 2.6vw, 34px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); transition: transform .4s var(--ease-out), box-shadow .4s var(--ease-out), border-color .4s var(--ease-out); }
+.family:hover { transform: translateY(-4px); border-color: var(--line-strong); box-shadow: 0 28px 50px -34px rgba(25, 23, 19, .42); }
+.family-mark { width: 44px; height: 44px; color: var(--rust); }
+.family h3 { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: clamp(1.5rem, 2.2vw, 1.95rem); line-height: 1.15; letter-spacing: -.015em; }
+.family p { margin: 0; color: var(--ink-soft); font-size: 15px; line-height: 1.8; }
+.family dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: auto 0 0; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; }
+.family dt { color: var(--ink-faint); }
+.family dd { margin: 0; color: var(--ink-soft); }
+.family-a { background: var(--card); }
+.family-b { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.family-b h3, .family-b .family-mark { color: var(--paper); }
+.family-b p, .family-b dd { color: rgba(243, 238, 227, .76); }
+.family-b dt { color: rgba(243, 238, 227, .55); }
+.family-b dl { border-top-color: rgba(243, 238, 227, .2); }
+.family-c { background: linear-gradient(160deg, #f7f2e8 0%, #eee5d3 100%); }
+
+/* ---------- 引文 ---------- */
+.quote { padding-block: clamp(64px, 9vw, 120px); }
+.quote blockquote { max-width: 24em; margin: 0 auto; text-align: center; font-family: var(--font-display); font-size: clamp(1.7rem, 4.2vw, 3.2rem); line-height: 1.28; letter-spacing: -.02em; font-weight: 400; }
+.quote blockquote em { color: var(--rust); font-style: italic; }
+.quote cite { display: block; margin-top: 26px; font-family: var(--font-body); font-size: 13px; font-style: normal; letter-spacing: .08em; color: var(--ink-faint); }
+.quote cite::before { content: "—— "; }
+
+/* ---------- 预约（深色收束） ---------- */
+.booking { background: var(--ink); color: var(--paper); }
+.booking .section-head p { color: rgba(243, 238, 227, .72); }
+.booking .eyebrow { color: #e9a287; }
+.booking-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(28px, 5vw, 80px); align-items: end; }
+.booking h2 { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: clamp(2.2rem, 5vw, 4.4rem); line-height: 1.04; letter-spacing: -.03em; }
+.booking h2 em { font-style: italic; color: #e9a287; font-weight: 400; }
+.booking-copy p { margin: 0 0 18px; color: rgba(243, 238, 227, .76); max-width: 32em; }
+.email-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.email-text { font-family: var(--font-display); font-size: clamp(1.15rem, 2vw, 1.5rem); letter-spacing: -.01em; }
+.btn-light { border-color: rgba(243, 238, 227, .5); color: var(--paper); background: transparent; min-height: 44px; padding: 9px 18px; font-size: 14px; }
+.btn-light:hover { background: var(--paper); color: var(--ink); border-color: var(--paper); transform: translateY(-2px); }
+.booking-form { display: grid; gap: 14px; margin-top: 10px; }
+.field { display: grid; gap: 8px; }
+.field label { font-size: 13px; letter-spacing: .04em; color: rgba(243, 238, 227, .72); }
+.field input { width: 100%; min-height: 50px; padding: 12px 16px; background: rgba(243, 238, 227, .07); border: 1px solid rgba(243, 238, 227, .3); border-radius: var(--radius); color: var(--paper); transition: border-color .2s ease-out, background-color .2s ease-out; }
+.field input::placeholder { color: rgba(243, 238, 227, .42); }
+.field input:hover { border-color: rgba(243, 238, 227, .6); }
+.field input:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; border-color: var(--paper); background: rgba(243, 238, 227, .1); }
+.btn-rust { justify-self: start; background: #e9a287; color: var(--ink); border-color: #e9a287; }
+.btn-rust:hover { background: var(--paper); border-color: var(--paper); transform: translateY(-2px); }
+.form-note { margin: 0; font-size: 12px; color: rgba(243, 238, 227, .55); line-height: 1.6; }
+
+/* ---------- 页脚 ---------- */
+.site-foot { padding: 30px 0 38px; border-top: 1px solid var(--line); }
+.site-foot .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; font-size: 13px; color: var(--ink-faint); }
+.site-foot nav { display: flex; flex-wrap: wrap; gap: 18px; }
+.site-foot a { text-decoration: none; }
+.site-foot a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 4px; }
+
+/* ---------- Toast ---------- */
+.toast { position: fixed; left: 50%; bottom: 26px; z-index: 60; max-width: min(92vw, 460px); padding: 12px 20px; border-radius: 999px; background: var(--ink); color: var(--paper); font-size: 14px; line-height: 1.5; text-align: center; box-shadow: 0 18px 40px -18px rgba(0, 0, 0, .55); opacity: 0; transform: translate(-50%, 12px); pointer-events: none; transition: opacity .3s ease-out, transform .3s var(--ease-out); }
+.toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- 滚动揭示（仅 JS 可用时启用；失败时内容默认可见） ---------- */
+html.js .reveal { opacity: 0; transform: translateY(20px); transition: opacity .7s var(--ease-out), transform .7s var(--ease-out); }
+html.js .reveal.is-in { opacity: 1; transform: none; }
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 900px) {
+  .hero .wrap { grid-template-columns: 1fr; }
+  .hero-side { display: none; }
+  .specimen-grid { grid-template-columns: 1fr; }
+  .families-grid { grid-template-columns: 1fr; }
+  .section-head { grid-template-columns: 1fr; gap: 14px; }
+  .booking-grid { grid-template-columns: 1fr; }
+  .hero-strip .wrap { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hero-strip dl:nth-child(3) { border-left: 0; padding-left: 0; }
+  .hero-strip dl { padding-block: 16px 12px; }
+}
+@media (max-width: 760px) {
+  .site-head .wrap { padding-block: 18px; }
+  .nav-toggle { display: inline-flex; }
+  .nav { position: absolute; top: 74px; right: var(--pad-inline); left: var(--pad-inline); flex-direction: column; align-items: stretch; gap: 0; padding: 8px 20px; background: var(--card); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 24px 48px -28px rgba(25, 23, 19, .45); display: none; }
+  .nav.is-open { display: flex; }
+  .nav a { padding: 14px 0; border-bottom: 1px solid var(--line); font-size: 16px; }
+  .nav a:last-child { border-bottom: 0; }
+  .nav a::after { display: none; }
+  .hero { padding-top: 118px; min-height: auto; }
+  .hero h1 { font-size: clamp(3rem, 15.5vw, 5.4rem); }
+  .hero-actions .btn { flex: 1 1 auto; }
+  .section-head h2 { font-size: clamp(2rem, 8.4vw, 2.8rem); }
+  .specimen-card { min-height: 280px; }
+  .quote blockquote { font-size: clamp(1.5rem, 6.8vw, 2.2rem); }
+  .site-foot .wrap { flex-direction: column; align-items: flex-start; }
+}
+@media (max-width: 420px) {
+  body { font-size: 16px; }
+  .hero-strip .wrap { grid-template-columns: 1fr; }
+  .hero-strip dl { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); }
+  .hero-strip dl:first-child { border-top: 0; }
+  .hero-actions { flex-direction: column; align-items: stretch; }
+  .hero-actions .btn { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; transition-delay: 0ms !important; }
+  html.js .reveal { opacity: 1; transform: none; }
+  .family:hover, .btn:hover { transform: none; }
+}
+</style>
+</head>
+<body id="top">
+<a class="skip-link" href="#main">跳到主要内容</a>
+
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Northwind 字族 首页">
+      <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7" fill="currentColor"/><path d="M8 23V9h4.2l7.6 9.2V9H24v14h-4.2l-7.6-9.2V23z" fill="#f3eee3"/></svg>
+      Northwind
+    </a>
+    <button class="nav-toggle" id="navToggle" type="button" aria-expanded="false" aria-controls="navMenu" aria-label="打开导航菜单">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
+    <nav class="nav" id="navMenu" aria-label="主导航">
+      <a href="#specimen">样张试排</a>
+      <a href="#families">字族</a>
+      <a href="#contact">预约打样</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" aria-labelledby="heroTitle">
+    <div class="wrap">
+      <div>
+        <p class="hero-kicker mono">独立字体工作室 · 第 07 号样张 · 2026</p>
+        <h1 id="heroTitle">
+          <span class="line"><span>让字，</span></span>
+          <span class="line"><span><em>有呼吸。</em></span></span>
+        </h1>
+        <p class="hero-lead">Northwind 是一套为中文长阅读而做的可变字族：更松的字面、更慢的节奏、从 300 到 900 连续过渡的字重。第一眼看它是安静的，读上三页，你会察觉它一直在托着你走。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#contact">预约打样
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg>
+          </a>
+          <a class="btn btn-ghost" href="#specimen">先看样张</a>
+        </div>
+      </div>
+      <div class="hero-side" aria-hidden="true">
+        <div class="hero-glyph">永</div>
+        <p class="hero-glyph-caption">永字八法，是起点。<br>把它放进段落里，才是字族的功课。</p>
+      </div>
+    </div>
+    <div class="hero-strip">
+      <div class="wrap">
+        <dl><dt class="mono">字重轴</dt><dd>300 — 900</dd></dl>
+        <dl><dt class="mono">字面 / 字距</dt><dd>宽字面 · 微正字距</dd></dl>
+        <dl><dt class="mono">字符集</dt><dd>简繁 + 拉丁 4 套</dd></dl>
+        <dl><dt class="mono">授权</dt><dd>桌面 / 网页 / 印刷</dd></dl>
+      </div>
+    </div>
+  </section>
+
+  <section class="section specimen" id="specimen" aria-labelledby="specimenTitle">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div>
+          <p class="eyebrow mono">01 · 样张试排</p>
+          <h2 id="specimenTitle">把一段话，<br>调到它该有的<br>重量。</h2>
+        </div>
+        <p>拖动滑杆连续改变字重，或切换三种文本样张。真正读起来舒服的正文，不是靠某个固定字重，而是字重、行长和行高一起让步的结果。</p>
+      </div>
+      <div class="specimen-grid reveal">
+        <div class="specimen-controls">
+          <fieldset>
+            <legend class="mono">样张类型</legend>
+            <div class="sample-pills" role="group" aria-label="样张类型">
+              <button class="pill" type="button" data-sample="poem" aria-pressed="true">诗行</button>
+              <button class="pill" type="button" data-sample="prose" aria-pressed="false">长文</button>
+              <button class="pill" type="button" data-sample="ui" aria-pressed="false">界面</button>
+            </div>
+          </fieldset>
+          <div>
+            <label class="mono" for="weightRange">字重 <span aria-hidden="true">/</span> 300 – 900</label>
+            <div class="range-row">
+              <input id="weightRange" type="range" min="300" max="900" step="50" value="400" aria-describedby="weightHint">
+              <output class="range-output" id="weightOutput" for="weightRange">400</output>
+            </div>
+            <p class="hint" id="weightHint">提示：本模板使用系统字体演示字重变化；接入真实可变字体后，<span class="mono">font-variation-settings: "wght"</span> 会带来连续过渡。</p>
+          </div>
+        </div>
+        <div class="specimen-card">
+          <div class="specimen-label mono"><span>SPECIMEN · 16 / 28</span><span id="specimenTag">诗行</span></div>
+          <p class="specimen-text" id="preview" aria-live="polite">雨停之后，屋檐还在滴水。<br>我们坐在门槛上，把一本书<br>翻到最慢的那一页。</p>
+          <div class="specimen-foot"><span>Northwind · 正文 400 / 行高 1.75</span><span>效果以真实字体文件为准</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="families" aria-labelledby="familiesTitle">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <div>
+          <p class="eyebrow mono">02 · 三个字族</p>
+          <h2 id="familiesTitle">一套骨架，<br>三种呼吸。</h2>
+        </div>
+        <p>不是把同一副字重命名三次。每个字族都重新调过中宫、字面与重心，让它们各自适合不同的阅读距离——从枕边到会议桌。</p>
+      </div>
+      <div class="families-grid">
+        <article class="family family-a reveal">
+          <svg class="family-mark" viewBox="0 0 44 44" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="22" cy="22" r="15"/><path d="M13 22h18M22 13v18M17 17l10 10M27 17L17 27"/></svg>
+          <h3>Northwind 宋</h3>
+          <p>为长文阅读而生的正文宋。横细竖粗的对比被收窄，衬线端部略微抬起，让屏幕上的小字号也不扎眼。</p>
+          <dl><dt>适合</dt><dd>长文、评论、出版物</dd><dt>字重</dt><dd>300 / 400 / 500 / 600</dd></dl>
+        </article>
+        <article class="family family-b reveal">
+          <svg class="family-mark" viewBox="0 0 44 44" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 46V8h28v38"/><path d="M15 16h14M15 23h14M15 30h9"/></svg>
+          <h3>Northwind 黑</h3>
+          <p>标题与界面用的中性黑。收掉多余的几何感，把重心稳住；在深色底上尤其耐看，长时间阅读不躁。</p>
+          <dl><dt>适合</dt><dd>标题、界面、数据</dd><dt>字重</dt><dd>300 – 900 可变</dd></dl>
+        </article>
+        <article class="family family-c reveal">
+          <svg class="family-mark" viewBox="0 0 44 44" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M8 36c8-18 20-26 28-26M10 22c7 1 14 6 18 16"/><circle cx="32" cy="14" r="4"/></svg>
+          <h3>Northwind 手记</h3>
+          <p>轻斜、略带手写节奏的展示字。只用在需要一点人味的地方：一句引文、一个章节题头、一张贺卡。</p>
+          <dl><dt>适合</dt><dd>引文、题头、短标题</dd><dt>字重</dt><dd>400 / 500 / 600</dd></dl>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="quote" aria-label="用户评价">
+    <blockquote class="reveal">
+      “我们换掉了一套很贵的西文字体，<br>读者却说：<em>好像终于有人替我们把气</em><br><em>喘匀了。</em>”
+      <cite>林一，独立出版品牌「慢慢」主编</cite>
+    </blockquote>
+  </section>
+
+  <section class="section booking dark" id="contact" aria-labelledby="bookingTitle">
+    <div class="wrap">
+      <div class="booking-grid">
+        <div>
+          <p class="eyebrow mono">03 · 预约打样</p>
+          <h2 id="bookingTitle">把你的项目<br><em>寄给我们。</em></h2>
+        </div>
+        <div class="booking-copy">
+          <p>留下邮箱与你正在做的项目，我们会回寄一套可试排的样张与授权说明。没有自动续费，也没有“专属顾问”的电话。</p>
+          <form class="booking-form" id="bookingForm" novalidate>
+            <div class="field">
+              <label for="email">邮箱地址</label>
+              <input id="email" name="email" type="email" autocomplete="email" inputmode="email" placeholder="you@studio.example" required>
+            </div>
+            <div class="field">
+              <label for="project">你在做什么（可选）</label>
+              <input id="project" name="project" type="text" autocomplete="off" placeholder="一本独立杂志 / 一个阅读产品…">
+            </div>
+            <button class="btn btn-rust" type="submit">预约打样
+              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8h10M8.5 4l4 4-4 4"/></svg>
+            </button>
+            <p class="form-note">演示模板：提交仅在本页显示确认提示，不会向服务器发送任何数据。接入真实表单时请替换提交逻辑并补充隐私说明。</p>
+          </form>
+          <div class="email-row" style="margin-top:26px">
+            <span class="email-text">studio@northwind-type.example</span>
+            <button class="btn btn-light" id="copyEmail" type="button">复制邮箱</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <span>© 2026 Northwind Type Studio · 本页为演示模板，品牌与人物均为虚构。</span>
+    <nav aria-label="页脚导航">
+      <a href="#specimen">样张</a>
+      <a href="#families">字族</a>
+      <a href="#contact">预约</a>
+      <a href="#top">回到顶部</a>
+    </nav>
+  </div>
+</footer>
+
+<div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+
+<script>
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  root.classList.add("js");
+
+  /* ---------- Toast ---------- */
+  var toast = document.getElementById("toast");
+  var toastTimer = null;
+  function notify(message) {
+    if (!toast) return;
+    toast.textContent = message;
+    toast.classList.add("is-visible");
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(function () { toast.classList.remove("is-visible"); }, 3400);
+  }
+
+  /* ---------- 移动端导航 ---------- */
+  var navToggle = document.getElementById("navToggle");
+  var navMenu = document.getElementById("navMenu");
+  function setNav(open) {
+    if (!navToggle || !navMenu) return;
+    navToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    navToggle.setAttribute("aria-label", open ? "关闭导航菜单" : "打开导航菜单");
+    navMenu.classList.toggle("is-open", open);
+  }
+  if (navToggle && navMenu) {
+    navToggle.addEventListener("click", function () {
+      setNav(navToggle.getAttribute("aria-expanded") !== "true");
+    });
+    navMenu.addEventListener("click", function (event) {
+      if (event.target && event.target.closest && event.target.closest("a")) setNav(false);
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") setNav(false);
+    });
+  }
+
+  /* ---------- 样张试排：字重 + 样张切换 ---------- */
+  var weightRange = document.getElementById("weightRange");
+  var weightOutput = document.getElementById("weightOutput");
+  var preview = document.getElementById("preview");
+  var specimenTag = document.getElementById("specimenTag");
+  var samples = {
+    poem: { tag: "诗行", html: "雨停之后，屋檐还在滴水。<br>我们坐在门槛上，把一本书<br>翻到最慢的那一页。" },
+    prose: { tag: "长文", html: "好的正文字体不提醒你它的存在。你读了二十分钟，抬起头，才发现眼睛并不酸——它做的全部事情，就是让你忘记自己一直在读字。" },
+    ui: { tag: "界面", html: "订单已确认 · 预计 3 月 18 日送达<br>共 2 件商品 · 合计 ¥ 268.00" }
+  };
+  function applyWeight() {
+    if (!weightRange || !preview || !weightOutput) return;
+    var weight = weightRange.value;
+    weightOutput.textContent = weight;
+    preview.style.fontWeight = weight;
+    preview.style.fontVariationSettings = '"wght" ' + weight;
+  }
+  if (weightRange) {
+    weightRange.addEventListener("input", applyWeight);
+    applyWeight();
+  }
+  var sampleButtons = document.querySelectorAll("[data-sample]");
+  Array.prototype.forEach.call(sampleButtons, function (button) {
+    button.addEventListener("click", function () {
+      var key = button.getAttribute("data-sample");
+      var sample = samples[key] || samples.poem;
+      if (preview) preview.innerHTML = sample.html;
+      if (specimenTag) specimenTag.textContent = sample.tag;
+      Array.prototype.forEach.call(sampleButtons, function (other) {
+        other.setAttribute("aria-pressed", other === button ? "true" : "false");
+      });
+    });
+  });
+
+  /* ---------- 复制邮箱 ---------- */
+  var EMAIL = "studio@northwind-type.example";
+  var copyEmail = document.getElementById("copyEmail");
+  function legacyCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (error) { ok = false; }
+    document.body.removeChild(area);
+    return ok;
+  }
+  if (copyEmail) {
+    copyEmail.addEventListener("click", function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(EMAIL).then(function () {
+          notify("邮箱已复制：" + EMAIL);
+        }, function () {
+          notify(legacyCopy(EMAIL) ? "邮箱已复制：" + EMAIL : "复制失败，请手动选择邮箱地址");
+        });
+      } else {
+        notify(legacyCopy(EMAIL) ? "邮箱已复制：" + EMAIL : "复制失败，请手动选择邮箱地址");
+      }
+    });
+  }
+
+  /* ---------- 预约表单（演示拦截，不发送数据） ---------- */
+  var bookingForm = document.getElementById("bookingForm");
+  var emailInput = document.getElementById("email");
+  if (bookingForm && emailInput) {
+    bookingForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var value = emailInput.value.trim();
+      if (!value || value.indexOf("@") < 1) {
+        notify("请先填写一个有效的邮箱地址");
+        emailInput.focus();
+        return;
+      }
+      notify("已记录预约（演示模板，未真正发送）：" + value);
+      bookingForm.reset();
+    });
+  }
+
+  /* ---------- 滚动揭示：渐进增强，失败时内容默认可见 ---------- */
+  var revealItems = document.querySelectorAll(".reveal");
+  if ("IntersectionObserver" in window && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    var observer = new IntersectionObserver(function (entries) {
+      entries.forEach(function (entry) {
+        if (entry.isIntersecting) {
+          entry.target.classList.add("is-in");
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { rootMargin: "0px 0px -8% 0px", threshold: 0.08 });
+    Array.prototype.forEach.call(revealItems, function (item) { observer.observe(item); });
+  } else {
+    Array.prototype.forEach.call(revealItems, function (item) { item.classList.add("is-in"); });
+  }
+})();
+</script>
+</body>
+</html>

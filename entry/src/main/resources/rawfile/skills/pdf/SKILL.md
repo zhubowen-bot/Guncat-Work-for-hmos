@@ -1,60 +1,70 @@
 ---
 name: pdf
-description: 处理 PDF 的读取/搜索/扫描件阅读时加载：parse_document 按页解析文字层、search_pdf 定位关键词、pdf_to_images + view_image 读扫描件/版式，长 PDF 分块与目标定位策略。内置工具不支持创建/编辑/合并/拆分/旋转/水印/表单填写/OCR 文字层（这类操作只能用 run_python 自己写脚本，不在本技能承诺内）。触发词：读 PDF、解析 PDF、PDF 里找 XX、扫描件 PDF、提取 PDF 文字。
+description: >-
+  处理 PDF 时使用：读取/搜索/扫描件阅读、逐页提取校验，以及合并、拆分、抽取、旋转、水印、元数据、表单、Markdown 转 PDF。
+  读取优先内置解析与视觉；确定性加工用随包 pypdf/reportlab 脚本并校验；不用于绕过加密或伪造扫描件。
+metadata:
+  guncat:
+    title: PDF 处理与生成
+    category: office
+    interactive: false
+    resources:
+      references/reading-and-ocr.md: 读取路径、扫描件/OCR 边界、页码证据与提取校验
+      references/operations-playbook.md: pdf_ops.py / pdf_create.py 子命令、配方与验收
+      scripts/pdf_ops.py: pypdf 确定性工具（info/merge/split/extract/rotate/watermark/meta/fields/text/check）
+      scripts/pdf_create.py: Markdown 转排版 PDF（reportlab，自动中文字体）
 ---
 
-# PDF 文档读取与扫描件阅读（本项目适配版）
+# PDF 处理与生成
 
-本技能负责 PDF 的**读取、搜索、扫描件/版式阅读与内容提取**，不负责对 PDF 文件本身做结构化编辑。
+PDF 任务先分清三件事：**读内容、改结构、造新文件**。读内容优先用内置工具（能利用视觉与页码）；改结构/生成用随包 Python 脚本，确定性操作不靠模型手算，也不靠“看起来没问题”。
 
-## 支持的能力
+## 何时用
 
-| 需求 | 使用方式 |
-|---|---|
-| 读取文字型 PDF | `parse_document(path, page?, page_count?)`，按页分批返回；提示"未读完"时按页码续读 |
-| 在 PDF 中定位关键词 | `search_pdf(path, query)`，返回页码 + 上下文，最多 50 处 |
-| 阅读扫描件/纯图片 PDF | `pdf_to_images(path, page?, page_count?)` 渲染成 `pdf_images/<文件名>/p001.jpg`，再用 `view_image` 逐张看 |
-| 提取表格/图表数据 | 文字型先 `parse_document`；表格乱序/图表用 `view_image` 看版面；提取结果写入 `write_xlsx` |
-| 长 PDF 阅读 | 先目录/搜索定位再精读，或按"未读完"提示分批读完；摘要保留页码出处 |
+- 读取/总结/抽取 PDF、定位某页某段、看扫描件或图表页；
+- 合并、拆分、抽页、旋转、加水印、写元数据、填 AcroForm 表单；
+- 把 Markdown 草稿生成一份可直接分发的排版 PDF；
+- 校验 PDF 页数、是否加密、是否有文本层。
 
-## 不触发本技能
+不适用：破解/绕过加密或 DRM；伪造签名/扫描件；需要 Word 级脚注、目录域、复杂分栏或版式保真的正式文档（优先 `docx` 技能生成 DOCX，再按用户要求转换）。
 
-- 用户只是要写 Word/PPT/Excel 内容，PDF 只是输入素材 → 用对应 Office 技能；
-- 用户要**创建、编辑、合并、拆分、旋转、裁剪、加水印、加密/解密、填表、生成可搜索 PDF/OCR 文字层** → 内置工具做不到，如实说明；确有必要时只能用 `run_python`（内置 pypdf / reportlab）自己写脚本处理，这不是本技能的交付承诺，产出必须逐页核对后才可交付，**不得假装已完成**；
-- 文件未提供、不可访问或未授权 → 不处理。
+## 工具与脚本
 
-## 工作流（本项目）
+- 读取：`parse_document`（按页文本）、`search_pdf`（关键词定位到页）、`pdf_to_images` + `view_image`（扫描件/版面/表格）。
+- 脚本：先 `extract_skill_assets("pdf")`，再运行 `.skills/pdf/scripts/pdf_ops.py` / `pdf_create.py`；两者都有 `--help`。
+- 环境：pypdf + reportlab + Pillow 已随包；**无 OCR 引擎、无 LibreOffice/浏览器/打印驱动**。不要声称已做 OCR、像素级渲染或表单客户端验证。
 
-1. **判断类型**：`list_files` 确认文件；`parse_document` 读前 1-2 页——能读到文字为文字型；空/乱码/提示扫描件则 `pdf_to_images` + `view_image`。
-2. **阅读与摘要**：短 PDF（≤30 页）一次读完，按"未读完"提示续读；长 PDF 先目录/搜索定位再精读；摘要保留页码出处。
-3. **搜索定位**：`search_pdf(path, query)` 定位关键词 → `parse_document(page=N)` 精读；搜索不到但像扫描件则转图目视。
-4. **扫描件/纯图片**：`pdf_to_images(page=1, page_count=10)` 分块（默认 10、最大 50），`view_image` 逐张看；不承诺 OCR 文字层。
-5. **表格/图表**：文字型先 `parse_document`；表格乱序/图表数据用 `view_image` 读版面；提取表格写入 `write_xlsx`。
-6. **交付**：摘要对话给并附页码；长报告 `write_file`/`write_docx`；表格 `write_xlsx`；研究核验配合 `research`/`sift`。
+## 工作流 A：读 PDF（含扫描件）
 
-## 能力边界（照实说）
+1. `parse_document(path)` 读第一批，确认页数、文本密度、主题；按返回的下一页提示继续，不重复读同一页。
+2. 需要定位：`search_pdf(path, query)` → 命中页码 → `parse_document(path, page=N)` 精读。
+3. 没有文本层或明显是扫描件/图表/排版复杂：`pdf_to_images(path, page, page_count)` → `view_image` 逐页看；只读与任务相关的页。
+4. 关键数字/条款回指页码；表格/金额/编号抽查或对照原图；模糊处标 `[不可辨认]`，不猜。
+5. 需要批量导出文本时：`python3 .skills/pdf/scripts/pdf_ops.py text in.pdf -o out/text.json`；用 `info --verbose` 看每页文本长度与文本层覆盖。
+6. 详细边界与校验见 `references/reading-and-ocr.md`。
 
-内置工具**不支持**：
-- 创建/生成 PDF；
-- 编辑/合并/拆分/旋转/裁剪 PDF；
-- 加水印、加密/解密、表单填写；
-- 生成可搜索文字层/OCR 文本层。
+## 工作流 B：检查与改结构
 
-替代路径：
-- 要 PDF 交付 → 生成对应 Office 文件（`write_docx`/`write_pptx`/`write_xlsx`）由用户/系统导出，或按需用 `run_python` + reportlab 直接生成（自担版式风险）；
-- 要编辑 PDF → 请用户提供可编辑源文件或使用专门 PDF 工具；确需程序化处理可用 `run_python` + pypdf；
-- 要 OCR → 当前可转图后由模型视觉阅读，但不会产出可搜索 PDF。
+1. 先 `pdf_ops.py info in.pdf --verbose`（页数/加密/元数据/文本层）与 `check`；加密文件先请用户提供已解密副本。
+2. 选操作：`merge` / `split` / `extract` / `rotate` / `watermark` / `meta` / `fields`。示例与参数见 `references/operations-playbook.md`。
+3. 输出到新路径（默认不覆盖原件，如 `out/xxx.pdf`）；合并/拆页后 `check` 并抽查页序与页数。
+4. 水印/表单是“尽力而为”：中文水印需可用 TTF（可用 `PDF_CJK_FONT` 指定）；AcroForm 填充后必须提示用户用阅读器核对，XFA/动态字段不保证。
+5. 报告结果：输入输出路径、页数变化、哪些验证通过、哪些未验证。
 
-## 自检
+## 工作流 C：生成排版 PDF
 
-- [ ] 文件路径真实存在；
-- [ ] 文字型 PDF 已按页读完，没有漏掉"未读完"提示；
-- [ ] 扫描件已转图并逐页查看；
-- [ ] 关键数据/结论有页码来源；
-- [ ] 能力边界如实说明，未假装生成/编辑 PDF。
+1. 先写 Markdown 正文（标题层级、段落、表格、列表、引用；避免超长表格/复杂嵌套），确认受众与版式目标。
+2. `extract_skill_assets("pdf")` 后运行：
+   `python3 .skills/pdf/scripts/pdf_create.py report.md -o out/report.pdf --title '报告标题' --page-numbers`
+   可选 `--subtitle`、`--author`、`--font-size`、`--leading`、`--accent`、`--page-size`、`--margin`。
+3. 创建后必须验证：`pdf_ops.py check out/report.pdf --require-text`；`text` 抽查中文/数字/表格无缺字；条件允许 `pdf_to_images` + `view_image` 看首页与表格页。
+4. 检查封面/标题层级/表格宽度/分页是否合理；问题在 Markdown 或参数上修，不靠掩饰。
+5. 轻量排版器能力边界见 playbook；正式长篇优先 `docx` 技能或用户模板，不要硬承诺 Word 级版式。
 
-## 参考文件
+## 交付前自检
 
-- `reference/tool-notes.md`：工具映射与工作流（本项目）
-- `reference/troubleshooting.md`：常见问题排查（已适配本项目）
-- `reference/extraction-guide.md`：多栏/表格/边界提取细节（已适配本项目）
+- [ ] 扫描件/文本层判断正确；没有把“无文本层”说成已提取全文。
+- [ ] 关键结论/数字有页码或原页视觉依据；模糊处已标注。
+- [ ] 改结构的输出为新文件，页数/页序/加密状态已用 `check`/抽查验证。
+- [ ] 生成 PDF 已做 `check --require-text` + 文本抽查；中文无缺字、表格未溢出（至少静态检查/必要视觉检查）。
+- [ ] 交付说明写明产物路径、实际做过的验证与未验证项（如阅读器渲染/动态表单）。

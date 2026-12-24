@@ -1,6 +1,16 @@
 ---
 name: xlsx
 description: 制作/修改/美化 Excel 工作簿(.xlsx)时加载：Office Studio v4，用 Python 工作簿 API（随包 guncat_office.xlsx）生成原生可编辑、设计级 Excel——主题化标题/KPI 看板、原生图表、条件格式、数据验证、公式与缓存、财务模型、打印设置、近似预览与 QA。正式交付默认走此路径；write_xlsx/read_xlsx/edit_xlsx 仅为旧版 Workbook JSON 基础工具。
+metadata:
+  guncat:
+    title: Excel 表格制作与编辑
+    category: office
+    interactive: true
+    resources:
+      reference/studio-api.md: "Workbook/Sheet API、主题、KPI/表格/图表/公式、构建/预览/QA 与完整示例"
+      reference/design-and-modeling.md: "版式/色彩/数字格式、表格规范、公式与财务建模、条件格式与校验"
+      reference/analysis-and-dashboards.md: "数据分析链路、看板/图表选择、来源与口径、结论呈现"
+      reference/qa-and-delivery.md: "公式/格式/版式自检、重算限制、预览验收与交付边界"
 ---
 
 # Excel 工坊 · Office Studio v4

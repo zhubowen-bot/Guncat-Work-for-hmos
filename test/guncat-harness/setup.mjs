@@ -65,6 +65,7 @@ port('common/SSEProtocolAdapter.ts', 'SSEProtocolAdapter.ts', []);
 port('common/WorkLoopStateMachine.ts', 'WorkLoopStateMachine.ts', []);
 port('common/WorkLoopPlanner.ts', 'WorkLoopPlanner.ts', []);
 port('common/PluginManifestLoader.ts', 'PluginManifestLoader.ts', []);
+port('common/SkillCatalog.ts', 'SkillCatalog.ts', []);
 port('common/SkillDirectoryFormatter.ts', 'SkillDirectoryFormatter.ts', []);
 port('common/RetryPolicy.ts', 'RetryPolicy.ts', []);
 port('common/ToolRetryPolicy.ts', 'ToolRetryPolicy.ts', []);

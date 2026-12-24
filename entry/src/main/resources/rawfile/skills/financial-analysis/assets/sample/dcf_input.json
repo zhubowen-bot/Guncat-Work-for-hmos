@@ -1,0 +1,109 @@
+{
+  "company_name": "星河智造股份有限公司",
+  "currency": "CNY",
+  "valuation_date": "2024-12-31",
+  "projection": {
+    "years": [
+      2025,
+      2026,
+      2027,
+      2028,
+      2029
+    ],
+    "revenue": [
+      20800000000,
+      23000000000,
+      25200000000,
+      27200000000,
+      29000000000
+    ],
+    "ebit_margin": [
+      0.138,
+      0.142,
+      0.144,
+      0.145,
+      0.145
+    ],
+    "tax_rate": 0.25,
+    "da": [
+      620000000,
+      680000000,
+      740000000,
+      790000000,
+      830000000
+    ],
+    "capex": [
+      900000000,
+      960000000,
+      1000000000,
+      1040000000,
+      1080000000
+    ],
+    "nwc_change": [
+      200000000,
+      220000000,
+      220000000,
+      200000000,
+      180000000
+    ]
+  },
+  "wacc": {
+    "risk_free": 0.022,
+    "beta": 1.05,
+    "erp": 0.06,
+    "cost_of_debt": 0.042,
+    "tax_rate": 0.25,
+    "equity_weight": 0.78,
+    "debt_weight": 0.22
+  },
+  "terminal": {
+    "method": "gordon",
+    "growth": 0.025,
+    "mid_year": true
+  },
+  "bridge": {
+    "cash": 4200000000,
+    "non_operating_assets": 300000000,
+    "debt": 4800000000,
+    "lease_liabilities": 200000000,
+    "preferred": 0,
+    "minority_interest": 500000000,
+    "diluted_shares": 1000000000
+  },
+  "market": {
+    "share_price": 42.0
+  },
+  "sensitivity": {
+    "wacc_deltas": [
+      -0.01,
+      -0.005,
+      0,
+      0.005,
+      0.01
+    ],
+    "growth_deltas": [
+      -0.01,
+      -0.005,
+      0,
+      0.005,
+      0.01
+    ],
+    "exit_deltas": [
+      -1,
+      0,
+      1
+    ]
+  },
+  "scenarios": {
+    "bull": {
+      "label": "乐观情景：WACC −0.5pp，g +0.5pp",
+      "wacc_delta": -0.005,
+      "growth_delta": 0.005
+    },
+    "bear": {
+      "label": "悲观情景：WACC +0.5pp，g −0.5pp",
+      "wacc_delta": 0.005,
+      "growth_delta": -0.005
+    }
+  }
+}

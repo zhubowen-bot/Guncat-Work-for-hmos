@@ -3,7 +3,7 @@
 > [← 返回 README](../../README.md)
 
 
-交互模式不是第二套循环，而是**同一套 Agent Loop 的第二种交付形态**。维护时先记住这条边界：**循环、沙箱工作区、上下文压缩全部复用；按模式分叉的只有「系统提示词」「下发到请求里的工具面」与「正文渲染」三处。** 而分叉的重点是**纪律**（不是措辞微调）：工作模式是「多轮工具循环 + 长程交付」，交互模式是「默认零工具、一轮直出界面」—— 纪律既写进提示词，也**物理落实在下发的工具定义上**（见 [2.1](#21-工具面物理裁剪48--27)）。
+交互模式不是第二套循环，而是**同一套 Agent Loop 的第二种交付形态**。维护时先记住这条边界：**循环、沙箱工作区、上下文压缩全部复用；按模式分叉的只有「系统提示词」「下发到请求里的工具面」与「正文渲染」三处。** 而分叉的重点是**纪律**（不是措辞微调）：工作模式是「多轮工具循环 + 长程交付」，交互模式是「默认零工具、一轮直出界面」—— 纪律既写进提示词，也**物理落实在下发的工具定义上**（见 [2.1](#21-工具面物理裁剪49--27)）。
 
 ## 1. 身份与会话模型
 
@@ -143,7 +143,7 @@ ChatViewModel.executeWorkLoop(conv)
 
 **导出与测试**：`test/guncat-harness/dump-interactive-tiers.mjs` 从真实模块 + rawfile 导出九档完整提示词到 `docs/prompts/interactive-tiers/`（并刷新轻简预览 `docs/interactive-prompt-preview.md`）；`test-core.mjs` 里新增的「能力调度」与「迁移」断言钉住：九档齐全/轻简逐字节复用/工具面只增不删/丰富度口径切换/组装顺序/迁移标题保留率/净增/无一级标题/无 TODO。适配说明见 [docs/prompts/interactive-tier-adaptation.md](../prompts/interactive-tier-adaptation.md)。
 
-### 2.1 工具面物理裁剪（48 → 27）
+### 2.1 工具面物理裁剪（49 → 27）
 
 **纪律挡不住"工具就摆在那儿"。** R69 那一轮只改了提示词——工具定义照旧 45 个全量下发，靠一句"默认零工具"约束模型。真机反馈是：模型仍然会顺手调 `todo_write` 建清单、`load_skill` 加载技能、甚至 `subagent` 派子代理——因为这些 schema 就摆在它的可用工具列表里，提示词里的"请不要用"和眼前的工具清单打的是对手仗。所以这一轮改成**物理裁剪**：`AgentLoopService.interactiveToolDefs()` 在下发前把工具定义过一遍 `ToolRegistry.filterInteractive()`，白名单**只留四类场景**（`common/ToolRegistry.ts` 的 `INTERACTIVE_TOOL_WHITELIST`）：
 
@@ -154,7 +154,7 @@ ChatViewModel.executeWorkLoop(conv)
 | 核实外部事实 | `web_fetch` `local_web_search` |
 | 出文件（用户明确要导出） | `write_file` `append_file` `create_dir` `write_csv` `write_svg` `write_docx` `write_xlsx` `write_pptx` `download_file` `list_skills` `load_skill` |
 
-被裁掉的 20 个：`todo_write`、`goal_create` / `goal_get` / `goal_update`、`schedule_create` / `schedule_list` / `schedule_delete`、`subagent`、`session_search`、`ask_user_question`、`edit`、`str_replace_editor`、`delete_file`、`move_file`、`edit_docx` / `edit_xlsx` / `edit_ppt`、`record_search`、`shell`、`run_python`。
+被裁掉的 22 个：`todo_write`、`goal_create` / `goal_get` / `goal_update`、`schedule_create` / `schedule_list` / `schedule_delete`、`subagent`、`session_search`、`ask_user_question`、`edit`、`str_replace_editor`、`delete_file`、`move_file`、`edit_docx` / `edit_xlsx` / `edit_ppt`、`record_search`、`shell`、`run_python`、`extract_skill_assets`（Skills v2 新增，释放脚本/模板不进入交互模式）。
 
 维护这条边界要注意三件事：
 
@@ -163,12 +163,12 @@ ChatViewModel.executeWorkLoop(conv)
    - **例外是能力调度档位**：`InteractiveTiers.extraTools` 允许在基础白名单之上按档追加（检索/多阶段档位的 `record_search` / `todo_write`），实现仍是"白名单 + 追加表"两处显式声明，不是放开全量。轻简档与论文转换档没有追加项。
 3. **顺序不能变**。`filterInteractive()` 保持定义原有的物理顺序（只做过滤、不重排），否则相邻轮次的请求前缀会抖动。
 
-同一口径也用在**技能段**上：`SkillDirectoryFormatter.interactiveIndex()`（`INTERACTIVE_SKILL_IDS = docx / xlsx / ppt / svg / data`）替代原来的整段技能目录 —— 交互模式的产出是界面，做界面不需要任何技能，只有"用户明确要产出文件/转换数据"时才 `load_skill`。技能段自带标题与纪律，`PromptBuilder.buildInteractive()` 原样拼上、不再套一层"技能库"说明。
+同一口径也用在**技能段**上：`SkillDirectoryFormatter.interactiveIndex()`（`INTERACTIVE_SKILL_IDS = docx / xlsx / ppt / svg`，Skills v2 起只列 `interactive: true` 的四支导出格式技能；旧 `data` 已删）替代原来的整段技能目录 —— 交互模式的产出是界面，做界面不需要任何技能，只有"用户明确要产出 Word/Excel/PPT/SVG 文件"时才 `load_skill`。技能段自带标题与纪律，`PromptBuilder.buildInteractive()` 原样拼上、不再套一层"技能库"说明。
 
 **回归护栏**（两组，`test/guncat-harness/test-core.mjs`）：
 
 - **提示词纪律**："快车道底座不复用工作模式的行为纪律"——谁把 `# 工作流程` / `四步法` / `交付前自检清单` / `# 输出丰富性原则` 拼回交互模式，测试立刻变红；
-- **工具面裁剪**："48 个工具只下发 27 个""保留四类场景""裁掉长程/维护/改稿/问询类""裁剪保持原有顺序""白名单里的工具都是真实工具名""技能段只列格式技能"——谁把长程工具放回白名单，同样立刻变红。
+- **工具面裁剪**："49 个工具只下发 27 个""保留四类场景""裁掉长程/维护/改稿/问询类""裁剪保持原有顺序""白名单里的工具都是真实工具名""技能段只列四支 interactive 格式技能"——谁把长程工具放回白名单，同样立刻变红。
 
 **「丰富度」一节（`GuncatUiPrompt.RICHNESS`，约 3.3k 字符）是引导模型产出复杂界面的主要抓手**：只写"一段文字 + 一张表格"在语法上完全合法、但在体验上等于退回普通聊天，而这是模型最容易偷懒的地方，所以单独成段并给了强对照。它包含四块：
 
@@ -363,7 +363,7 @@ B. 回传助手（发一条消息, 触发新一轮回答）
 | 新增图标 | `views/GuncatUiIcons.ets` 的 `symbol()` 映射表（统一用 HarmonyOS 系统 `SymbolGlyph` 单色矢量图标，名字取自 SDK `sysResource` 中确实存在的符号；禁止 emoji、Unicode 字形或纯文本符号充当图标，未知名称回退为中性圆点）。图标直接落在卡片/页面底色上，不加圆形或纯色底托；`GuncatUiChevron` 同样使用 `sys.symbol.chevron_up/down` |
 | 交互模式专属文案 | `ChatViewModel` 的 `loopModeTitle` / `loopModeHint` / `loopInputPlaceholder` / `loopEmptyDescription` / `loopToolLabel` |
 | 模式常量 | `Constants.INTERACTIVE_AGENT_ID` / `MODE_*` / `UI_BLOCK_LANG` / `UI_CONTINUE_MESSAGE` / `UI_CONTINUE_MAX_ROUNDS` |
-| 交互模式能用哪些工具 | `common/ToolRegistry.ts` 的 `INTERACTIVE_TOOL_WHITELIST`（**正表**，新工具默认不进；改完同步本节 2.1 的表格与 `test-core.mjs` 的 48→27 断言）+ 按档位追加的 `InteractiveTiers.extraTools` |
+| 交互模式能用哪些工具 | `common/ToolRegistry.ts` 的 `INTERACTIVE_TOOL_WHITELIST`（**正表**，新工具默认不进；改完同步本节 2.1 的表格与 `test-core.mjs` 的 49→27 断言）+ 按档位追加的 `InteractiveTiers.extraTools` |
 | 新增/调整能力调度档位 | `common/InteractiveTiers.ts`（id/名称/来源/主体文件/默认思考/追加工具）→ 放一份 `rawfile/interactive-tier-<id>.md` 档位主体 → `test-core.mjs` 的「能力调度」断言 → 重跑导出脚本；档位主体适配规则见 [提示词适配说明](../prompts/interactive-tier-adaptation.md) |
 | 改档位提示词（共享层） | `common/InteractiveTierPrompt.ts`（档位声明/底座/职责）与 `common/GuncatUiPrompt.ts`（界面契约/丰富度口径）；**不要**把共享规则抄进档位主体 md（那里只放原聊天引擎提示词与适配块） |
 | 重新导出档位全文 | `cd test/guncat-harness && node setup.mjs && node dump-interactive-tiers.mjs` → `docs/prompts/interactive-tiers/` + `docs/interactive-prompt-preview.md` |
@@ -372,7 +372,7 @@ B. 回传助手（发一条消息, 触发新一轮回答）
 | 想改"快"的纪律 | 只改 `PromptBuilder.interactivePrime()`（它固定在第 0 段）；**不要**把纪律再抄进底座或职责段 —— 顺序与唯一性都有断言钉住（见 2.3） |
 
 > **回归护栏（三层，缺一不可）**
-> 1. 纯逻辑单测：`cd test/guncat-harness && node setup.mjs && node test-core.mjs`（839 项，含 guncat-ui lang 的词法/语法/前向引用/流式补齐/绑定重算/`@Each`/内置函数/`Action`/片段切分/状态序列化/图表几何/组件库与提示词，以及交互模式提示词的**段序**（快在最前）、快车道纪律、思考纪律、单一家规则、工具面 48→27 的裁剪断言，以及**能力调度**的九档元数据/轻简逐字节复用/档位工具面只增不删/丰富度口径切换/档位组装顺序/档位主体迁移质量门）。
+> 1. 纯逻辑单测：`cd test/guncat-harness && node setup.mjs && node test-core.mjs`（964 项，含 guncat-ui lang 的词法/语法/前向引用/流式补齐/绑定重算/`@Each`/内置函数/`Action`/片段切分/状态序列化/图表几何/组件库与提示词，以及交互模式提示词的**段序**（快在最前）、快车道纪律、思考纪律、单一家规则、工具面 49→27 的裁剪断言，以及**能力调度**的九档元数据/轻简逐字节复用/档位工具面只增不删/丰富度口径切换/档位组装顺序/档位主体迁移质量门）。
 > 2. 服务层类型检查：`node check-setup.mjs && npx tsc -p check/tsconfig.json`。
 > 3. **真实 ArkTS 编译**：`powershell -ExecutionPolicy Bypass -File tools/build-check.ps1`（调用 DevEco 自带的 hvigor）。
 > 第 3 层不能省：ArkUI 有一批**只有编译器才知道**的规则——`@Builder` 方法体内不允许声明局部变量、自定义组件属性名不能与内置属性同名（`size` / `scale`）、`@Prop` 的 null 需要显式联合类型。这些在 node 侧 harness 里全都测不出来（harness 只覆盖 `common/**` 与 `service/**` 的纯 TS，不解析 `.ets`）。

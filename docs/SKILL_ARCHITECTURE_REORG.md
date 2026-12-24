@@ -1,5 +1,7 @@
 # Skill 架构重组说明（【新增】Routing Reorganization Report）
 
+> **历史文档（已被 Skills v2 取代）**：2026-09 的"主 Skill → 分支 Skill"路由层已在 v2 拆除，相关 `registry()`/`skillPath()`/`ROUTE_INDEX.md`/`ROUTING.md` 均已删除或改写。当前架构见 [Skills v2](architecture/skills.md)，本轮重建见 [SKILLS_V2_REBUILD_REPORT.md](SKILLS_V2_REBUILD_REPORT.md)。以下内容仅作历史追溯。
+
 > 本文件是本次重组的新增说明，不属于任何原始 Skill 正文。
 > 目标：在不改动任何现有 Skill 正文内容的前提下，降低生态位重叠，建立“主 Skill — 分支 Skill”的路由结构。
 

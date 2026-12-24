@@ -87,6 +87,22 @@ jobs:
           # 会被误报成"没有提交记录"。
           fetch-depth: 0
 
+      # 技能目录是本仓库的核心资产：frontmatter/资源清单/长度/垃圾文件校验，
+      # 并确认生成物 SkillCatalog.ts 与 docs/SKILLS_CATALOG.md 未漂移。
+      - name: 安装技能校验依赖
+        run: python3 -m pip install pyyaml
+
+      - name: 技能目录校验与目录生成物同步（skills）
+        run: |
+          python3 tooling/skills.py check --strict
+          python3 tooling/skills.py build --check
+
+      - name: 安装技能脚本测试依赖
+        run: python3 -m pip install pyyaml pypdf reportlab python-docx openpyxl python-pptx XlsxWriter Pillow lxml numpy matplotlib
+
+      - name: 技能脚本回归测试（skills-harness）
+        run: python3 -m unittest discover -s test/skills-harness -p '*_test.py'
+
       # 纯 Python、秒级，且都是发布门槛：坏链会让文档指向不存在的文件，
       # 许可不同步会让 HAP 带旧声明/漏原文。放在最便宜的 job 里先失败。
       - name: 文档相对链接（docs-check）

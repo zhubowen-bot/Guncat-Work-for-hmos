@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KILN 烘焙工坊 · 2026 年度经营看板</title>
+<meta name="description" content="KILN 咖啡烘焙工坊 2026 年度经营看板：营业额、订单量、客单价、渠道结构与月度明细。示例数据，仅作模板演示。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d1a16'/%3E%3Cpath d='M9 23V9h5.4c3.2 0 5.1 1.6 5.1 4.2 0 1.8-1 3.1-2.6 3.7L20 23h-4l-2.6-5.3V23z' fill='%23f4f0e8'/%3E%3C/svg%3E">
+<style>
+/* ============================================================
+   KILN 烘焙工坊 · 经营看板起手模板（单文件自包含，离线可用）
+   视觉方向：暖纸底编辑风 + 墨色衬线标题 + 苔绿/锈红双色数据编码 + 无外部库手写 SVG 图表。
+   说明：全部数据为演示用示例数据；接入真实数据时请替换 DATA 与表格，并标注数据来源与口径。
+   ============================================================ */
+:root {
+  --paper: #f4f0e8;
+  --surface: #fbf9f4;
+  --surface-2: #efe9dd;
+  --ink: #1d1a16;
+  --ink-soft: #4e473e;
+  --muted: #746a5c;
+  --line: #ddd4c5;
+  --line-strong: #b9ad9a;
+  --moss: #3d5a45;
+  --moss-soft: #dfe7dd;
+  --rust: #b24a22;
+  --rust-soft: #f3e0d4;
+  --gold: #b98a3c;
+  --font-display: "Iowan Old Style", "Palatino Linotype", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+  --font-body: "Avenir Next", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "SFMono-Regular", ui-monospace, Consolas, "Liberation Mono", monospace;
+  --radius-sm: 4px;
+  --radius-md: 10px;
+  --radius-lg: 18px;
+  --shadow-card: 0 1px 0 rgba(29, 26, 22, .04), 0 24px 48px -38px rgba(29, 26, 22, .35);
+  --pad: clamp(16px, 4vw, 48px);
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+button, select { font: inherit; }
+:focus-visible { outline: 2px solid var(--rust); outline-offset: 3px; border-radius: var(--radius-sm); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.num { font-variant-numeric: tabular-nums; }
+
+.wrap { width: min(1240px, calc(100% - 2 * var(--pad))); margin-inline: auto; }
+
+/* ---------- 页头 ---------- */
+.masthead { padding: clamp(26px, 4vw, 44px) 0 clamp(20px, 2.6vw, 30px); border-bottom: 1px solid var(--line-strong); }
+.masthead-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; margin-bottom: clamp(22px, 4vw, 40px); }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-family: var(--font-display); font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+.brand svg { width: 28px; height: 28px; }
+.brand small { font-family: var(--font-mono); font-size: 11px; font-weight: 400; letter-spacing: .08em; color: var(--muted); text-transform: uppercase; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.control-label { font-family: var(--font-mono); font-size: 11px; letter-spacing: .08em; color: var(--muted); text-transform: uppercase; }
+.select { min-height: 40px; padding: 8px 34px 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); cursor: pointer; appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--ink-soft) 50%), linear-gradient(135deg, var(--ink-soft) 50%, transparent 50%); background-position: calc(100% - 17px) 18px, calc(100% - 12px) 18px; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 8px 16px; border: 1px solid var(--ink); border-radius: 999px; background: transparent; color: var(--ink); font-size: 13px; cursor: pointer; transition: background-color .2s ease-out, color .2s ease-out, transform .2s ease-out; }
+.btn:hover { background: var(--ink); color: var(--paper); transform: translateY(-1px); }
+.btn svg { width: 15px; height: 15px; }
+.masthead-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, .65fr); gap: clamp(16px, 4vw, 56px); align-items: end; }
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; margin: 0 0 12px; font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--rust); }
+.eyebrow::before { content: ""; width: 24px; height: 1px; background: currentColor; }
+h1 { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: clamp(2.4rem, 5.6vw, 4.6rem); line-height: 1.04; letter-spacing: -.03em; }
+h1 em { font-style: italic; font-weight: 400; color: var(--rust); }
+.deck { margin: 14px 0 0; max-width: 38em; color: var(--ink-soft); font-size: clamp(.95rem, 1.15vw, 1.05rem); line-height: 1.85; }
+.masthead-note { margin: 0; padding: 14px 0 0; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.75; }
+.masthead-note strong { display: block; color: var(--ink); font-weight: 600; margin-bottom: 2px; }
+
+/* ---------- 主体 ---------- */
+main { padding-block: clamp(24px, 3.4vw, 40px) clamp(40px, 6vw, 72px); }
+.section { margin-top: clamp(30px, 4vw, 52px); }
+.section-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 20px; margin-bottom: 16px; }
+h2 { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: clamp(1.5rem, 2.4vw, 2rem); line-height: 1.15; letter-spacing: -.015em; }
+.section-head p { margin: 0; color: var(--muted); font-size: 13px; }
+
+/* ---------- KPI ---------- */
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(10px, 1.4vw, 18px); margin: 0; }
+.kpi { position: relative; padding: clamp(16px, 1.8vw, 24px); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-card); overflow: hidden; }
+.kpi::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--moss); }
+.kpi.is-accent::before { background: var(--rust); }
+.kpi dt { margin: 0 0 6px; color: var(--muted); font-size: 12px; letter-spacing: .04em; }
+.kpi dd { margin: 0; }
+.kpi-value { display: block; font-family: var(--font-display); font-weight: 500; font-size: clamp(1.7rem, 2.6vw, 2.35rem); line-height: 1.1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.kpi-sub { display: flex; align-items: center; gap: 6px; margin-top: 10px; font-family: var(--font-mono); font-size: 11px; letter-spacing: .02em; color: var(--muted); }
+.delta { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px; font-weight: 600; }
+.delta-up { background: var(--moss-soft); color: #2a4432; }
+.delta-down { background: var(--rust-soft); color: #8a3413; }
+.delta svg { width: 10px; height: 10px; }
+
+/* ---------- 双栏 ---------- */
+.analysis { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: clamp(14px, 1.8vw, 22px); align-items: start; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md); box-shadow: var(--shadow-card); padding: clamp(16px, 2vw, 26px); min-width: 0; }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; margin-bottom: 12px; }
+.card h3 { margin: 0; font-family: var(--font-display); font-weight: 500; font-size: clamp(1.15rem, 1.6vw, 1.4rem); letter-spacing: -.01em; }
+.card-sub { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+.tabs { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 3px; background: var(--surface-2); border-radius: 999px; }
+.tab { min-height: 34px; padding: 5px 13px; border: 0; border-radius: 999px; background: transparent; color: var(--ink-soft); font-size: 13px; cursor: pointer; transition: background-color .2s ease-out, color .2s ease-out; }
+.tab:hover { color: var(--ink); }
+.tab[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.chart-wrap { position: relative; margin: 4px -6px 0; }
+.chart-svg { display: block; width: 100%; height: auto; overflow: visible; font-family: var(--font-body); }
+.chart-svg .grid-line { stroke: var(--line); stroke-width: 1; }
+.chart-svg .axis-label { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart-svg .bar { transition: opacity .2s ease-out; }
+.chart-svg .bar:hover { opacity: .82; }
+.chart-svg .value-label { fill: var(--ink-soft); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.chart-svg .month-label { fill: var(--ink-soft); font-size: 11px; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 12px; }
+.chart-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.legend-swatch { width: 10px; height: 10px; border-radius: 2px; background: var(--moss); }
+.legend-swatch.is-latest { background: var(--rust); }
+.chart-note { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; line-height: 1.7; }
+
+/* ---------- 渠道构成 ---------- */
+.mix { display: grid; gap: 14px; margin: 4px 0 0; padding: 0; list-style: none; }
+.mix-item { display: grid; gap: 6px; }
+.mix-top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.mix-name { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+.mix-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--moss); flex: none; }
+.mix-item:nth-child(2) .mix-dot { background: var(--rust); }
+.mix-item:nth-child(3) .mix-dot { background: var(--gold); }
+.mix-item:nth-child(4) .mix-dot { background: var(--line-strong); }
+.mix-value { font-family: var(--font-mono); font-size: 12px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.mix-track { height: 6px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
+.mix-bar { height: 100%; border-radius: 999px; background: var(--moss); }
+.mix-item:nth-child(2) .mix-bar { background: var(--rust); }
+.mix-item:nth-child(3) .mix-bar { background: var(--gold); }
+.mix-item:nth-child(4) .mix-bar { background: var(--line-strong); }
+.mix-foot { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; line-height: 1.7; }
+.mix-foot strong { color: var(--ink); font-weight: 600; }
+
+/* ---------- 表格 ---------- */
+.table-card { padding: 0; overflow: hidden; }
+.table-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; padding: clamp(16px, 2vw, 22px) clamp(16px, 2vw, 26px) 12px; }
+.chips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-height: 34px; padding: 5px 13px; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--ink-soft); font-size: 12px; cursor: pointer; transition: background-color .2s ease-out, color .2s ease-out, border-color .2s ease-out; }
+.chip:hover { border-color: var(--ink); color: var(--ink); }
+.chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+table { width: 100%; border-collapse: collapse; min-width: 640px; font-size: 13px; }
+caption { text-align: left; }
+th, td { padding: 11px 16px; border-top: 1px solid var(--line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+th:first-child, td:first-child { padding-left: clamp(16px, 2vw, 26px); text-align: left; }
+th:last-child, td:last-child { padding-right: clamp(16px, 2vw, 26px); }
+thead th { border-top: 0; padding-top: 8px; padding-bottom: 10px; color: var(--muted); font-weight: 500; font-size: 12px; letter-spacing: .02em; }
+tbody th { font-weight: 500; color: var(--ink); }
+tbody tr:hover td, tbody tr:hover th { background: rgba(61, 90, 69, .05); }
+tbody tr[hidden] { display: none; }
+tbody td.pos { color: #2a4432; font-weight: 600; }
+.share-cell { display: inline-flex; align-items: center; gap: 8px; }
+.share-bar { display: inline-block; width: 46px; height: 5px; border-radius: 999px; background: var(--surface-2); overflow: hidden; vertical-align: middle; }
+.share-bar i { display: block; height: 100%; background: var(--moss); border-radius: 999px; }
+.table-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; padding: 12px clamp(16px, 2vw, 26px) 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.table-foot strong { color: var(--ink); font-weight: 600; }
+
+/* ---------- 关注事项 ---------- */
+.notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(10px, 1.4vw, 18px); margin: 0; padding: 0; list-style: none; }
+.note { padding: 16px 18px; background: var(--surface); border: 1px solid var(--line); border-left: 3px solid var(--moss); border-radius: var(--radius-sm) var(--radius-md) var(--radius-md) var(--radius-sm); }
+.note.is-watch { border-left-color: var(--rust); }
+.note.is-idea { border-left-color: var(--gold); }
+.note-tag { display: inline-block; margin-bottom: 6px; font-family: var(--font-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--moss); }
+.note.is-watch .note-tag { color: var(--rust); }
+.note.is-idea .note-tag { color: #8a6524; }
+.note p { margin: 0; font-size: 13px; line-height: 1.75; color: var(--ink-soft); }
+.note strong { color: var(--ink); font-weight: 600; }
+
+/* ---------- 页脚 ---------- */
+.foot { margin-top: clamp(30px, 4vw, 48px); padding-top: 18px; border-top: 1px solid var(--line-strong); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.foot p { margin: 0; max-width: 56em; }
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 980px) {
+  .analysis { grid-template-columns: 1fr; }
+  .masthead-grid { grid-template-columns: 1fr; }
+  .masthead-note { border-top: 0; padding-top: 0; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .notes { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  body { font-size: 14px; }
+  .kpis { grid-template-columns: 1fr; }
+  .kpi { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; }
+  .kpi dt { grid-column: 1 / -1; margin-bottom: 0; }
+  .kpi-sub { grid-column: 2; grid-row: 2; margin-top: 0; justify-self: end; }
+  .card-head { align-items: flex-start; }
+  .masthead-top { align-items: flex-start; }
+  .controls { width: 100%; }
+}
+@media print {
+  body { background: #fff; }
+  .no-print, .controls, .tabs, .chips { display: none !important; }
+  .card, .kpi { box-shadow: none; break-inside: avoid; }
+  .table-scroll { overflow: visible; }
+  table { min-width: 0; }
+  main { padding-bottom: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .001ms !important; animation-duration: .001ms !important; animation-delay: 0ms !important; }
+  .btn:hover { transform: none; }
+}
+</style>
+</head>
+<body>
+<header class="masthead">
+  <div class="wrap">
+    <div class="masthead-top">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" aria-hidden="true" focusable="false"><rect width="32" height="32" rx="7" fill="#1d1a16"/><path d="M9 23V9h5.4c3.2 0 5.1 1.6 5.1 4.2 0 1.8-1 3.1-2.6 3.7L20 23h-4l-2.6-5.3V23z" fill="#f4f0e8"/></svg>
+        KILN <small>烘焙工坊 · 经营看板</small>
+      </div>
+      <div class="controls no-print">
+        <label class="control-label" for="periodSelect">时间范围</label>
+        <select class="select" id="periodSelect">
+          <option value="6">下半年（7–12 月）</option>
+          <option value="12">全年（1–12 月）</option>
+        </select>
+        <button class="btn" id="printBtn" type="button">
+          <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6V2.5h7V6M4.5 11.5H3a1 1 0 0 1-1-1v-3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v3a1 1 0 0 1-1 1h-1.5M4.5 9.5h7v4h-7z"/></svg>
+          打印 / 存为 PDF
+        </button>
+      </div>
+    </div>
+    <div class="masthead-grid">
+      <div>
+        <p class="eyebrow">2026 年度经营复盘 · 12 月</p>
+        <h1>十二月的炉温，<br>比预期<em>更稳</em>一些。</h1>
+        <p class="deck">全年营业额 ¥3,180,000，其中 12 月贡献 ¥318,000，环比增长 5.3%。线上订单占比继续抬升，但真正守住客单价的，是门店熟客的复购。</p>
+      </div>
+      <p class="masthead-note"><strong>读这张看板的顺序</strong>先看四个核心指标，确认方向；再看收入走势，判断是季节性还是趋势；最后用渠道明细与关注事项决定下个月的动作。</p>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="section" aria-labelledby="kpiTitle">
+    <div class="section-head">
+      <h2 id="kpiTitle">核心指标</h2>
+      <p>2026 年 12 月 · 与 11 月环比</p>
+    </div>
+    <dl class="kpis">
+      <div class="kpi is-accent">
+        <dt>营业额</dt>
+        <dd class="kpi-value" id="kpiRevenue">¥318,000</dd>
+        <dd class="kpi-sub"><span class="delta delta-up"><svg viewBox="0 0 10 10" aria-hidden="true" focusable="false" fill="currentColor"><path d="M5 1l4 6H1z"/></svg>+5.3%</span><span>vs 11 月</span></dd>
+      </div>
+      <div class="kpi">
+        <dt>订单量</dt>
+        <dd class="kpi-value">1,985 单</dd>
+        <dd class="kpi-sub"><span class="delta delta-up"><svg viewBox="0 0 10 10" aria-hidden="true" focusable="false" fill="currentColor"><path d="M5 1l4 6H1z"/></svg>+3.4%</span><span>vs 11 月</span></dd>
+      </div>
+      <div class="kpi">
+        <dt>客单价</dt>
+        <dd class="kpi-value">¥160.2</dd>
+        <dd class="kpi-sub"><span class="delta delta-up"><svg viewBox="0 0 10 10" aria-hidden="true" focusable="false" fill="currentColor"><path d="M5 1l4 6H1z"/></svg>+1.8%</span><span>vs 11 月</span></dd>
+      </div>
+      <div class="kpi">
+        <dt>90 天复购率</dt>
+        <dd class="kpi-value">41.2%</dd>
+        <dd class="kpi-sub"><span class="delta delta-up"><svg viewBox="0 0 10 10" aria-hidden="true" focusable="false" fill="currentColor"><path d="M5 1l4 6H1z"/></svg>+2.1pt</span><span>vs 11 月</span></dd>
+      </div>
+    </dl>
+  </section>
+
+  <section class="section" aria-labelledby="trendTitle">
+    <div class="section-head">
+      <h2 id="trendTitle">收入走势与渠道结构</h2>
+      <p>切换指标与时间范围查看趋势；图表数据与下方表格同源。</p>
+    </div>
+    <div class="analysis">
+      <article class="card" aria-labelledby="chartTitle">
+        <div class="card-head">
+          <div>
+            <h3 id="chartTitle">月度趋势</h3>
+            <p class="card-sub" id="chartSub">营业额 · 下半年（7–12 月）</p>
+          </div>
+          <div class="tabs no-print" role="group" aria-label="选择指标">
+            <button class="tab" type="button" data-metric="revenue" aria-pressed="true">营业额</button>
+            <button class="tab" type="button" data-metric="orders" aria-pressed="false">订单量</button>
+            <button class="tab" type="button" data-metric="aov" aria-pressed="false">客单价</button>
+          </div>
+        </div>
+        <div class="chart-wrap" id="chartMount" aria-live="polite"></div>
+        <ul class="chart-legend" aria-label="图例">
+          <li><span class="legend-swatch" aria-hidden="true"></span>当月</li>
+          <li><span class="legend-swatch is-latest" aria-hidden="true"></span>最新月份（12 月）</li>
+        </ul>
+        <p class="chart-note" id="chartNote">读法：柱高代表当月数值，12 月以锈红标出；悬停或聚焦柱子可查看具体数值。精确数字见下方「渠道与月度明细」。</p>
+        <p class="sr-only" id="chartSummary" aria-live="polite"></p>
+      </article>
+
+      <article class="card" aria-labelledby="mixTitle">
+        <div class="card-head">
+          <div>
+            <h3 id="mixTitle">渠道构成</h3>
+            <p class="card-sub">2026 年全年营业额占比</p>
+          </div>
+        </div>
+        <ul class="mix">
+          <li class="mix-item">
+            <div class="mix-top"><span class="mix-name"><span class="mix-dot" aria-hidden="true"></span>门店</span><span class="mix-value num">46% · ¥1,462,800</span></div>
+            <div class="mix-track" aria-hidden="true"><div class="mix-bar" style="width:46%"></div></div>
+          </li>
+          <li class="mix-item">
+            <div class="mix-top"><span class="mix-name"><span class="mix-dot" aria-hidden="true"></span>线上</span><span class="mix-value num">34% · ¥1,081,200</span></div>
+            <div class="mix-track" aria-hidden="true"><div class="mix-bar" style="width:34%"></div></div>
+          </li>
+          <li class="mix-item">
+            <div class="mix-top"><span class="mix-name"><span class="mix-dot" aria-hidden="true"></span>批发</span><span class="mix-value num">14% · ¥445,200</span></div>
+            <div class="mix-track" aria-hidden="true"><div class="mix-bar" style="width:14%"></div></div>
+          </li>
+          <li class="mix-item">
+            <div class="mix-top"><span class="mix-name"><span class="mix-dot" aria-hidden="true"></span>市集</span><span class="mix-value num">6% · ¥190,800</span></div>
+            <div class="mix-track" aria-hidden="true"><div class="mix-bar" style="width:6%"></div></div>
+          </li>
+        </ul>
+        <p class="mix-foot"><strong>一句话判断：</strong>线上增速最快（+18.6%），但门店仍贡献近一半营业额与最高的客单价（¥186.4）。不要为了追线上而削薄门店的体验投入。</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="tableTitle">
+    <div class="section-head">
+      <h2 id="tableTitle">渠道与月度明细</h2>
+      <p>表格与图表同源；筛选只影响渠道表。</p>
+    </div>
+    <article class="card table-card" aria-labelledby="tableTitle">
+      <div class="table-head">
+        <div>
+          <h3>渠道明细</h3>
+          <p class="card-sub" id="tableStatus" aria-live="polite">显示 4 个渠道 · 2026 年全年</p>
+        </div>
+        <div class="chips no-print" role="group" aria-label="按渠道筛选">
+          <button class="chip" type="button" data-filter="all" aria-pressed="true">全部</button>
+          <button class="chip" type="button" data-filter="store" aria-pressed="false">门店</button>
+          <button class="chip" type="button" data-filter="online" aria-pressed="false">线上</button>
+          <button class="chip" type="button" data-filter="wholesale" aria-pressed="false">批发</button>
+          <button class="chip" type="button" data-filter="market" aria-pressed="false">市集</button>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <caption class="sr-only">2026 年各渠道营业额、订单量、客单价、同比变化与营业额占比</caption>
+          <thead>
+            <tr>
+              <th scope="col">渠道</th>
+              <th scope="col">营业额（元）</th>
+              <th scope="col">订单量（单）</th>
+              <th scope="col">客单价（元）</th>
+              <th scope="col">同比</th>
+              <th scope="col">占比</th>
+            </tr>
+          </thead>
+          <tbody id="channelBody">
+            <tr data-channel="store">
+              <th scope="row">门店</th>
+              <td>1,462,800</td>
+              <td>7,848</td>
+              <td>186.4</td>
+              <td class="pos">+6.2%</td>
+              <td><span class="share-cell"><span class="share-bar" aria-hidden="true"><i style="width:46%"></i></span><span class="num">46%</span></span></td>
+            </tr>
+            <tr data-channel="online">
+              <th scope="row">线上</th>
+              <td>1,081,200</td>
+              <td>10,000</td>
+              <td>108.1</td>
+              <td class="pos">+18.6%</td>
+              <td><span class="share-cell"><span class="share-bar" aria-hidden="true"><i style="width:34%"></i></span><span class="num">34%</span></span></td>
+            </tr>
+            <tr data-channel="wholesale">
+              <th scope="row">批发</th>
+              <td>445,200</td>
+              <td>318</td>
+              <td>1,400.0</td>
+              <td>+3.1%</td>
+              <td><span class="share-cell"><span class="share-bar" aria-hidden="true"><i style="width:14%"></i></span><span class="num">14%</span></span></td>
+            </tr>
+            <tr data-channel="market">
+              <th scope="row">市集</th>
+              <td>190,800</td>
+              <td>2,681</td>
+              <td>71.2</td>
+              <td>−2.4%</td>
+              <td><span class="share-cell"><span class="share-bar" aria-hidden="true"><i style="width:6%"></i></span><span class="num">6%</span></span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="table-foot">
+        <span>合计：<strong>¥3,180,000</strong> · <strong>20,847 单</strong></span>
+        <span>口径：含税实收；批发按单次配送计 1 单。</span>
+      </div>
+    </article>
+
+    <article class="card table-card" style="margin-top:18px" aria-labelledby="monthTitle">
+      <div class="table-head">
+        <div>
+          <h3 id="monthTitle">月度明细</h3>
+          <p class="card-sub" id="monthStatus">2026 年 1–12 月 · 与上方图表同源</p>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <caption class="sr-only">2026 年各月营业额、订单量与客单价明细</caption>
+          <thead>
+            <tr>
+              <th scope="col">月份</th>
+              <th scope="col">营业额（元）</th>
+              <th scope="col">订单量（单）</th>
+              <th scope="col">客单价（元）</th>
+              <th scope="col">营业额环比</th>
+            </tr>
+          </thead>
+          <tbody id="monthBody"></tbody>
+        </table>
+      </div>
+      <div class="table-foot">
+        <span>数据说明：演示用示例数据，非真实经营数据；接入真实数据时请替换 DATA 并保留口径。</span>
+      </div>
+    </article>
+  </section>
+
+  <section class="section" aria-labelledby="notesTitle">
+    <div class="section-head">
+      <h2 id="notesTitle">下个月的三个关注点</h2>
+      <p>基于上表的判断，不是预测。</p>
+    </div>
+    <ul class="notes">
+      <li class="note is-watch">
+        <span class="note-tag">Watch · 需留意</span>
+        <p><strong>市集渠道连续两月下滑。</strong>客单价低、履约成本高，建议先砍掉 2 场低转化市集，把人力挪回门店周末杯测。</p>
+      </li>
+      <li class="note">
+        <span class="note-tag">Keep · 保持</span>
+        <p><strong>门店熟客的复购是客单价的压舱石。</strong>90 天复购率升至 41.2%，继续把新品首发放在门店，而不是先上线上。</p>
+      </li>
+      <li class="note is-idea">
+        <span class="note-tag">Try · 可尝试</span>
+        <p><strong>线上与门店的客单价差 78 元。</strong>把「挂耳 + 器具」的组合装作为线上主推，验证能否把线上客单价拉到 ¥120 以上。</p>
+      </li>
+    </ul>
+  </section>
+
+  <footer class="foot">
+    <p>KILN 烘焙工坊 · 2026 年度经营看板（演示模板）。所有数字均为示例数据，不代表任何真实经营结果；品牌与人物均为虚构。</p>
+    <p>单文件自包含 · 无外部库 · 手写 SVG 图表</p>
+  </footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ============================================================
+     数据层：所有数字只在这里定义一次；图表与月度表都从这里渲染。
+     接入真实数据：替换 months / revenue / orders；aov 自动由营业额/订单量计算。
+     ============================================================ */
+  var DATA = {
+    months: ["1 月", "2 月", "3 月", "4 月", "5 月", "6 月", "7 月", "8 月", "9 月", "10 月", "11 月", "12 月"],
+    revenue: [212000, 224500, 237800, 229800, 251000, 286400, 274000, 268500, 281000, 295000, 302000, 318000],
+    orders: [1480, 1520, 1610, 1550, 1690, 1842, 1795, 1760, 1810, 1885, 1920, 1985]
+  };
+  DATA.aov = DATA.revenue.map(function (value, index) {
+    return Math.round((value / DATA.orders[index]) * 10) / 10;
+  });
+
+  var METRICS = {
+    revenue: {
+      label: "营业额",
+      color: "#3d5a45",
+      latestColor: "#b24a22",
+      step: 50000,
+      format: function (value) { return "¥" + Math.round(value).toLocaleString("en-US"); },
+      axis: function (value) { return value === 0 ? "0" : "¥" + Math.round(value / 10000) + "万"; },
+      total: function (values) { return "合计 ¥" + values.reduce(function (a, b) { return a + b; }, 0).toLocaleString("en-US"); }
+    },
+    orders: {
+      label: "订单量",
+      color: "#3d5a45",
+      latestColor: "#b24a22",
+      step: 500,
+      format: function (value) { return value.toLocaleString("en-US") + " 单"; },
+      axis: function (value) { return String(value); },
+      total: function (values) { return "合计 " + values.reduce(function (a, b) { return a + b; }, 0).toLocaleString("en-US") + " 单"; }
+    },
+    aov: {
+      label: "客单价",
+      color: "#3d5a45",
+      latestColor: "#b24a22",
+      step: 20,
+      format: function (value) { return "¥" + value.toFixed(1); },
+      axis: function (value) { return value === 0 ? "0" : "¥" + Math.round(value); },
+      total: function (values) { return "均值 ¥" + (values.reduce(function (a, b) { return a + b; }, 0) / values.length).toFixed(1); }
+    }
+  };
+
+  var state = { metric: "revenue", months: 6 };
+
+  var periodSelect = document.getElementById("periodSelect");
+  var chartMount = document.getElementById("chartMount");
+  var chartSummary = document.getElementById("chartSummary");
+  var chartSub = document.getElementById("chartSub");
+  var chartNote = document.getElementById("chartNote");
+  var monthBody = document.getElementById("monthBody");
+  var monthStatus = document.getElementById("monthStatus");
+  var metricButtons = document.querySelectorAll("[data-metric]");
+
+  function escapeHtml(value) {
+    return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function niceMax(metric, values) {
+    var max = Math.max.apply(null, values);
+    var step = METRICS[metric].step;
+    return Math.ceil(max / step) * step;
+  }
+
+  function renderChart() {
+    if (!chartMount) return;
+    var metric = state.metric;
+    var config = METRICS[metric];
+    var count = state.months;
+    var months = DATA.months.slice(-count);
+    var values = DATA[metric].slice(-count);
+    var top = niceMax(metric, values);
+    var W = 720, H = 300, padL = 52, padR = 16, padT = 26, padB = 34;
+    var innerW = W - padL - padR;
+    var innerH = H - padT - padB;
+    var slot = innerW / values.length;
+    var barW = Math.max(10, Math.min(46, slot * 0.52));
+    var parts = [];
+    parts.push('<svg class="chart-svg" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + escapeHtml(config.label + "月度趋势：" + months[0] + "至" + months[months.length - 1] + "，共 " + values.length + " 个月") + '">');
+    parts.push("<title>" + escapeHtml(config.label + "月度趋势") + "</title>");
+    /* 横向网格 + 纵轴刻度（4 等分） */
+    for (var g = 0; g <= 4; g += 1) {
+      var gy = padT + innerH - (innerH * g / 4);
+      parts.push('<line class="grid-line" x1="' + padL + '" y1="' + gy.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + gy.toFixed(1) + '"/>');
+      parts.push('<text class="axis-label" x="' + (padL - 8) + '" y="' + (gy + 4).toFixed(1) + '" text-anchor="end">' + escapeHtml(config.axis(top * g / 4)) + "</text>");
+    }
+    /* 柱子 */
+    for (var i = 0; i < values.length; i += 1) {
+      var value = values[i];
+      var x = padL + slot * i + (slot - barW) / 2;
+      var barH = (value / top) * innerH;
+      var y = padT + innerH - barH;
+      var isLatest = i === values.length - 1;
+      var fill = isLatest ? config.latestColor : config.color;
+      parts.push('<rect class="bar" x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + Math.max(1, barH).toFixed(1) + '" rx="3" fill="' + fill + '"><title>' + escapeHtml(months[i] + " · " + config.format(value)) + "</title></rect>");
+      /* 6 个月内每根柱都标数值；12 个月只标最新值，避免拥挤 */
+      if (values.length <= 6 || isLatest) {
+        parts.push('<text class="value-label" x="' + (x + barW / 2).toFixed(1) + '" y="' + (y - 7).toFixed(1) + '" text-anchor="middle">' + escapeHtml(config.format(value)) + "</text>");
+      }
+      parts.push('<text class="month-label" x="' + (x + barW / 2).toFixed(1) + '" y="' + (H - 10) + '" text-anchor="middle">' + escapeHtml(months[i]) + "</text>");
+    }
+    parts.push("</svg>");
+    chartMount.innerHTML = parts.join("");
+    if (chartSub) chartSub.textContent = config.label + " · " + (count === 6 ? "下半年（7–12 月）" : "全年（1–12 月）");
+    if (chartNote) chartNote.textContent = "读法：" + config.label + "柱高代表当月数值，12 月以锈红标出；" + (count === 6 ? "每根柱顶标出数值。" : "12 个月时仅在最新柱顶标数值，其余悬停或聚焦查看。") + "精确数字见下方「渠道与月度明细」；" + config.total(values) + "。";
+    if (chartSummary) chartSummary.textContent = config.label + "趋势已更新：" + months[0] + "至" + months[months.length - 1] + "，" + config.total(values) + "。";
+  }
+
+  function renderMonthTable() {
+    if (!monthBody) return;
+    var rows = [];
+    for (var i = 0; i < DATA.months.length; i += 1) {
+      var revenue = DATA.revenue[i];
+      var orders = DATA.orders[i];
+      var aov = DATA.aov[i];
+      var mom = i === 0 ? null : ((revenue - DATA.revenue[i - 1]) / DATA.revenue[i - 1]) * 100;
+      var momText = mom === null ? "—" : (mom >= 0 ? "▲ +" : "▼ ") + mom.toFixed(1) + "%";
+      var momClass = mom === null ? "" : (mom >= 0 ? "pos" : "");
+      rows.push(
+        '<tr><th scope="row">' + escapeHtml(DATA.months[i]) + "</th>" +
+        '<td class="num">' + revenue.toLocaleString("en-US") + "</td>" +
+        '<td class="num">' + orders.toLocaleString("en-US") + "</td>" +
+        '<td class="num">' + aov.toFixed(1) + "</td>" +
+        '<td class="num ' + momClass + '">' + momText + "</td></tr>"
+      );
+    }
+    monthBody.innerHTML = rows.join("");
+    if (monthStatus) monthStatus.textContent = "2026 年 1–12 月 · 与上方图表同源 · 共 " + DATA.months.length + " 个月";
+  }
+
+  /* ---------- 指标切换 ---------- */
+  Array.prototype.forEach.call(metricButtons, function (button) {
+    button.addEventListener("click", function () {
+      var metric = button.getAttribute("data-metric");
+      if (!METRICS[metric]) return;
+      state.metric = metric;
+      Array.prototype.forEach.call(metricButtons, function (other) {
+        other.setAttribute("aria-pressed", other === button ? "true" : "false");
+      });
+      renderChart();
+    });
+  });
+
+  /* ---------- 时间范围 ---------- */
+  if (periodSelect) {
+    periodSelect.addEventListener("change", function () {
+      var count = Number(periodSelect.value);
+      state.months = count === 12 ? 12 : 6;
+      renderChart();
+    });
+  }
+
+  /* ---------- 渠道筛选 ---------- */
+  var filterButtons = document.querySelectorAll("[data-filter]");
+  var channelRows = document.querySelectorAll("#channelBody tr[data-channel]");
+  var tableStatus = document.getElementById("tableStatus");
+  var FILTER_LABELS = { all: "全部渠道", store: "门店", online: "线上", wholesale: "批发", market: "市集" };
+  Array.prototype.forEach.call(filterButtons, function (button) {
+    button.addEventListener("click", function () {
+      var filter = button.getAttribute("data-filter");
+      var shown = 0;
+      Array.prototype.forEach.call(channelRows, function (row) {
+        var show = filter === "all" || row.getAttribute("data-channel") === filter;
+        row.hidden = !show;
+        if (show) shown += 1;
+      });
+      Array.prototype.forEach.call(filterButtons, function (other) {
+        other.setAttribute("aria-pressed", other === button ? "true" : "false");
+      });
+      if (tableStatus) tableStatus.textContent = "显示 " + shown + " 个渠道 · " + (FILTER_LABELS[filter] || filter) + " · 2026 年全年";
+    });
+  });
+
+  /* ---------- 打印 / 存 PDF ---------- */
+  var printBtn = document.getElementById("printBtn");
+  if (printBtn) {
+    printBtn.addEventListener("click", function () { window.print(); });
+  }
+
+  /* ---------- 首次渲染 ---------- */
+  renderChart();
+  renderMonthTable();
+})();
+</script>
+</body>
+</html>
