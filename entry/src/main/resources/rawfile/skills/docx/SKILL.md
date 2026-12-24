@@ -81,13 +81,14 @@ doc.build("doc/report.docx", preview_dir="doc/preview")
 - **反模板味**：不用默认 Word 蓝色标题+普通表格；不做“每节一张相同卡片”；不用 emoji 当图标/项目符号；不堆装饰横线；封面不要只有居中标题+日期；表格不要灰底黑框一刀切；每个文体选择适合它的设计语言（见 typography-and-layout.md / playbooks.md）。
 - **内容卫生**：不编造数据/引用/案例；示例/示意/预测明确标注；数字单位/期间/口径一致；“待补充/TODO/xxx/lorem”等占位在最终稿为零；目录与标题、图表编号与题注对应；用户指定事项逐条核对。
 - **字体与兼容性**：word 只写字体名，不内嵌；中文字体用目标平台常见名（宋体/黑体/微软雅黑/思源宋体/思源黑体等），交付时说明字体替换可能；预览用设备可用字体近似渲染。
+- **按需扩宽而不丢默认效果**：`Doc` 支持正文 `line_spacing` / `space_after_pt` / `first_indent_chars`、`h1_page_break` 默认值、白标 `brand`（`""` 清除引擎署名与文档属性痕迹）、封面 7 种骨架（`editorial` / `dark` / `minimal` / `report` / `photo` / `centered` / `poster`）与 `art` 装饰开关/母题、表格 `accent` / `border_color` / `row_fill` / `alt_fill` / `text_color` / `padding` / `line_spacing`、`even_odd_headers` 奇偶页眉页脚、`watermark()` 文字水印。不传新参数时保持原有效果；默认值不满意时优先调参数，不要删掉原有效果。
 
 ## 4. 关于目录、域与预览
 
 - `toc()` 写入真实 TOC 域并设置打开时更新域；在 Word/WPS 打开时可能需要“更新目录”确认；**不要宣称目录页码已在设备上更新**。交付说明提醒用户更新域；若用户要无域静态目录，可传 static=True（由实现按标题生成，页码精度受限）。
 - 页眉页脚/页码用真实域（PAGE/NUMPAGES）；封面不显示页眉页脚（titlePg/独立节）；正文页码从 1 重新开始。
 - 预览是从 Doc IR 用 Pillow 做的**近似分页渲染**，用于看构图、层级、表格/图片/颜色与断行风险；真实 Word/WPS 的字体度量与分页可能略有不同。交付时必须说明“已做结构与近似预览校验，最终以 Word/WPS 打开为准”，若真实打开过再写实测。
-- 范围边界：不内嵌字体；不生成真实 Word 批注/修订/宏/内容控件；外部复杂 docx 的保真编辑不在本 API 内；旧 `write_docx/read_docx/edit_docx` 仅用于旧 Doc JSON/简单文档，正式交付用 guncat_office。遇必须用旧编辑器的场景，说明会丢失版式或改走“读内容→重建”的方案。
+- 范围边界：不内嵌字体；不生成真实 Word 批注/修订/宏/内容控件；不提供原生脚注/尾注、多栏与按节横向、外部复杂 docx 的保真编辑；旧 `write_docx/read_docx/edit_docx` 仅用于旧 Doc JSON/简单文档，正式交付用 guncat_office。遇必须用旧编辑器的场景，说明会丢失版式或改走“读内容→重建”的方案。
 
 ## 5. 构建后验收
 

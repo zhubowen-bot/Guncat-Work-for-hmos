@@ -607,12 +607,15 @@ def stats_style(theme, accent=None):
     }
 
 
-def table_style(theme, variant="grid", header_fill=None, header_color=None, zebra=False):
+def table_style(theme, variant="grid", header_fill=None, header_color=None, zebra=False,
+                accent=None, border_color=None, row_fill=None, alt_fill=None, text_color=None):
     dark = is_dark_theme(theme)
     bg = theme.c("bg")
     surface = theme.c("surface")
     line = theme.c("line")
     ink = theme.c("ink")
+    accent_col = resolve_tone(theme, accent) if accent else theme.c("accent")
+    accent_given = accent is not None and str(accent) != ""
     variant = (variant or "grid").lower()
     if variant in ("three-line", "threeline", "three_line", "academic"):
         variant = "three-line"
@@ -631,10 +634,11 @@ def table_style(theme, variant="grid", header_fill=None, header_color=None, zebr
         "row_bg": None, "alt_bg": None,
         "line": line, "outer": line, "header_bottom": None,
         "top": None, "bottom": None, "inside_h": None, "inside_v": None,
-        "first_col_bold": False,
+        "first_col_bold": False, "text": ink,
     }
     if variant == "three-line":
-        st.update({"header_fg": ink, "top": ink, "bottom": ink, "header_bottom": ink,
+        accent_rule = accent_col if accent_given else ink
+        st.update({"header_fg": ink, "top": accent_rule, "bottom": accent_rule, "header_bottom": accent_rule,
                    "inside_h": None, "inside_v": None, "line": core.mix(bg, ink, 0.2)})
     elif variant == "lines":
         st.update({"header_bg": core.mix(bg, ink, 0.07 if not dark else 0.12), "header_fg": ink,
@@ -644,26 +648,60 @@ def table_style(theme, variant="grid", header_fill=None, header_color=None, zebr
         if zebra:
             st["alt_bg"] = core.mix(bg, ink, 0.035 if not dark else 0.06)
     elif variant == "minimal":
-        st.update({"header_fg": ink, "header_bottom": theme.c("accent"),
+        st.update({"header_fg": ink, "header_bottom": accent_col,
                    "inside_h": core.mix(bg, line, 0.7), "outside_v": None, "outer": None, "top": None, "bottom": None})
         if zebra:
             st["alt_bg"] = core.mix(bg, ink, 0.035 if not dark else 0.06)
     elif variant == "striped":
-        hf = header_fill or theme.c("accent")
+        hf = header_fill or accent_col
         st.update({"header_bg": hexc(hf), "header_fg": header_color or core.readable_on(hf, theme.c("dark"), "FFFFFF"),
                    "alt_bg": core.mix(surface, ink, 0.045 if not dark else 0.07),
                    "row_bg": None, "line": core.mix(bg, line, 0.85),
                    "inside_h": core.mix(bg, line, 0.9), "outer": None, "top": None, "bottom": None})
     else:  # grid —— 现代咨询表格：实色表头 + 细横线 + 可选斑马纹
-        hf = header_fill or theme.c("accent")
+        hf = header_fill or accent_col
         st.update({"header_bg": hexc(hf), "header_fg": header_color or core.readable_on(hf, theme.c("dark"), "FFFFFF"),
                    "line": core.mix(bg, line, 0.9), "outer": None, "top": None, "bottom": None,
                    "inside_h": core.mix(bg, line, 0.92)})
         if zebra:
             st["alt_bg"] = core.mix(surface, ink, 0.04 if not dark else 0.065)
             st["alt_bg"] = core.mix(bg, ink, 0.045 if not dark else 0.065)
+    # 可选覆盖项：默认都不生效，保持既有主题派生视觉不变
+    if border_color is not None and str(border_color) != "":
+        bc = resolve_tone(theme, border_color)
+        for key in ("line", "outer", "top", "bottom", "inside_h", "inside_v", "header_bottom"):
+            if st.get(key) is not None:
+                st[key] = bc
+    if row_fill is not None and str(row_fill) != "":
+        st["row_bg"] = resolve_tone(theme, row_fill)
+    if alt_fill is not None and str(alt_fill) != "":
+        st["alt_bg"] = resolve_tone(theme, alt_fill)
+    if text_color is not None and str(text_color) != "":
+        tc = resolve_tone(theme, text_color)
+        st["text"] = tc
+        if header_color is None or str(header_color) == "":
+            st["header_fg"] = tc
     st["row_bg"] = st.get("row_bg") or None
     return st
+
+
+def table_padding(spec):
+    """表格单元格内边距 (pad_x, pad_y, pad_hy) cm；默认值保持既有版式。"""
+    pad = spec.get("padding") if isinstance(spec, dict) else None
+    pad_x, pad_y, pad_hy = 0.20, 0.17, 0.20
+    if isinstance(pad, dict):
+        vx = pad.get("x", pad.get("left", None))
+        vy = pad.get("y", pad.get("top", None))
+        vh = pad.get("header_y", None)
+        pad_x = pad_x if vx is None else float(vx)
+        pad_y = pad_y if vy is None else float(vy)
+        pad_hy = pad_y if vh is None else float(vh)
+    elif isinstance(pad, (int, float)):
+        pad_x = pad_y = pad_hy = float(pad)
+    elif isinstance(pad, (list, tuple)) and len(pad) >= 2:
+        pad_x, pad_y = float(pad[0]), float(pad[1])
+        pad_hy = pad_y
+    return pad_x, pad_y, pad_hy
 
 
 def timeline_style(theme):
@@ -869,6 +907,8 @@ def render_page_image(ops, cfg, theme, fb, page_no, total_pages):
     W = int(round(cfg["page_w_cm"] * PX_PER_CM))
     H = int(round(cfg["page_h_cm"] * PX_PER_CM))
     img = Image.new("RGB", (W, H), rgb_tuple(page_background(theme)))
+    if page_no is not None:
+        _draw_watermark(img, cfg, theme, fb)
     draw = ImageDraw.Draw(img, "RGBA")
     for op in ops:
         kind = op.get("op")
@@ -924,6 +964,30 @@ def render_page_image(ops, cfg, theme, fb, page_no, total_pages):
     return img
 
 
+def _draw_watermark(img, cfg, theme, fb):
+    """在正文页叠加预览水印（与 Word 页眉 VML 水印使用同一组参数）。"""
+    wm = cfg.get("watermark")
+    if not wm or not str(wm.get("text") or "").strip():
+        return
+    from PIL import Image, ImageDraw
+    text = str(wm.get("text"))
+    size_px = max(8.0, px_pt(float(wm.get("size") or 60)))
+    font, _ = fb.font_for("display", size_px, True, False, True)
+    color = core.normalize_color(wm.get("color") or theme.c("muted"))
+    r, g, b = rgb_tuple(color)
+    alpha = int(round(255 * max(0.0, min(1.0, float(wm.get("opacity", 0.08))))))
+    probe = ImageDraw.Draw(Image.new("RGBA", (4, 4), (0, 0, 0, 0)))
+    bbox = probe.textbbox((0, 0), text, font=font)
+    tw, th = max(1, bbox[2] - bbox[0]), max(1, bbox[3] - bbox[1])
+    pad = int(size_px * 0.6)
+    layer = Image.new("RGBA", (tw + 2 * pad, th + 2 * pad), (0, 0, 0, 0))
+    ImageDraw.Draw(layer).text((pad - bbox[0], pad - bbox[1]), text, font=font, fill=(r, g, b, alpha))
+    angle = float(wm.get("angle") if wm.get("angle") is not None else -45)
+    layer = layer.rotate(-angle, expand=True, resample=Image.BICUBIC)
+    cx, cy = img.width // 2, img.height // 2
+    img.paste(layer, (cx - layer.width // 2, cy - layer.height // 2), layer)
+
+
 def draw_chrome(img, draw, cfg, theme, fb, page_no, total_pages):
     """页眉（标题 + 右侧品牌）与页脚（文档名 · AI生成 + 第 X 页 / 共 Y 页）。"""
     W = int(round(cfg["page_w_cm"] * PX_PER_CM))
@@ -939,10 +1003,11 @@ def draw_chrome(img, draw, cfg, theme, fb, page_no, total_pages):
     # header
     top = px_cm(cfg.get("header_top_cm", 0.95))
     draw.rectangle((x0, top + px_cm(0.045), x0 + px_pt(2.4), top + px_cm(0.40)), fill=hx(accent))
-    htext = cfg.get("header_left") or ""
+    use_even = bool(cfg.get("even_odd_headers")) and (page_no % 2 == 0)
+    htext = (cfg.get("even_header_left") if use_even else cfg.get("header_left")) or ""
     if htext:
         draw_simple_text(draw, fb, htext, x0 + px_cm(0.24), top, "body", size_px, ink_muted, bold=False, line_h=lh)
-    hright = cfg.get("header_right") or ""
+    hright = (cfg.get("even_header_right") if use_even else cfg.get("header_right")) or ""
     if hright:
         draw_simple_text(draw, fb, hright, x1, top, "body", size_px, faint, bold=False, anchor="right", line_h=lh)
     line_y = px_cm(cfg.get("header_line_cm", 1.568))
@@ -952,7 +1017,7 @@ def draw_chrome(img, draw, cfg, theme, fb, page_no, total_pages):
     fline_y = fy - px_cm(0.141)
     draw.line((x0, fline_y, x1, fline_y), fill=hx(line_col), width=max(1, int(round(px_pt(0.6)))))
     draw.rectangle((x0, fy + px_cm(0.045), x0 + px_pt(2.4), fy + px_cm(0.40)), fill=hx(accent))
-    fleft = cfg.get("footer_left") or ""
+    fleft = (cfg.get("even_footer_left") if use_even else cfg.get("footer_left")) or ""
     if fleft:
         draw_simple_text(draw, fb, fleft, x0 + px_cm(0.24), fy, "body", size_px, ink_muted, bold=False, line_h=lh)
     fright = "第 %d 页 / 共 %d 页" % (page_no, total_pages)
@@ -1605,7 +1670,7 @@ def _mk_cover_text(fb, text, role, size_pt, bold, color, x, y, w, align="left", 
     }
 
 
-def _norm_meta(meta, author=""):
+def _norm_meta(meta, author="", brand="Guncat Office Studio"):
     items = []
     if isinstance(meta, dict):
         seq = list(meta.items())
@@ -1631,14 +1696,16 @@ def _norm_meta(meta, author=""):
         items.append((label, value))
     if not items and author:
         items = [("作者", str(author))]
-    if not items:
-        items = [("出品", "Guncat Office Studio")]
+    if not items and brand:
+        items = [("出品", str(brand))]
     return items
 
 
 def _place_meta(fb, meta, x, bottom_y, total_w, pal, cols=1, label_size=7.5, value_size=9.4,
-                row_gap=0.27, col_gap=0.8, label_tracking=0.9, value_color=None):
+                row_gap=0.27, col_gap=0.8, label_tracking=0.9, value_color=None, align="left"):
     n = len(meta)
+    if n == 0:
+        return [], bottom_y
     cols = max(1, min(int(cols or 1), n))
     rows = int(math.ceil(n / float(cols)))
     cell_w = (total_w - (cols - 1) * col_gap) / cols
@@ -1651,11 +1718,11 @@ def _place_meta(fb, meta, x, bottom_y, total_w, pal, cols=1, label_size=7.5, val
         th = 0.0
         if label:
             lab = _mk_cover_text(fb, label, "body", label_size, True, pal["meta_label"], cx, 0, cell_w,
-                                 spacing=1.2, tracking=label_tracking, tag="meta_label")
+                                 spacing=1.2, tracking=label_tracking, tag="meta_label", align=align)
             elems.append(lab)
             th += lab["h"] + 0.07
         val = _mk_cover_text(fb, value, "body", value_size, False, value_color or pal["meta_val"], cx, 0, cell_w,
-                             spacing=1.42, tag="meta_value")
+                             spacing=1.42, tag="meta_value", align=align)
         elems.append(val)
         th += val["h"]
         row_heights[r] = max(row_heights[r], th)
@@ -1685,9 +1752,9 @@ def _place_meta(fb, meta, x, bottom_y, total_w, pal, cols=1, label_size=7.5, val
     return out, y
 
 
-def _brand(fb, x, y, color):
-    return _mk_cover_text(fb, "GUNCAT OFFICE STUDIO", "body", 7.0, True, color, x, y, 9.5,
-                          spacing=1.2, tracking=1.7, tag="brand")
+def _brand(fb, x, y, color, text="GUNCAT OFFICE STUDIO", align="left", width=9.5):
+    return _mk_cover_text(fb, text, "body", 7.0, True, color, x, y, width,
+                          spacing=1.2, tracking=1.7, tag="brand", align=align)
 
 
 def _hex_rgba(c, a):
@@ -1752,6 +1819,76 @@ def _dot_grid(layer, x0, y0, x1, y1, step_cm, dot_cm, color, alpha):
         y += step_cm * PX_PER_CM
 
 
+COVER_MOTIFS = ("rings", "waves", "dots", "grid", "diagonal")
+
+
+def _draw_motif(layer, motif, theme, pal, W, H, region=None):
+    """在封面局部区域绘制可选的装饰母题；只画装饰，不参与文字与版式线。"""
+    from PIL import Image, ImageDraw
+    if motif in (None, "", "none", "off", "clean", "false", False):
+        return
+    accent, accent2, accent3 = pal["accent"], pal["accent2"], pal["accent3"]
+    if region is None:
+        region = (W * 0.52, H * 0.02, W - 0.35, H * 0.94)
+    x0, y0, x1, y1 = [float(v) for v in region]
+    if x1 <= x0 or y1 <= y0:
+        return
+    px0, py0, px1, py1 = _px(x0), _px(y0), _px(x1), _px(y1)
+    d = ImageDraw.Draw(layer)
+    if motif == "rings":
+        cx, cy = px1 - _px(min(2.4, (x1 - x0) * 0.30)), py0 + _px(min(2.2, (y1 - y0) * 0.17))
+        _soft_glow(layer, cx, cy, _px(2.8), _px(2.8), accent3, 0.26, _px(1.3))
+        for rr, col, wcm, al in ((1.6, accent, 0.03, 0.42), (2.35, accent2, 0.022, 0.30), (3.15, accent, 0.018, 0.18)):
+            _ring(layer, cx, cy, _px(rr), col, wcm, al)
+        _dot_grid(layer, _px(x0 + 0.5), _px(y1 - 2.4), px1 - _px(0.35), py1 - _px(0.4), 0.34, 0.038, accent, 0.36)
+    elif motif == "waves":
+        n = max(5, int((y1 - y0) / 1.15))
+        for k in range(n):
+            base_y = py0 + (py1 - py0) * (k + 0.5) / n
+            pts = []
+            steps = 64
+            amp = _px(0.32 + 0.05 * (k % 3))
+            for i in range(steps + 1):
+                t = i / float(steps)
+                xx = px0 + (px1 - px0) * t
+                yy = base_y + math.sin(t * math.pi * (1.5 + 0.22 * k) + k * 0.7) * amp
+                pts.append((xx, yy))
+            col = (accent, accent2, accent3)[k % 3]
+            d.line(pts, fill=_hex_rgba(col, 0.16 + 0.05 * (k % 3)), width=max(2, int(round(_px(0.045)))))
+        _soft_glow(layer, _px((x0 + x1) * 0.62), _px((y0 + y1) * 0.28), _px(2.6), _px(2.2), accent3, 0.18, _px(1.4))
+    elif motif == "dots":
+        _dot_grid(layer, px0, py0, px1, py1, 0.42, 0.055, accent, 0.32)
+        _dot_grid(layer, px0 + _px(0.21), py0 + _px(0.21), px1, py1, 0.84, 0.035, accent2, 0.26)
+    elif motif == "grid":
+        step = _px(0.95)
+        xx = px0
+        while xx <= px1 + 0.5:
+            d.line((xx, py0, xx, py1), fill=_hex_rgba(accent2, 0.14), width=1)
+            xx += step
+        yy = py0
+        while yy <= py1 + 0.5:
+            d.line((px0, yy, px1, yy), fill=_hex_rgba(accent2, 0.14), width=1)
+            yy += step
+        d.rectangle((px0, py0, px0 + _px(1.25), py0 + _px(1.25)), outline=_hex_rgba(accent, 0.45), width=max(2, int(round(_px(0.03)))))
+    elif motif == "diagonal":
+        ov = Image.new("RGBA", layer.size, (0, 0, 0, 0))
+        od = ImageDraw.Draw(ov)
+        width, height = px1 - px0, py1 - py0
+        step = _px(1.15)
+        off = -width
+        idx = 0
+        while off <= width + height:
+            od.line((px0 + off, py1, px0 + off + width, py0),
+                    fill=_hex_rgba(accent if idx % 2 == 0 else accent2, 0.20),
+                    width=max(2, int(round(_px(0.05)))))
+            off += step
+            idx += 1
+        mask = Image.new("L", layer.size, 0)
+        ImageDraw.Draw(mask).rectangle((px0, py0, px1, py1), fill=255)
+        ov = Image.composite(ov, Image.new("RGBA", layer.size, (0, 0, 0, 0)), mask)
+        layer.alpha_composite(ov)
+
+
 def _cover_photo(src, dst, tw, th, mode, pal, radius_px=0):
     """封面照片预处理：cover 裁剪 + 按风格调色 / 圆角。"""
     from PIL import Image, ImageOps, ImageEnhance, ImageDraw, ImageFilter
@@ -1799,12 +1936,12 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
     W, H = float(page_w_cm), float(page_h_cm)
     Wpx, Hpx = int(round(W * PX_PER_CM)), int(round(H * PX_PER_CM))
 
-    raw_style = str((cover or {}).get("style") or "editorial").strip().lower()
+    raw_style = str((cover or {}).get("style") or getattr(theme, "cover_style", None) or "editorial").strip().lower()
     alias = {"image": "photo", "cinematic": "photo", "full": "photo", "fullbleed": "photo", "night": "dark",
              "magazine": "editorial", "classic": "editorial", "clean": "minimal", "light": "minimal",
              "consulting": "report", "corporate": "report", "business": "report"}
     style = alias.get(raw_style, raw_style)
-    if style not in ("editorial", "dark", "minimal", "report", "photo"):
+    if style not in ("editorial", "dark", "minimal", "report", "photo", "centered", "poster"):
         warnings.append("未知封面样式 %r，已回退为 editorial" % raw_style)
         style = "editorial"
     pal = cover_palette(theme, style, cover.get("accent"))
@@ -1812,7 +1949,35 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
     title = cover.get("title") or cfg.get("title") or "文档标题"
     subtitle = cover.get("subtitle") if cover.get("subtitle") is not None else (cfg.get("subtitle") or "")
     kicker = cover.get("kicker") or ""
-    meta = _norm_meta(cover.get("meta"), cfg.get("author") or "")
+    # 封面品牌署名：None=沿用文档/引擎默认；""/False=隐藏
+    brand_raw = cover.get("brand", None)
+    if brand_raw is None:
+        brand_raw = cfg.get("cover_brand", cfg.get("brand", "GUNCAT OFFICE STUDIO"))
+    brand_text = "" if brand_raw is False else str(brand_raw or "").strip()
+    meta = _norm_meta(cover.get("meta"), cfg.get("author") or "", cfg.get("brand_doc", "Guncat Office Studio"))
+    title_size_opt = cover.get("title_size")
+    subtitle_size_opt = cover.get("subtitle_size")
+    kicker_size_opt = cover.get("kicker_size")
+    meta_cols_opt = cover.get("meta_columns")
+    # 装饰母题：True/None=既有默认；False/"none"=纯版式无装饰；或 rings/waves/dots/grid/diagonal
+    art_opt = cover.get("art", None)
+    if art_opt is None:
+        art_opt = getattr(theme, "art", True)
+    if isinstance(art_opt, str):
+        a_low = art_opt.strip().lower()
+        if a_low in ("", "none", "off", "clean", "false", "no", "0"):
+            decor_enabled, motif_opt = False, "none"
+        elif a_low in ("true", "on", "full", "auto", "yes", "1"):
+            decor_enabled, motif_opt = True, None
+        elif a_low in COVER_MOTIFS:
+            decor_enabled, motif_opt = True, a_low
+        else:
+            warnings.append("未知封面装饰母题 %r，已回退为默认" % art_opt)
+            decor_enabled, motif_opt = True, None
+    else:
+        decor_enabled, motif_opt = bool(art_opt), None
+    if not decor_enabled:
+        motif_opt = "none"
     image = cover.get("image")
     has_image = bool(image and Path(str(image)).is_file())
     if image and not has_image:
@@ -1827,6 +1992,10 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
     def art_path(name):
         return str(out_dir / name)
 
+    def add_brand(x, y, color, align="left", width=9.5):
+        if brand_text:
+            add_texts([_brand(fb, x, y, color, text=brand_text, align=align, width=width)])
+
     if style == "dark" or style == "photo" or (style == "photo" and not has_image):
         if style == "photo" and not has_image:
             warnings.append("photo 封面样式需要 image，未提供时回退为 dark 艺术背景")
@@ -1837,16 +2006,16 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         M = 2.15
         tw = W - 2 * M
         meta_els, meta_top = _place_meta(fb, meta, M, H - 2.0, tw, {"meta_label": accent_text, "meta_val": pal["meta_val"]},
-                                         cols=2 if len(meta) > 3 else 1, label_size=7.5, value_size=9.5,
+                                         cols=int(meta_cols_opt or (2 if len(meta) > 3 else 1)), label_size=7.5, value_size=9.5,
                                          row_gap=0.27, col_gap=0.9)
         rule_y = meta_top - 0.62
-        kicker_el = _mk_cover_text(fb, kicker, "body", 8.6, True, accent_text, M, 0, tw, spacing=1.2, tracking=1.5, tag="kicker") if kicker else None
+        kicker_el = _mk_cover_text(fb, kicker, "body", float(kicker_size_opt or 8.6), True, accent_text, M, 0, tw, spacing=1.2, tracking=1.5, tag="kicker") if kicker else None
         kicker_h = (kicker_el["h"] + 0.46) if kicker_el else 0.0
-        sub_el = _mk_cover_text(fb, subtitle, "body", 14.0, False, sub_col, M, 0, tw * 0.84, spacing=1.58, tag="subtitle") if subtitle else None
+        sub_el = _mk_cover_text(fb, subtitle, "body", float(subtitle_size_opt or 14.0), False, sub_col, M, 0, tw * 0.84, spacing=1.58, tag="subtitle") if subtitle else None
         sub_h = (sub_el["h"] + 0.62) if sub_el else 0.0
         title_el = None
         chosen = None
-        for size in (42, 40, 38, 36, 34, 32, 30, 28, 26, 24):
+        for size in ((float(title_size_opt),) if title_size_opt else (42, 40, 38, 36, 34, 32, 30, 28, 26, 24)):
             te = _mk_cover_text(fb, title, "display", size, True, light, M, 0, tw * 0.94, spacing=1.2, tag="title")
             block_h = kicker_h + te["h"] + 0.45 + sub_h
             if block_h <= (rule_y - 0.85) - 2.6:
@@ -1870,12 +2039,12 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
             add_texts([sub_el])
             y += sub_el["h"]
         add_texts(meta_els)
-        brand = _brand(fb, M, H - 1.08, core.mix(light, base, 0.52))
-        add_texts([brand])
+        add_brand(M, H - 1.08, core.mix(light, base, 0.52))
         info = {"M": M, "tw": tw, "top_bar_y": top_bar_y, "kicker_y": kicker_el["y"] if kicker_el else y,
                 "short_rule_y": short_rule_y, "meta_rule_y": rule_y, "rule_x1": W - M, "accent_text": accent_text,
                 "light": light}
-        art = _make_art_dark(theme, pal, W, H, Wpx, Hpx, info, has_image, art_path("cover-art.png"))
+        art = _make_art_dark(theme, pal, W, H, Wpx, Hpx, info, has_image, art_path("cover-art.png"),
+                             decor=decor_enabled, motif=motif_opt)
         if has_image:
             photo = _cover_photo(image, art_path("cover-photo.png"), Wpx, Hpx, "photo", pal)
             images = [{"path": photo, "x": 0.0, "y": 0.0, "w": W, "h": H, "tag": "cover_photo"},
@@ -1895,7 +2064,7 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         else:
             band_left = W
             tx, tw = 2.05, W - 2.05 - 2.3
-        kicker_el = _mk_cover_text(fb, kicker, "body", 8.6, True, core.mix(band_ink, accent, 0.12), tx, 0, tw, spacing=1.2, tracking=1.5, tag="kicker") if kicker else None
+        kicker_el = _mk_cover_text(fb, kicker, "body", float(kicker_size_opt or 8.6), True, core.mix(band_ink, accent, 0.12), tx, 0, tw, spacing=1.2, tracking=1.5, tag="kicker") if kicker else None
         y = 1.95
         if kicker_el:
             kicker_el["y"] = y
@@ -1904,7 +2073,8 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         title_y = y
         title_el = None
         start_size = 36 if not has_image else 32
-        for size in range(start_size, 17, -2):
+        title_sizes = [float(title_size_opt)] if title_size_opt else list(range(start_size, 17, -2))
+        for size in title_sizes:
             te = _mk_cover_text(fb, title, "display", size, True, band_ink, tx, 0, tw, spacing=1.2, tag="title")
             if title_y + te["h"] <= band_h - 1.55:
                 title_el = te
@@ -1915,7 +2085,7 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         y = title_y + title_el["h"] + 0.36
         short_rule_y = y
         y += 0.28
-        sub_el = _mk_cover_text(fb, subtitle, "body", 13.2 if not has_image else 12.0, False, sub_col, tx, 0, tw * 0.92, spacing=1.55, tag="subtitle") if subtitle else None
+        sub_el = _mk_cover_text(fb, subtitle, "body", float(subtitle_size_opt or (13.2 if not has_image else 12.0)), False, sub_col, tx, 0, tw * 0.92, spacing=1.55, tag="subtitle") if subtitle else None
         if sub_el:
             sub_el["y"] = y
             add_texts([sub_el])
@@ -1926,7 +2096,7 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         meta_x, meta_w = 2.05, W - 4.1
         meta_top_target = band_h + 1.15
         meta_els, meta_top = _place_meta(fb, meta, meta_x, 0, meta_w, {"meta_label": pal["meta_label"], "meta_val": pal["meta_val"]},
-                                         cols=2 if len(meta) > 2 else 1, label_size=7.6, value_size=10.0,
+                                         cols=int(meta_cols_opt or (2 if len(meta) > 2 else 1)), label_size=7.6, value_size=10.0,
                                          row_gap=0.34, col_gap=1.1)
         # 将元信息从底部对齐改为从纸面顶部开始
         shift = meta_top_target - meta_top
@@ -1934,11 +2104,12 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
             el["y"] += shift
         meta_top = meta_top_target
         add_texts(meta_els)
-        add_texts([_brand(fb, meta_x, H - 1.08, core.mix(pal["muted"], pal["bg"], 0.28))])
+        add_brand(meta_x, H - 1.08, core.mix(pal["muted"], pal["bg"], 0.28))
         info = {"M": tx, "tw": tw, "band_h": band_h, "band_left": band_left, "short_rule_y": short_rule_y,
                 "title_y": title_y, "title_bottom": title_y + title_el["h"], "meta_top": meta_top, "meta_x": meta_x,
                 "meta_w": meta_w, "band_ink": band_ink, "has_image": has_image}
-        art = _make_art_report(theme, pal, W, H, Wpx, Hpx, info, has_image, art_path("cover-art.png"))
+        art = _make_art_report(theme, pal, W, H, Wpx, Hpx, info, has_image, art_path("cover-art.png"),
+                               decor=decor_enabled, motif=motif_opt)
         if has_image:
             pw = int(round((W - band_left) * PX_PER_CM))
             ph = int(round(band_h * PX_PER_CM))
@@ -1948,6 +2119,112 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         else:
             images = [{"path": art, "x": 0.0, "y": 0.0, "w": W, "h": H, "tag": "cover_art"}]
         return {"texts": texts, "images": images, "style": "report", "warnings": warnings, "palette": pal, "has_image": has_image}
+
+    if style == "centered":
+        M = 2.15
+        tw = W - 2 * M
+        meta_els, meta_top = _place_meta(fb, meta, M, H - 1.95, tw, pal,
+                                         cols=int(meta_cols_opt or (2 if len(meta) > 3 else 1)),
+                                         label_size=7.4, value_size=9.4, row_gap=0.27, col_gap=0.9,
+                                         align="center")
+        rule_y = meta_top - 0.66
+        kicker_el = _mk_cover_text(fb, kicker, "body", float(kicker_size_opt or 8.6), True, pal["meta_label"], M, 2.15, tw,
+                                   spacing=1.2, tracking=1.5, tag="kicker", align="center") if kicker else None
+        y = 2.15
+        if kicker_el:
+            add_texts([kicker_el])
+            y += kicker_el["h"] + 0.52
+        title_y = y
+        title_el = None
+        for size in ((float(title_size_opt),) if title_size_opt else (40, 38, 36, 34, 32, 30, 28, 26, 24, 22, 20)):
+            te = _mk_cover_text(fb, title, "display", size, True, pal["ink"], M, 0, tw * 0.94,
+                                spacing=1.22, tag="title", align="center")
+            sub_est = 1.35 if subtitle else 0.0
+            if y + te["h"] + 0.48 + sub_est <= rule_y - 0.7:
+                title_el = te
+                break
+            title_el = te
+        title_el["y"] = y
+        add_texts([title_el])
+        y += title_el["h"] + 0.26
+        short_rule_y = y
+        y += 0.32
+        sub_el = _mk_cover_text(fb, subtitle, "body", float(subtitle_size_opt or 14.2), False,
+                                core.mix(pal["ink"], pal["bg"], 0.38), M, y, tw * 0.84,
+                                spacing=1.6, tag="subtitle", align="center") if subtitle else None
+        if sub_el:
+            sub_el["y"] = y
+            add_texts([sub_el])
+            y += sub_el["h"]
+        if y > rule_y - 0.35:
+            warnings.append("centered 封面文字块较长，已接近底部元信息区，建议缩短标题或副标题")
+        add_texts(meta_els)
+        add_brand(M, H - 1.08, core.mix(pal["muted"], pal["bg"], 0.30), align="center", width=tw)
+        info = {"M": M, "tw": tw, "top_bar_y": 1.66, "short_rule_y": short_rule_y, "rule_y": rule_y,
+                "rule_x1": W - M, "title_y": title_y, "title_bottom": title_y + title_el["h"], "has_image": False,
+                "center_x": W / 2.0}
+        art = _make_art_centered(theme, pal, W, H, Wpx, Hpx, info, False, art_path("cover-art.png"),
+                                 decor=decor_enabled, motif=motif_opt)
+        images = [{"path": art, "x": 0.0, "y": 0.0, "w": W, "h": H, "tag": "cover_art"}]
+        return {"texts": texts, "images": images, "style": "centered", "warnings": warnings, "palette": pal, "has_image": False}
+
+    if style == "poster":
+        M = 1.95
+        if has_image:
+            panel_x = W * 0.635
+            tw = panel_x - M - 0.85
+        else:
+            panel_x = W
+            tw = W - 2 * M
+        meta_els, meta_top = _place_meta(fb, meta, M, H - 1.95, tw, pal,
+                                         cols=int(meta_cols_opt or (2 if len(meta) > 2 and not has_image else 1)),
+                                         label_size=7.4, value_size=9.4, row_gap=0.25, col_gap=0.7)
+        rule_y = meta_top - 0.62
+        kicker_el = _mk_cover_text(fb, kicker, "body", float(kicker_size_opt or 9.2), True, pal["meta_label"], M, 2.15, tw,
+                                   spacing=1.2, tracking=1.7, tag="kicker") if kicker else None
+        y = 2.15
+        if kicker_el:
+            add_texts([kicker_el])
+            y += kicker_el["h"] + 0.50
+        title_y = y
+        title_el = None
+        for size in ((float(title_size_opt),) if title_size_opt else (54, 50, 46, 42, 38, 34, 30, 28, 26)):
+            te = _mk_cover_text(fb, title, "display", size, True, pal["ink"], M, 0, tw * 0.96,
+                                spacing=1.12, tag="title")
+            sub_est = 1.25 if subtitle else 0.0
+            if y + te["h"] + 0.50 + sub_est <= rule_y - 0.75:
+                title_el = te
+                break
+            title_el = te
+        title_el["y"] = y
+        add_texts([title_el])
+        y += title_el["h"] + 0.28
+        short_rule_y = y
+        y += 0.30
+        sub_el = _mk_cover_text(fb, subtitle, "body", float(subtitle_size_opt or 14.8), False,
+                                core.mix(pal["ink"], pal["bg"], 0.34), M, y, tw * 0.94,
+                                spacing=1.58, tag="subtitle") if subtitle else None
+        if sub_el:
+            sub_el["y"] = y
+            add_texts([sub_el])
+            y += sub_el["h"]
+        if y > rule_y - 0.35:
+            warnings.append("poster 封面文字块较长，已接近底部元信息区，建议缩短标题或副标题")
+        add_texts(meta_els)
+        add_brand(M, H - 1.06, core.mix(pal["muted"], pal["bg"], 0.28))
+        info = {"M": M, "tw": tw, "panel_x": panel_x, "top_bar_y": 1.60, "short_rule_y": short_rule_y,
+                "rule_y": rule_y, "rule_x1": (panel_x - 0.85) if has_image else (W - M),
+                "title_y": title_y, "title_bottom": title_y + title_el["h"], "has_image": has_image}
+        art = _make_art_poster(theme, pal, W, H, Wpx, Hpx, info, has_image, art_path("cover-art.png"),
+                               decor=decor_enabled, motif=motif_opt)
+        if has_image:
+            pw = int(round((W - panel_x) * PX_PER_CM))
+            photo = _cover_photo(image, art_path("cover-photo.png"), pw, Hpx, "split", pal)
+            images = [{"path": photo, "x": panel_x, "y": 0.0, "w": W - panel_x, "h": H, "tag": "cover_photo"},
+                      {"path": art, "x": 0.0, "y": 0.0, "w": W, "h": H, "tag": "cover_art"}]
+        else:
+            images = [{"path": art, "x": 0.0, "y": 0.0, "w": W, "h": H, "tag": "cover_art"}]
+        return {"texts": texts, "images": images, "style": "poster", "warnings": warnings, "palette": pal, "has_image": has_image}
 
     # ------------------------------------------------------------------
     # editorial / minimal（共享亮色版式逻辑）
@@ -1966,17 +2243,17 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
             img_x = img_y = img_w = img_h = 0.0
             text_top = H * 0.265
         tw = W - 2 * M
-        meta_els, meta_top = _place_meta(fb, meta, M, H - 1.95, tw, pal, cols=2 if len(meta) > 3 else 1,
+        meta_els, meta_top = _place_meta(fb, meta, M, H - 1.95, tw, pal, cols=int(meta_cols_opt or (2 if len(meta) > 3 else 1)),
                                          label_size=7.3, value_size=9.2, row_gap=0.25, col_gap=0.9)
         rule_y = meta_top - 0.55
-        kicker_el = _mk_cover_text(fb, kicker, "body", 8.4, True, pal["meta_label"], M, text_top, tw, spacing=1.2, tracking=1.5, tag="kicker") if kicker else None
+        kicker_el = _mk_cover_text(fb, kicker, "body", float(kicker_size_opt or 8.4), True, pal["meta_label"], M, text_top, tw, spacing=1.2, tracking=1.5, tag="kicker") if kicker else None
         y = text_top
         if kicker_el:
             add_texts([kicker_el])
             y += kicker_el["h"] + 0.42
         title_top = y
         title_el = None
-        for size in (38, 36, 34, 32, 30, 28, 26, 24, 22):
+        for size in ((float(title_size_opt),) if title_size_opt else (38, 36, 34, 32, 30, 28, 26, 24, 22)):
             te = _mk_cover_text(fb, title, "display", size, True, pal["ink"], M, 0, tw * 0.93, spacing=1.2, tag="title")
             sub_est = 0.8 if subtitle else 0.0
             if y + te["h"] + sub_est <= rule_y - 0.6:
@@ -1988,7 +2265,7 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         y += title_el["h"] + 0.30
         short_rule_y = y
         y += 0.30
-        sub_el = _mk_cover_text(fb, subtitle, "body", 13.6, False, core.mix(pal["ink"], pal["bg"], 0.42), M, y, tw * 0.82, spacing=1.58, tag="subtitle") if subtitle else None
+        sub_el = _mk_cover_text(fb, subtitle, "body", float(subtitle_size_opt or 13.6), False, core.mix(pal["ink"], pal["bg"], 0.42), M, y, tw * 0.82, spacing=1.58, tag="subtitle") if subtitle else None
         if sub_el:
             sub_el["y"] = y
             add_texts([sub_el])
@@ -1996,10 +2273,11 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         if y > rule_y - 0.35:
             warnings.append("minimal 封面文字块较长，已接近底部元信息区，建议缩短标题或副标题")
         add_texts(meta_els)
-        add_texts([_brand(fb, M, H - 1.06, core.mix(pal["muted"], pal["bg"], 0.30))])
+        add_brand(M, H - 1.06, core.mix(pal["muted"], pal["bg"], 0.30))
         info = {"M": M, "tw": tw, "text_top": text_top, "short_rule_y": short_rule_y, "meta_rule_y": rule_y,
                 "title_top": title_top, "has_image": has_image, "img_x": img_x, "img_y": img_y, "img_w": img_w, "img_h": img_h}
-        art = _make_art_minimal(theme, pal, W, H, Wpx, Hpx, info, has_image, art_path("cover-art.png"))
+        art = _make_art_minimal(theme, pal, W, H, Wpx, Hpx, info, has_image, art_path("cover-art.png"),
+                                decor=decor_enabled, motif=motif_opt)
         if has_image:
             pw, ph = int(round(img_w * PX_PER_CM)), int(round(img_h * PX_PER_CM))
             photo = _cover_photo(image, art_path("cover-photo.png"), pw, ph, "inset", pal, radius_px=int(round(0.28 * PX_PER_CM)))
@@ -2015,18 +2293,18 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         photo_x = panel_w + 0.28
         M = 1.78
         tw = panel_w - M - 1.25
-        meta_els, meta_top = _place_meta(fb, meta, M, H - 1.95, tw, pal, cols=1, label_size=7.2, value_size=9.2,
+        meta_els, meta_top = _place_meta(fb, meta, M, H - 1.95, tw, pal, cols=int(meta_cols_opt or 1), label_size=7.2, value_size=9.2,
                                          row_gap=0.24, col_gap=0.0, label_tracking=0.9)
         rule_y = meta_top - 0.52
         top_bar_y = 1.72
-        kicker_el = _mk_cover_text(fb, kicker, "body", 8.4, True, pal["meta_label"], M, 2.10, tw, spacing=1.2, tracking=1.45, tag="kicker") if kicker else None
+        kicker_el = _mk_cover_text(fb, kicker, "body", float(kicker_size_opt or 8.4), True, pal["meta_label"], M, 2.10, tw, spacing=1.2, tracking=1.45, tag="kicker") if kicker else None
         y = 2.10
         if kicker_el:
             add_texts([kicker_el])
             y += kicker_el["h"] + 0.52
         title_y = y
         title_el = None
-        for size in (34, 32, 30, 28, 26, 24, 22, 20, 18):
+        for size in ((float(title_size_opt),) if title_size_opt else (34, 32, 30, 28, 26, 24, 22, 20, 18)):
             te = _mk_cover_text(fb, title, "display", size, True, pal["ink"], M, 0, tw, spacing=1.22, tag="title")
             sub_est = 1.1 if subtitle else 0.0
             if y + te["h"] + 0.44 + sub_est <= rule_y - 0.65:
@@ -2038,7 +2316,7 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         y += title_el["h"] + 0.22
         short_rule_y = y
         y += 0.30
-        sub_el = _mk_cover_text(fb, subtitle, "body", 12.8, False, core.mix(pal["ink"], pal["bg"], 0.36), M, y, tw * 0.94, spacing=1.62, tag="subtitle") if subtitle else None
+        sub_el = _mk_cover_text(fb, subtitle, "body", float(subtitle_size_opt or 12.8), False, core.mix(pal["ink"], pal["bg"], 0.36), M, y, tw * 0.94, spacing=1.62, tag="subtitle") if subtitle else None
         if sub_el:
             sub_el["y"] = y
             add_texts([sub_el])
@@ -2046,11 +2324,12 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
         if y > rule_y - 0.35:
             warnings.append("editorial 封面（配图）文字块较长，请缩短标题或副标题")
         add_texts(meta_els)
-        add_texts([_brand(fb, M, H - 1.08, core.mix(pal["muted"], pal["bg"], 0.36))])
+        add_brand(M, H - 1.08, core.mix(pal["muted"], pal["bg"], 0.36))
         info = {"M": M, "tw": tw, "panel_w": panel_w, "photo_x": photo_x, "top_bar_y": top_bar_y,
                 "short_rule_y": short_rule_y, "rule_y": rule_y, "rule_x1": panel_w - 0.95,
                 "title_y": title_y, "title_bottom": title_y + title_el["h"], "has_image": True}
-        art = _make_art_editorial(theme, pal, W, H, Wpx, Hpx, info, has_image, art_path("cover-art.png"))
+        art = _make_art_editorial(theme, pal, W, H, Wpx, Hpx, info, has_image, art_path("cover-art.png"),
+                                  decor=decor_enabled, motif=motif_opt)
         pw, ph = int(round((W - photo_x) * PX_PER_CM)), Hpx
         photo = _cover_photo(image, art_path("cover-photo.png"), pw, ph, "split", pal)
         images = [{"path": photo, "x": photo_x, "y": 0.0, "w": W - photo_x, "h": H, "tag": "cover_photo"},
@@ -2059,18 +2338,18 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
 
     M = 2.05
     tw = W - 2 * M
-    meta_els, meta_top = _place_meta(fb, meta, M, H - 1.95, tw, pal, cols=2 if len(meta) > 3 else 1,
+    meta_els, meta_top = _place_meta(fb, meta, M, H - 1.95, tw, pal, cols=int(meta_cols_opt or (2 if len(meta) > 3 else 1)),
                                      label_size=7.5, value_size=9.5, row_gap=0.27, col_gap=0.9)
     rule_y = meta_top - 0.62
     top_bar_y = 1.66
-    kicker_el = _mk_cover_text(fb, kicker, "body", 8.6, True, pal["meta_label"], M, 2.05, tw, spacing=1.2, tracking=1.5, tag="kicker") if kicker else None
+    kicker_el = _mk_cover_text(fb, kicker, "body", float(kicker_size_opt or 8.6), True, pal["meta_label"], M, 2.05, tw, spacing=1.2, tracking=1.5, tag="kicker") if kicker else None
     y = 2.05
     if kicker_el:
         add_texts([kicker_el])
         y += kicker_el["h"] + 0.52
     title_y = y
     title_el = None
-    for size in (42, 40, 38, 36, 34, 32, 30, 28, 26, 24, 22):
+    for size in ((float(title_size_opt),) if title_size_opt else (42, 40, 38, 36, 34, 32, 30, 28, 26, 24, 22)):
         te = _mk_cover_text(fb, title, "display", size, True, pal["ink"], M, 0, tw * 0.94, spacing=1.2, tag="title")
         sub_est = 1.35 if subtitle else 0.0
         if y + te["h"] + 0.48 + sub_est <= rule_y - 0.7:
@@ -2082,7 +2361,7 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
     y += title_el["h"] + 0.22
     short_rule_y = y
     y += 0.30
-    sub_el = _mk_cover_text(fb, subtitle, "body", 15.2, False, core.mix(pal["ink"], pal["bg"], 0.38), M, y, tw * 0.82, spacing=1.6, tag="subtitle") if subtitle else None
+    sub_el = _mk_cover_text(fb, subtitle, "body", float(subtitle_size_opt or 15.2), False, core.mix(pal["ink"], pal["bg"], 0.38), M, y, tw * 0.82, spacing=1.6, tag="subtitle") if subtitle else None
     if sub_el:
         sub_el["y"] = y
         add_texts([sub_el])
@@ -2090,19 +2369,22 @@ def prepare_cover(cfg, cover, out_dir, page_w_cm, page_h_cm, theme, fb=None, war
     if y > rule_y - 0.35:
         warnings.append("editorial 封面文字块较长，已接近底部元信息区，建议缩短标题或副标题")
     add_texts(meta_els)
-    add_texts([_brand(fb, M, H - 1.08, core.mix(pal["muted"], pal["bg"], 0.30))])
+    add_brand(M, H - 1.08, core.mix(pal["muted"], pal["bg"], 0.30))
     info = {"M": M, "tw": tw, "top_bar_y": top_bar_y, "short_rule_y": short_rule_y, "rule_y": rule_y,
             "rule_x1": W - M, "title_y": title_y, "title_bottom": title_y + title_el["h"], "has_image": False}
-    art = _make_art_editorial(theme, pal, W, H, Wpx, Hpx, info, False, art_path("cover-art.png"))
+    art = _make_art_editorial(theme, pal, W, H, Wpx, Hpx, info, False, art_path("cover-art.png"),
+                              decor=decor_enabled, motif=motif_opt)
     images = [{"path": art, "x": 0.0, "y": 0.0, "w": W, "h": H, "tag": "cover_art"}]
     return {"texts": texts, "images": images, "style": "editorial", "warnings": warnings, "palette": pal, "has_image": False}
 
 
 # ---- 各风格封面艺术 -------------------------------------------------------
-def _make_art_editorial(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
+def _make_art_editorial(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path, decor=True, motif=None):
     from PIL import Image, ImageDraw, ImageFilter
     bg = pal["bg"]
     accent, accent2, accent3 = pal["accent"], pal["accent2"], pal["accent3"]
+    legacy_motif = decor and motif in (None, "auto", "full", "rings")
+    motif_draw = decor and motif not in (None, "auto", "full", "rings", "none", "off", "clean", False)
     if has_image:
         panel_w = info["panel_w"]
         pw = int(round(panel_w * PX_PER_CM))
@@ -2110,12 +2392,15 @@ def _make_art_editorial(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
         layer = Image.new("RGBA", (Wpx, Hpx), (0, 0, 0, 0))
         layer.paste(base.convert("RGBA"), (0, 0))
         ov = Image.new("RGBA", (Wpx, Hpx), (0, 0, 0, 0))
-        # 左侧面板内的环形装饰与柔光
-        _soft_glow(ov, _px(panel_w - 1.2), _px(H * 0.19), _px(3.0), _px(3.0), accent3, 0.30, _px(1.1))
-        _ring(ov, _px(panel_w - 1.15), _px(H * 0.155), _px(1.05), accent, 0.028, 0.55)
-        _ring(ov, _px(panel_w - 1.15), _px(H * 0.155), _px(1.55), accent, 0.022, 0.32)
-        _ring(ov, _px(panel_w - 1.15), _px(H * 0.155), _px(2.08), accent, 0.018, 0.18)
-        _dot_grid(ov, _px(panel_w - 2.4), _px(H * 0.83), _px(panel_w - 1.05), _px(H * 0.83 - 1.0), 0.30, 0.035, accent, 0.42)
+        if legacy_motif:
+            # 左侧面板内的环形装饰与柔光
+            _soft_glow(ov, _px(panel_w - 1.2), _px(H * 0.19), _px(3.0), _px(3.0), accent3, 0.30, _px(1.1))
+            _ring(ov, _px(panel_w - 1.15), _px(H * 0.155), _px(1.05), accent, 0.028, 0.55)
+            _ring(ov, _px(panel_w - 1.15), _px(H * 0.155), _px(1.55), accent, 0.022, 0.32)
+            _ring(ov, _px(panel_w - 1.15), _px(H * 0.155), _px(2.08), accent, 0.018, 0.18)
+            _dot_grid(ov, _px(panel_w - 2.4), _px(H * 0.83), _px(panel_w - 1.05), _px(H * 0.83 - 1.0), 0.30, 0.035, accent, 0.42)
+        elif motif_draw:
+            _draw_motif(ov, motif, theme, pal, W, H, region=(info["M"] + 0.3, 0.5, panel_w - 0.35, H - 1.25))
         # 面板与照片之间的强调竖条
         d = ImageDraw.Draw(ov)
         d.rectangle((_px(panel_w), 0, _px(info["photo_x"]), Hpx), fill=_hex_rgba(accent, 1.0))
@@ -2133,24 +2418,27 @@ def _make_art_editorial(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
     # 无图：满版纸面 + 右上金色圆形与朱砂圆环
     img = _paper_finish(_grad_rgb(Wpx, Hpx, core.lighten(bg, 0.12), core.mix(bg, accent3, 0.05)), 0.045)
     layer = Image.new("RGBA", (Wpx, Hpx), (0, 0, 0, 0))
-    _soft_glow(layer, _px(W * 0.80), _px(H * 0.19), _px(3.6), _px(3.6), accent3, 0.34, _px(1.4))
-    _soft_glow(layer, _px(W * 0.10), _px(H * 0.92), _px(3.5), _px(3.5), accent2, 0.09, _px(1.6))
-    # 右上实心圆（被页面裁切）+ 同心环
     d = ImageDraw.Draw(layer)
-    cx, cy = _px(W * 0.865), _px(H * 0.185)
-    d.ellipse((cx - _px(2.4), cy - _px(2.4), cx + _px(2.4), cy + _px(2.4)), fill=_hex_rgba(accent3, 0.88))
-    d.ellipse((cx - _px(2.4), cy - _px(2.4), cx + _px(2.4), cy + _px(2.4)), outline=_hex_rgba(accent, 0.55), width=max(1, int(round(0.03 * PX_PER_CM))))
-    _ring(layer, cx, cy, _px(3.05), accent, 0.03, 0.55)
-    _ring(layer, cx, cy, _px(3.72), accent2, 0.022, 0.40)
-    _ring(layer, cx, cy, _px(4.45), accent, 0.018, 0.22)
-    # 圆内细线纹理
-    for k in range(6):
-        xx = cx - _px(2.1) + k * _px(0.42)
-        d.line((xx, cy - _px(2.0), xx + _px(0.9), cy + _px(2.0)), fill=_hex_rgba(core.mix(accent3, "#FFFFFF", 0.5), 0.35), width=max(1, int(round(0.03 * PX_PER_CM))))
-    # 中下部圆环 + 点阵
-    _ring(layer, _px(W * 0.875), _px(H * 0.615), _px(2.5), accent2, 0.02, 0.26)
-    _ring(layer, _px(W * 0.875), _px(H * 0.615), _px(3.25), accent, 0.018, 0.20)
-    _dot_grid(layer, _px(W * 0.72), _px(H * 0.70), _px(W - 1.4), _px(H * 0.70 + 3.0), 0.34, 0.038, accent, 0.40)
+    if legacy_motif:
+        _soft_glow(layer, _px(W * 0.80), _px(H * 0.19), _px(3.6), _px(3.6), accent3, 0.34, _px(1.4))
+        _soft_glow(layer, _px(W * 0.10), _px(H * 0.92), _px(3.5), _px(3.5), accent2, 0.09, _px(1.6))
+        # 右上实心圆（被页面裁切）+ 同心环
+        cx, cy = _px(W * 0.865), _px(H * 0.185)
+        d.ellipse((cx - _px(2.4), cy - _px(2.4), cx + _px(2.4), cy + _px(2.4)), fill=_hex_rgba(accent3, 0.88))
+        d.ellipse((cx - _px(2.4), cy - _px(2.4), cx + _px(2.4), cy + _px(2.4)), outline=_hex_rgba(accent, 0.55), width=max(1, int(round(0.03 * PX_PER_CM))))
+        _ring(layer, cx, cy, _px(3.05), accent, 0.03, 0.55)
+        _ring(layer, cx, cy, _px(3.72), accent2, 0.022, 0.40)
+        _ring(layer, cx, cy, _px(4.45), accent, 0.018, 0.22)
+        # 圆内细线纹理
+        for k in range(6):
+            xx = cx - _px(2.1) + k * _px(0.42)
+            d.line((xx, cy - _px(2.0), xx + _px(0.9), cy + _px(2.0)), fill=_hex_rgba(core.mix(accent3, "#FFFFFF", 0.5), 0.35), width=max(1, int(round(0.03 * PX_PER_CM))))
+        # 中下部圆环 + 点阵
+        _ring(layer, _px(W * 0.875), _px(H * 0.615), _px(2.5), accent2, 0.02, 0.26)
+        _ring(layer, _px(W * 0.875), _px(H * 0.615), _px(3.25), accent, 0.018, 0.20)
+        _dot_grid(layer, _px(W * 0.72), _px(H * 0.70), _px(W - 1.4), _px(H * 0.70 + 3.0), 0.34, 0.038, accent, 0.40)
+    elif motif_draw:
+        _draw_motif(layer, motif, theme, pal, W, H, region=(W * 0.55, H * 0.02, W - 0.45, H * 0.86))
     # 左侧竖细线
     d.line((_px(info["M"] + 0.02), _px(info["title_bottom"] + 1.15), _px(info["M"] + 0.02), _px(H * 0.70)), fill=_hex_rgba(theme.c("line"), 0.9), width=max(1, int(round(0.55 * PX_PER_PT))))
     # 顶部色块 / 标题下短线 / 元信息分隔线
@@ -2164,10 +2452,12 @@ def _make_art_editorial(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
     return out_path
 
 
-def _make_art_minimal(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
+def _make_art_minimal(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path, decor=True, motif=None):
     from PIL import Image, ImageDraw
     bg = pal["bg"]
     accent, accent2, accent3 = pal["accent"], pal["accent2"], pal["accent3"]
+    legacy_motif = decor and motif in (None, "auto", "full", "rings")
+    motif_draw = decor and motif not in (None, "auto", "full", "rings", "none", "off", "clean", False)
     img = _paper_finish(_grad_rgb(Wpx, Hpx, core.lighten(bg, 0.35), bg), 0.025)
     layer = Image.new("RGBA", (Wpx, Hpx), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
@@ -2180,13 +2470,19 @@ def _make_art_minimal(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
         x, y, w, h = info["img_x"], info["img_y"], info["img_w"], info["img_h"]
         d.rectangle((_px(x - 0.16), _px(y - 0.16), _px(x + w + 0.16), _px(y + h + 0.16)), outline=_hex_rgba(theme.c("line"), 0.9), width=max(1, int(round(0.55 * PX_PER_PT))))
         d.rectangle((_px(x - 0.16), _px(y - 0.16), _px(x + 0.55), _px(y - 0.16 + 0.055)), fill=_hex_rgba(accent, 1.0))
-        _ring(layer, _px(W * 0.86), _px(H * 0.86), _px(3.1), accent2, 0.018, 0.20)
-        _ring(layer, _px(W * 0.86), _px(H * 0.86), _px(4.1), accent2, 0.014, 0.12)
+        if legacy_motif:
+            _ring(layer, _px(W * 0.86), _px(H * 0.86), _px(3.1), accent2, 0.018, 0.20)
+            _ring(layer, _px(W * 0.86), _px(H * 0.86), _px(4.1), accent2, 0.014, 0.12)
+        elif motif_draw:
+            _draw_motif(layer, motif, theme, pal, W, H, region=(info["M"], y + h + 0.35, W - info["M"], H - 1.35))
     else:
-        _ring(layer, _px(W * 0.86), _px(H * 0.72), _px(3.0), accent2, 0.02, 0.22)
-        _ring(layer, _px(W * 0.86), _px(H * 0.72), _px(4.2), accent2, 0.015, 0.12)
-        _dot_grid(layer, _px(W * 0.70), _px(H * 0.765), _px(W - M - 0.2), _px(H * 0.765 + 2.0), 0.32, 0.036, accent, 0.36)
-        d.ellipse((_px(W * 0.77), _px(H * 0.70), _px(W * 0.77 + 0.42), _px(H * 0.70 + 0.42)), fill=_hex_rgba(accent3, 0.95))
+        if legacy_motif:
+            _ring(layer, _px(W * 0.86), _px(H * 0.72), _px(3.0), accent2, 0.02, 0.22)
+            _ring(layer, _px(W * 0.86), _px(H * 0.72), _px(4.2), accent2, 0.015, 0.12)
+            _dot_grid(layer, _px(W * 0.70), _px(H * 0.765), _px(W - M - 0.2), _px(H * 0.765 + 2.0), 0.32, 0.036, accent, 0.36)
+            d.ellipse((_px(W * 0.77), _px(H * 0.70), _px(W * 0.77 + 0.42), _px(H * 0.70 + 0.42)), fill=_hex_rgba(accent3, 0.95))
+        elif motif_draw:
+            _draw_motif(layer, motif, theme, pal, W, H, region=(W * 0.52, H * 0.30, W - M, H * 0.72))
     # 标题下短线
     d.rectangle((_px(M), _px(info["short_rule_y"]), _px(M + 1.45), _px(info["short_rule_y"] + 0.085)), fill=_hex_rgba(accent, 1.0))
     # 元信息分隔线
@@ -2198,13 +2494,15 @@ def _make_art_minimal(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
     return out_path
 
 
-def _make_art_dark(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
+def _make_art_dark(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path, decor=True, motif=None):
     from PIL import Image, ImageDraw
     base = pal["bg"]
     accent = pal["accent"]
     accent2, accent3 = pal["accent2"], pal["accent3"]
     light = pal["ink"]
     M = info["M"]
+    legacy_motif = decor and motif in (None, "auto", "full", "rings")
+    motif_draw = decor and motif not in (None, "auto", "full", "rings", "none", "off", "clean", False)
     if has_image:
         layer = Image.new("RGBA", (Wpx, Hpx), (0, 0, 0, 0))
         # 上下渐变遮罩，保证文字可读
@@ -2229,13 +2527,16 @@ def _make_art_dark(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
             gp[0, yy] = (top_rgb[0], top_rgb[1], top_rgb[2], a) if t < 0.5 else (bot_rgb[0], bot_rgb[1], bot_rgb[2], a)
         grad_rgba = grad_rgba.resize((Wpx, Hpx))
         layer.alpha_composite(grad_rgba)
-        _soft_glow(layer, _px(W * 0.82), _px(H * 0.14), _px(4.6), _px(3.2), accent, 0.20, _px(1.8))
-        _soft_glow(layer, _px(W * 0.08), _px(H * 0.78), _px(4.0), _px(4.0), accent2, 0.14, _px(2.0))
-        _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(1.5), accent, 0.028, 0.55)
-        _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(2.25), accent, 0.022, 0.38)
-        _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(3.15), accent, 0.018, 0.24)
-        _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(4.2), accent, 0.015, 0.14)
-        _dot_grid(layer, _px(W * 0.74), _px(H * 0.47), _px(W - 1.6), _px(H * 0.47 + 2.1), 0.34, 0.036, accent3, 0.45)
+        if legacy_motif:
+            _soft_glow(layer, _px(W * 0.82), _px(H * 0.14), _px(4.6), _px(3.2), accent, 0.20, _px(1.8))
+            _soft_glow(layer, _px(W * 0.08), _px(H * 0.78), _px(4.0), _px(4.0), accent2, 0.14, _px(2.0))
+            _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(1.5), accent, 0.028, 0.55)
+            _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(2.25), accent, 0.022, 0.38)
+            _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(3.15), accent, 0.018, 0.24)
+            _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(4.2), accent, 0.015, 0.14)
+            _dot_grid(layer, _px(W * 0.74), _px(H * 0.47), _px(W - 1.6), _px(H * 0.47 + 2.1), 0.34, 0.036, accent3, 0.45)
+        elif motif_draw:
+            _draw_motif(layer, motif, theme, pal, W, H, region=(W * 0.55, H * 0.04, W - 0.45, H * 0.82))
         d = ImageDraw.Draw(layer)
         d.rectangle((0, 0, Wpx, max(1, int(round(0.10 * PX_PER_CM)))), fill=_hex_rgba(accent, 0.95))
         d.rectangle((_px(M), _px(info["top_bar_y"]), _px(M + 1.3), _px(info["top_bar_y"] + 0.11)), fill=_hex_rgba(accent, 1.0))
@@ -2247,16 +2548,19 @@ def _make_art_dark(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
 
     img = _paper_finish(_grad_rgb(Wpx, Hpx, core.mix(base, accent2, 0.10), core.mix(base, "#000000", 0.25)), 0.04)
     layer = Image.new("RGBA", (Wpx, Hpx), (0, 0, 0, 0))
-    _soft_glow(layer, _px(W * 0.82), _px(H * 0.14), _px(4.8), _px(3.4), accent, 0.20, _px(1.8))
-    _soft_glow(layer, _px(W * 0.06), _px(H * 0.80), _px(4.2), _px(4.2), accent2, 0.14, _px(2.0))
-    _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(1.5), accent, 0.028, 0.55)
-    _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(2.25), accent, 0.022, 0.38)
-    _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(3.15), accent, 0.018, 0.24)
-    _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(4.2), accent, 0.015, 0.14)
-    _dot_grid(layer, _px(W * 0.74), _px(H * 0.47), _px(W - 1.6), _px(H * 0.47 + 2.1), 0.34, 0.036, accent3, 0.45)
     d = ImageDraw.Draw(layer)
-    # 左上角大号描边装饰弧
-    _ring(layer, _px(-0.6), _px(H * 0.16), _px(2.6), accent2, 0.02, 0.22)
+    if legacy_motif:
+        _soft_glow(layer, _px(W * 0.82), _px(H * 0.14), _px(4.8), _px(3.4), accent, 0.20, _px(1.8))
+        _soft_glow(layer, _px(W * 0.06), _px(H * 0.80), _px(4.2), _px(4.2), accent2, 0.14, _px(2.0))
+        _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(1.5), accent, 0.028, 0.55)
+        _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(2.25), accent, 0.022, 0.38)
+        _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(3.15), accent, 0.018, 0.24)
+        _ring(layer, _px(W * 0.865), _px(H * 0.145), _px(4.2), accent, 0.015, 0.14)
+        _dot_grid(layer, _px(W * 0.74), _px(H * 0.47), _px(W - 1.6), _px(H * 0.47 + 2.1), 0.34, 0.036, accent3, 0.45)
+        # 左上角大号描边装饰弧
+        _ring(layer, _px(-0.6), _px(H * 0.16), _px(2.6), accent2, 0.02, 0.22)
+    elif motif_draw:
+        _draw_motif(layer, motif, theme, pal, W, H, region=(W * 0.55, H * 0.06, W - 0.45, H * 0.78))
     d.rectangle((0, 0, Wpx, max(1, int(round(0.10 * PX_PER_CM)))), fill=_hex_rgba(accent, 0.95))
     d.rectangle((_px(M), _px(info["top_bar_y"]), _px(M + 1.3), _px(info["top_bar_y"] + 0.11)), fill=_hex_rgba(accent, 1.0))
     d.rectangle((_px(M), _px(info["short_rule_y"]), _px(M + 2.0), _px(info["short_rule_y"] + 0.10)), fill=_hex_rgba(accent, 1.0))
@@ -2267,7 +2571,7 @@ def _make_art_dark(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
     return out_path
 
 
-def _make_art_report(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
+def _make_art_report(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path, decor=True, motif=None):
     from PIL import Image, ImageDraw
     accent = pal["accent"]
     bg = core.mix(pal["bg"], "#FFFFFF", 0.30) if not is_dark_theme(theme) else pal["bg"]
@@ -2275,6 +2579,8 @@ def _make_art_report(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
     band_left = info["band_left"]
     band_ink = info["band_ink"]
     M = info["M"]
+    legacy_motif = decor and motif in (None, "auto", "full", "rings")
+    motif_draw = decor and motif not in (None, "auto", "full", "rings", "none", "off", "clean", False)
     img = _paper_finish(_grad_rgb(Wpx, Hpx, core.lighten(bg, 0.30), bg), 0.03)
     layer = Image.new("RGBA", (Wpx, Hpx), (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
@@ -2283,21 +2589,27 @@ def _make_art_report(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
     bl_px = _px(band_left)
     d.rectangle((0, 0, bl_px, bh_px), fill=_hex_rgba(accent, 1.0))
     # 色带上的柔和渐变与装饰圆（同色系叠加，保证文字可读）
-    for i, (fx, fy, fr, al) in enumerate([(0.90, 0.10, 4.6, 0.10), (0.78, 0.92, 3.2, 0.12), (0.97, 0.72, 2.2, 0.10)]):
-        cx, cy = _px(W * fx), _px(band_h * fy)
-        d.ellipse((cx - _px(fr), cy - _px(fr), cx + _px(fr), cy + _px(fr)), fill=_hex_rgba(core.mix(accent, "#FFFFFF", 0.35), al))
-    _ring(layer, _px(W * 0.90), _px(band_h * 0.12), _px(1.7), core.mix(accent, "#FFFFFF", 0.45), 0.028, 0.38)
-    _ring(layer, _px(W * 0.90), _px(band_h * 0.12), _px(2.5), core.mix(accent, "#FFFFFF", 0.45), 0.022, 0.26)
-    _ring(layer, _px(W * 0.90), _px(band_h * 0.12), _px(3.35), core.mix(accent, "#FFFFFF", 0.45), 0.018, 0.16)
+    if legacy_motif:
+        for i, (fx, fy, fr, al) in enumerate([(0.90, 0.10, 4.6, 0.10), (0.78, 0.92, 3.2, 0.12), (0.97, 0.72, 2.2, 0.10)]):
+            cx, cy = _px(W * fx), _px(band_h * fy)
+            d.ellipse((cx - _px(fr), cy - _px(fr), cx + _px(fr), cy + _px(fr)), fill=_hex_rgba(core.mix(accent, "#FFFFFF", 0.35), al))
+        _ring(layer, _px(W * 0.90), _px(band_h * 0.12), _px(1.7), core.mix(accent, "#FFFFFF", 0.45), 0.028, 0.38)
+        _ring(layer, _px(W * 0.90), _px(band_h * 0.12), _px(2.5), core.mix(accent, "#FFFFFF", 0.45), 0.022, 0.26)
+        _ring(layer, _px(W * 0.90), _px(band_h * 0.12), _px(3.35), core.mix(accent, "#FFFFFF", 0.45), 0.018, 0.16)
+    elif motif_draw:
+        _draw_motif(layer, motif, theme, pal, W, H, region=(max(M + 4.2, W * 0.48), 0.35, band_left - 0.6, band_h - 0.45))
     # 色带底边细亮线
     d.rectangle((0, bh_px - _px(0.12), bl_px, bh_px), fill=_hex_rgba(pal["accent3"], 1.0))
     # 标题下短线（色带内，用 band_ink）
     d.rectangle((_px(M), _px(info["short_rule_y"]), _px(M + 1.9), _px(info["short_rule_y"] + 0.095)), fill=_hex_rgba(band_ink, 1.0))
     # 纸面区域装饰
-    _soft_glow(layer, _px(W * 0.88), _px(H * 0.72), _px(4.0), _px(4.0), accent, 0.08, _px(1.8))
-    _ring(layer, _px(W * 0.91), _px(H * 0.74), _px(2.9), accent, 0.018, 0.22)
-    _ring(layer, _px(W * 0.91), _px(H * 0.74), _px(4.0), accent, 0.015, 0.13)
-    _dot_grid(layer, _px(W - 5.3), _px(H * 0.58), _px(W - 1.6), _px(H * 0.58 + 1.7), 0.32, 0.036, accent, 0.32)
+    if legacy_motif:
+        _soft_glow(layer, _px(W * 0.88), _px(H * 0.72), _px(4.0), _px(4.0), accent, 0.08, _px(1.8))
+        _ring(layer, _px(W * 0.91), _px(H * 0.74), _px(2.9), accent, 0.018, 0.22)
+        _ring(layer, _px(W * 0.91), _px(H * 0.74), _px(4.0), accent, 0.015, 0.13)
+        _dot_grid(layer, _px(W - 5.3), _px(H * 0.58), _px(W - 1.6), _px(H * 0.58 + 1.7), 0.32, 0.036, accent, 0.32)
+    elif motif_draw:
+        _draw_motif(layer, motif, theme, pal, W, H, region=(W * 0.58, band_h + 0.4, W - 0.7, H - 1.3))
     # 元信息上方细线 + 左侧小色块
     d.line((_px(info["meta_x"]), _px(info["meta_top"] - 0.55), _px(info["meta_x"] + info["meta_w"]), _px(info["meta_top"] - 0.55)),
            fill=_hex_rgba(theme.c("line"), 0.95), width=max(1, int(round(0.6 * PX_PER_PT))))
@@ -2305,6 +2617,98 @@ def _make_art_report(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path):
     # 底部细条
     d.rectangle((0, Hpx - _px(0.14), Wpx, Hpx), fill=_hex_rgba(accent, 1.0))
     d.rectangle((0, Hpx - _px(0.14), _px(W * 0.32), Hpx), fill=_hex_rgba(pal["accent3"], 1.0))
+    img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
+    img.save(out_path, "PNG", optimize=True)
+    return out_path
+
+
+def _make_art_centered(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path, decor=True, motif=None):
+    """居中式封面：对称版式 + 角部轻装饰；decor=False 时仅保留纸面与功能性细线。"""
+    from PIL import Image, ImageDraw
+    bg = pal["bg"]
+    accent, accent2, accent3 = pal["accent"], pal["accent2"], pal["accent3"]
+    legacy_motif = decor and motif in (None, "auto", "full", "rings")
+    motif_draw = decor and motif not in (None, "auto", "full", "rings", "none", "off", "clean", False)
+    img = _paper_finish(_grad_rgb(Wpx, Hpx, core.lighten(bg, 0.24), core.mix(bg, accent3, 0.04)), 0.035)
+    layer = Image.new("RGBA", (Wpx, Hpx), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    M = info["M"]
+    if legacy_motif:
+        _soft_glow(layer, _px(W * 0.50), _px(H * 0.12), _px(4.2), _px(3.0), accent3, 0.18, _px(1.7))
+        _ring(layer, _px(W * 0.90), _px(H * 0.90), _px(2.2), accent, 0.022, 0.26)
+        _ring(layer, _px(W * 0.90), _px(H * 0.90), _px(3.1), accent2, 0.016, 0.18)
+        _ring(layer, _px(W * 0.08), _px(H * 0.10), _px(1.7), accent2, 0.02, 0.20)
+        _dot_grid(layer, _px(W * 0.78), _px(H * 0.06), _px(W - 0.95), _px(H * 0.06 + 1.3), 0.32, 0.036, accent, 0.32)
+    elif motif_draw:
+        _draw_motif(layer, motif, theme, pal, W, H, region=(M * 0.55, H * 0.035, W - M * 0.55, H * 0.24))
+        _draw_motif(layer, motif, theme, pal, W, H, region=(M * 0.55, H * 0.78, W - M * 0.55, H * 0.965))
+    # 顶部/底部细线与居中短色条（功能性版式线，始终保留）
+    d.line((_px(M), _px(1.42), _px(W - M), _px(1.42)), fill=_hex_rgba(theme.c("line"), 0.9),
+           width=max(1, int(round(0.55 * PX_PER_PT))))
+    d.rectangle((_px(W / 2.0 - 0.62), _px(1.37), _px(W / 2.0 + 0.62), _px(1.37 + 0.10)), fill=_hex_rgba(accent, 1.0))
+    d.rectangle((_px(W / 2.0 - 0.90), _px(info["short_rule_y"]), _px(W / 2.0 + 0.90), _px(info["short_rule_y"] + 0.09)),
+                fill=_hex_rgba(accent, 1.0))
+    d.line((_px(M), _px(info["rule_y"]), _px(W - M), _px(info["rule_y"])), fill=_hex_rgba(theme.c("line"), 0.95),
+           width=max(1, int(round(0.6 * PX_PER_PT))))
+    d.rectangle((_px(W / 2.0 - 0.55), _px(info["rule_y"] - 0.022), _px(W / 2.0 + 0.55), _px(info["rule_y"] + 0.022)),
+                fill=_hex_rgba(accent, 1.0))
+    img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
+    img.save(out_path, "PNG", optimize=True)
+    return out_path
+
+
+def _make_art_poster(theme, pal, W, H, Wpx, Hpx, info, has_image, out_path, decor=True, motif=None):
+    """海报式封面：大字号 + 几何色块；配图时右侧满高照片，左侧纸面保留版式线。"""
+    from PIL import Image, ImageDraw
+    bg = pal["bg"]
+    accent, accent2, accent3 = pal["accent"], pal["accent2"], pal["accent3"]
+    legacy_motif = decor and motif in (None, "auto", "full", "rings")
+    motif_draw = decor and motif not in (None, "auto", "full", "rings", "none", "off", "clean", False)
+    M = info["M"]
+    panel_x = info["panel_x"]
+    if has_image:
+        pw = int(round(panel_x * PX_PER_CM))
+        base = _paper_finish(_grad_rgb(pw, Hpx, core.lighten(bg, 0.20), core.mix(bg, accent3, 0.05)), 0.035)
+        layer = Image.new("RGBA", (Wpx, Hpx), (0, 0, 0, 0))
+        layer.paste(base.convert("RGBA"), (0, 0))
+        d = ImageDraw.Draw(layer)
+        if legacy_motif:
+            _soft_glow(layer, _px(panel_x * 0.82), _px(H * 0.16), _px(3.2), _px(2.8), accent3, 0.20, _px(1.4))
+            _ring(layer, _px(panel_x * 0.82), _px(H * 0.14), _px(1.5), accent, 0.022, 0.32)
+            _ring(layer, _px(panel_x * 0.82), _px(H * 0.14), _px(2.25), accent2, 0.016, 0.20)
+            _dot_grid(layer, _px(panel_x * 0.56), _px(H * 0.78), _px(panel_x - 0.55), _px(H * 0.78 + 1.6), 0.32, 0.036, accent, 0.34)
+        elif motif_draw:
+            _draw_motif(layer, motif, theme, pal, W, H, region=(M + 0.2, 0.6, panel_x - 0.35, H - 1.3))
+    else:
+        img = _paper_finish(_grad_rgb(Wpx, Hpx, core.lighten(bg, 0.22), core.mix(bg, accent3, 0.06)), 0.04)
+        layer = Image.new("RGBA", (Wpx, Hpx), (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        # 右下大面积几何色块 + 圆与阶梯细线
+        bx0, by0 = _px(W * 0.66), _px(H * 0.52)
+        d.rectangle((bx0, by0, Wpx, _px(H * 0.90)), fill=_hex_rgba(accent, 0.92))
+        cx, cy = _px(W * 0.66), _px(H * 0.52)
+        d.ellipse((cx - _px(2.15), cy - _px(2.15), cx + _px(2.15), cy + _px(2.15)), fill=_hex_rgba(accent3, 0.90))
+        d.ellipse((cx - _px(2.15), cy - _px(2.15), cx + _px(2.15), cy + _px(2.15)), outline=_hex_rgba(accent2, 0.50),
+                  width=max(1, int(round(0.028 * PX_PER_CM))))
+        if legacy_motif:
+            _ring(layer, _px(W * 0.88), _px(H * 0.78), _px(1.5), core.mix(accent, "#FFFFFF", 0.4), 0.024, 0.36)
+            _ring(layer, _px(W * 0.88), _px(H * 0.78), _px(2.35), core.mix(accent, "#FFFFFF", 0.4), 0.018, 0.24)
+            _dot_grid(layer, _px(W * 0.70), _px(H * 0.665), _px(W - 0.85), _px(H * 0.665 + 1.25), 0.30, 0.036, core.mix(accent, "#FFFFFF", 0.55), 0.45)
+        elif motif_draw:
+            _draw_motif(layer, motif, theme, pal, W, H, region=(M + 0.2, 0.55, W * 0.64, H - 1.4))
+    # 结构线：顶部粗色条、短色条、元信息分隔线
+    d = ImageDraw.Draw(layer)
+    d.rectangle((_px(M), _px(info["top_bar_y"]), _px(M + 1.55), _px(info["top_bar_y"] + 0.18)), fill=_hex_rgba(accent, 1.0))
+    d.rectangle((_px(M), _px(info["short_rule_y"]), _px(M + 2.2), _px(info["short_rule_y"] + 0.12)), fill=_hex_rgba(accent, 1.0))
+    d.line((_px(M), _px(info["rule_y"]), _px(info["rule_x1"]), _px(info["rule_y"])),
+           fill=_hex_rgba(theme.c("line"), 0.95), width=max(1, int(round(0.65 * PX_PER_PT))))
+    d.rectangle((_px(M), _px(info["rule_y"] - 0.028), _px(M + 1.15), _px(info["rule_y"] + 0.028)), fill=_hex_rgba(accent, 1.0))
+    if has_image:
+        d.rectangle((_px(panel_x), 0, _px(panel_x + 0.22), Hpx), fill=_hex_rgba(accent, 1.0))
+        d.rectangle((_px(panel_x + 0.22), 0, _px(panel_x + 0.30), Hpx),
+                    fill=_hex_rgba(core.mix(accent, "#111111", 0.28), 0.9))
+        layer.save(out_path, "PNG", optimize=True)
+        return out_path
     img = Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
     img.save(out_path, "PNG", optimize=True)
     return out_path
@@ -2603,6 +3007,9 @@ class _Paginator:
         self.dark = dark
         self.fb = fb
         self.base_size = float(cfg.get("body_size_pt", 11.0))
+        self.base_ls = float(cfg.get("body_line_spacing", 1.55))
+        self.base_after = float(cfg.get("body_space_after_pt", 7.0))
+        self.first_indent_chars = float(cfg.get("body_first_indent_chars", 2.0))
         self.toc_n = 0
         if cover_ctx:
             self.pages.append({"kind": "cover", "ops": self._cover_ops(cover_ctx)})
@@ -2707,10 +3114,10 @@ class _Paginator:
         has_cjk = bool(_CN_RE.search(text))
         if indent is None:
             indent = (not lead) and align in ("left", "justify") and has_cjk
-        first_indent_pt = float(b.get("first_indent_pt")) if b.get("first_indent_pt") is not None else (2.0 * size if indent else 0.0)
+        first_indent_pt = float(b.get("first_indent_pt")) if b.get("first_indent_pt") is not None else (self.first_indent_chars * size if indent else 0.0)
         space_before = float(b.get("space_before_pt") if b.get("space_before_pt") is not None else 0.0)
-        space_after = float(b.get("space_after_pt") if b.get("space_after_pt") is not None else (11.0 if lead else 7.0))
-        ls = float(b.get("line_spacing") or (1.62 if lead else 1.55))
+        space_after = float(b.get("space_after_pt") if b.get("space_after_pt") is not None else (11.0 if lead else self.base_after))
+        ls = float(b.get("line_spacing") or (1.62 if lead else self.base_ls))
         spans = parse_inline(text)
         op, lines, lh = self._rich_op(spans, self.x0, self.y, self.cw, "body", size, color, align=align,
                                       line_spacing=ls, first_indent=px_pt(first_indent_pt))
@@ -2763,7 +3170,7 @@ class _Paginator:
         rule_gap = px_pt(8.0)
         rule_w = px_pt(1.15)
         after = px_pt(16.0)
-        min_next = px_pt(line_height_pt(self.base_size, 1.55)) * 3.0
+        min_next = px_pt(line_height_pt(self.base_size, self.base_ls)) * 3.0
         need = kh + (px_pt(5.0) if kicker else 0.0) + title_h + rule_gap + rule_w
         self._heading_room(need, min_next)
         self.page_map[idx] = self._page_no()
@@ -2796,7 +3203,7 @@ class _Paginator:
         h = len(lines) * lh
         before = px_pt(19.0)
         after = px_pt(7.0)
-        min_next = px_pt(line_height_pt(self.base_size, 1.55)) * 2.6
+        min_next = px_pt(line_height_pt(self.base_size, self.base_ls)) * 2.6
         self._ensure_page("body")
         if self._has_content():
             if self.y + before + h + min_next > self.bottom + 0.5:
@@ -2824,7 +3231,7 @@ class _Paginator:
         h = len(lines) * lh
         before = px_pt(13.0)
         after = px_pt(4.0)
-        min_next = px_pt(line_height_pt(self.base_size, 1.55)) * 1.8
+        min_next = px_pt(line_height_pt(self.base_size, self.base_ls)) * 1.8
         self._ensure_page("body")
         if self._has_content():
             if self.y + before + h + min_next > self.bottom + 0.5:
@@ -3074,14 +3481,18 @@ class _Paginator:
         for w in col_w:
             xs.append(xs[-1] + w)
         variant = b.get("variant", "grid") or "grid"
-        st = table_style(self.theme, variant, b.get("header_fill"), b.get("header_color"), bool(b.get("zebra")))
+        st = table_style(self.theme, variant, b.get("header_fill"), b.get("header_color"), bool(b.get("zebra")),
+                         accent=b.get("accent"), border_color=b.get("border_color"), row_fill=b.get("row_fill"),
+                         alt_fill=b.get("alt_fill"), text_color=b.get("text_color"))
         variant = st["variant"]
         fs = float(b.get("font_size") or 9.5)
         hfs = float(b.get("header_size") or max(8.8, fs - 0.2))
-        pad_x = px_cm(0.20)
-        pad_y = px_cm(0.17)
-        pad_hy = px_cm(0.20)
-        lh = px_pt(line_height_pt(fs, 1.38))
+        pad_x_cm, pad_y_cm, pad_hy_cm = table_padding(b)
+        pad_x = px_cm(pad_x_cm)
+        pad_y = px_cm(pad_y_cm)
+        pad_hy = px_cm(pad_hy_cm)
+        tls = float(b.get("line_spacing") or 1.38)
+        lh = px_pt(line_height_pt(fs, tls))
         hlh = px_pt(line_height_pt(hfs, 1.32))
         align_param = b.get("align")
         align_cols = []
@@ -3151,7 +3562,7 @@ class _Paginator:
             span_w = sum(col_w[c:c + cs])
             inner_w = max(8.0, span_w - 2 * pad_x)
             a = _norm_align(cell["align"] or align_cols[c])
-            col = cell["color"] or self.ink
+            col = cell["color"] or st.get("text") or self.ink
             bold = bool(cell["bold"] or (b.get("first_col_bold") and c == 0))
             lines = wrap_rich(self.fb, parse_inline(cell["text"]), inner_w, role="body", size_px=px_pt(fs), color=col,
                               bold=bold, accent=self.accent_text, link_color=self.link_col, code_color=self.link_col, code_bg=self.code_bg)
@@ -3169,7 +3580,7 @@ class _Paginator:
         table_h = header_h + sum(row_h)
 
         caption = b.get("caption")
-        cap_label = b.get("caption_label") or "表"
+        cap_label = b.get("caption_label") or ""
         note = b.get("note")
         cap_lines = []
         cap_lh = 0.0
@@ -3703,7 +4114,7 @@ class _Paginator:
             h_px *= sc
             self.warnings.append("图片宽度超出水印版心，已按版心宽度缩放显示")
         caption = b.get("caption")
-        label = b.get("caption_label") or "图"
+        label = b.get("caption_label") or ""
         note = b.get("note")
         cap_lines = []
         cap_lh = 0.0

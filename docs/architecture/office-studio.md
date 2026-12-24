@@ -100,6 +100,31 @@ openpyxl 3.1.5、XlsxWriter 3.3.0、Pillow 11、lxml 5.3、numpy 2.1.3、matplot
   `AIGC` 字段；打开时沿用既有逻辑（默认写入，显式 `aigc=False` 可仅关闭单个产物）。技能文档
   已改为不手动传 `aigc`、不自行增删标识。
 
+### Word 引擎可扩宽配置与能力边界
+
+Word 引擎（`docx.py` + `docx_preview.py`）在保持既有默认视觉不变的前提下，把原先写死的部分
+扩宽为可选参数：
+
+- **白标与文档属性**：`Doc(brand=...)` 统一控制页眉右侧、封面署名、页脚兜底、图片替代文字与
+  `docProps` 署名；`brand=""` / `False` 完全不写引擎指纹；`cover_brand` / `brand_doc` /
+  `header_right` 可分别覆盖；`keywords` / `comments` / `last_modified_by` 可显式写入；
+  `author` 存在时 `last_modified_by` 默认跟随作者。默认不传 `brand` 时仍输出原有署名。
+- **封面**：保留 `editorial` / `dark` / `minimal` / `report` / `photo`，新增 `centered` /
+  `poster`；`art=False` 关闭装饰母题（保留功能性版式线），或选 `rings` / `waves` / `dots` /
+  `grid` / `diagonal`；`brand`、`title_size` / `subtitle_size` / `kicker_size`、`meta_columns`
+  可控；`Theme.with_(cover_style=..., art=...)` 可作为文档默认。
+- **正文与标题**：`line_spacing` / `space_after_pt` / `first_indent_chars` 控制正文默认排版，
+  段落级参数继续优先；`h1_page_break` 改 H1 全局默认分页行为；预览分页器同步读取这些默认值。
+- **表格**：`accent` / `border_color` / `row_fill` / `alt_fill` / `text_color` / `padding` /
+  `line_spacing` 覆盖主题派生样式，写入器与预览一致；默认仍按主题派生。
+- **页眉页脚与水印**：`even_odd_headers` 配合 `even_header_text` / `even_header_right` /
+  `even_footer_text` 生成偶数页页眉页脚；`Doc.watermark()` 写入页眉 VML 文字水印并在预览叠加，
+  默认不启用。
+- **元数据修复**：保存后移除模板自带的空白 `docProps/thumbnail.jpeg` 及其关系/内容类型引用，
+  并按正文回填 `app.xml` 的页数、字数、字符数、行数、段落数；不再出现 395×512 白图缩略图。
+- **边界**：原生脚注/尾注、批注/修订/宏/内容控件、内嵌字体、多栏与按节横向、外来 docx 保真
+  编辑仍未提供；多节结构仍为「封面节 + 正文节」。需要时在构建脚本侧绕开或交付说明中标注。
+
 ## 5. PPT 动效实现
 
 - `ppt_motion.py` 借鉴 MIT 许可的 `player462/dsh-pptx-animation`（`pptx_anim_compiler.py`，

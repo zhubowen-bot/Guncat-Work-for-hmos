@@ -1298,6 +1298,120 @@ class TestSampleReport(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# 可扩宽配置：白标 / 封面 / 表格 / 正文排版 / 水印与奇偶页眉
+# ---------------------------------------------------------------------------
+class TestWordFlexibility(unittest.TestCase):
+    def test_whitelabel_and_document_properties(self):
+        out = fresh_dir("whitelabel")
+        d = Doc(title="白标报告", author="示例律师事务所", brand="", header_text="页眉")
+        d.cover(kicker="MEMO", style="editorial")
+        d.h1("一、背景")
+        d.p("正文第一段，用于检查白标后不残留引擎署名。")
+        res = d.build(out / "whitelabel.docx", contact_sheet=False)
+        self.assertTrue(res["ok"], res["errors"])
+        z = zipfile.ZipFile(res["docx"])
+        names = z.namelist()
+        self.assertNotIn("docProps/thumbnail.jpeg", names)
+        core_xml = z.read("docProps/core.xml").decode("utf-8")
+        self.assertNotIn("Guncat", core_xml)
+        self.assertIn("示例律师事务所", core_xml)
+        hdr = "".join(z.read(n).decode("utf-8") for n in names if n.startswith("word/header"))
+        self.assertNotIn("Guncat", hdr)
+        app = etree.fromstring(z.read("docProps/app.xml"))
+        ans = "{http://schemas.openxmlformats.org/officeDocument/2006/extended-properties}"
+        self.assertGreaterEqual(int(app.findtext(ans + "Pages")), 1)
+        self.assertGreater(int(app.findtext(ans + "Words")), 0)
+        self.assertGreater(int(app.findtext(ans + "Characters")), 0)
+        # 封面不包含品牌署名文字
+        ctx = res["qa"].get("cover_ctx") if isinstance(res["qa"], dict) else None
+        if ctx:
+            self.assertFalse(any(t.get("tag") == "brand" for t in ctx.get("texts", [])))
+
+    def test_cover_styles_and_art_options(self):
+        theme = core.get_theme("editorial-ivory")
+        fb = pv.get_fontbook(theme)
+        base = {"title": "封面标题", "subtitle": "副标题", "kicker": "KICKER", "meta": [("机构", "ACME")]}
+        for style in ("centered", "poster"):
+            out = fresh_dir("cover_" + style)
+            cov = dict(base, style=style, brand="ACME STUDIO")
+            ctx = pv.prepare_cover({"title": "T", "author": "", "brand": "ACME STUDIO", "brand_doc": "ACME STUDIO",
+                                    "cover_brand": "ACME STUDIO"}, cov, out, 21.0, 29.7, theme, fb=fb)
+            self.assertEqual(ctx["style"], style)
+            self.assertTrue(ctx["images"] and Path(ctx["images"][0]["path"]).is_file())
+            self.assertTrue(any(t.get("tag") == "brand" and "ACME" in "".join(t.get("lines_text") or [])
+                                for t in ctx["texts"]))
+        # 关闭装饰与指定母题生成不同图片；关闭品牌后无 brand 文本
+        out = fresh_dir("cover_art")
+        ctx_plain = pv.prepare_cover({"title": "T", "author": "", "brand": "", "brand_doc": "", "cover_brand": ""},
+                                     dict(base, style="editorial", art=False, brand=""),
+                                     out / "plain", 21.0, 29.7, theme, fb=fb)
+        ctx_wave = pv.prepare_cover({"title": "T", "author": "", "brand": "", "brand_doc": "", "cover_brand": ""},
+                                    dict(base, style="editorial", art="waves", brand=""),
+                                    out / "wave", 21.0, 29.7, theme, fb=fb)
+        self.assertFalse(any(t.get("tag") == "brand" for t in ctx_plain["texts"]))
+        p1 = Path(ctx_plain["images"][0]["path"]).read_bytes()
+        p2 = Path(ctx_wave["images"][0]["path"]).read_bytes()
+        self.assertNotEqual(p1, p2)
+        # 主题级 cover_style / art 可作为默认
+        th = theme.with_(cover_style="centered", art=False)
+        d = Doc(title="主题封面", theme=th)
+        d.cover(meta=[])
+        self.assertEqual(d._cover["style"], "centered")
+        ctx_theme = pv.prepare_cover(d._cfg(), d._cover, out / "theme", 21.0, 29.7, th, fb=fb)
+        self.assertEqual(ctx_theme["style"], "centered")
+
+    def test_table_and_body_options(self):
+        out = fresh_dir("layout_opts")
+        d = Doc(title="排版参数", line_spacing=1.8, space_after_pt=12.0, first_indent_chars=0.0, h1_page_break=False)
+        d.h1("一章")
+        d.p("无首行缩进的正文段落。")
+        d.table(["列 A", "列 B"], [["a", "b"], ["c", "d"]], caption="参数表格",
+                accent="123456", border_color="654321", row_fill="F0F0F0", alt_fill="E0E0E0",
+                text_color="222222", padding={"x": 0.30, "y": 0.25, "header_y": 0.30}, line_spacing=1.5)
+        res = d.build(out / "opts.docx", contact_sheet=False)
+        self.assertTrue(res["ok"], res["errors"])
+        z = zipfile.ZipFile(res["docx"])
+        styles = z.read("word/styles.xml").decode("utf-8")
+        m = re.search(r'<w:style [^>]*w:styleId="Normal".*?</w:style>', styles, re.S)
+        self.assertIsNotNone(m)
+        self.assertIn('w:after="240"', m.group(0))
+        doc_xml = z.read("word/document.xml").decode("utf-8")
+        self.assertNotIn("pageBreakBefore", doc_xml)
+        self.assertNotIn("w:firstLine", doc_xml)
+        for token in ("123456", "654321", "F0F0F0", "E0E0E0", "222222"):
+            self.assertIn(token, doc_xml)
+        # 段落级显式参数仍可覆盖全局默认
+        d2 = Doc(title="覆盖", line_spacing=1.8, space_after_pt=12.0, first_indent_chars=0.0)
+        d2.h1("章")
+        d2.p("显式缩进段落", first_indent_pt=22.0, line_spacing=1.25, space_after_pt=3.0)
+        r2 = d2.build(out / "override.docx", contact_sheet=False)
+        self.assertTrue(r2["ok"], r2["errors"])
+        doc2 = zipfile.ZipFile(r2["docx"]).read("word/document.xml").decode("utf-8")
+        self.assertIn("w:firstLine", doc2)
+
+    def test_watermark_and_even_odd_headers(self):
+        out = fresh_dir("watermark")
+        d = Doc(title="水印文档", header_text="ODD-HEADER", header_right="ODD-RIGHT",
+                even_odd_headers=True, even_header_text="EVEN-HEADER", even_header_right="EVEN-RIGHT")
+        d.watermark("CONFIDENTIAL", color="FF0000", opacity=0.1, angle=-45, size=54)
+        d.h1("一章")
+        d.p("正文内容，用于检查水印与奇偶页眉。")
+        d.page_break()
+        d.p("第二页正文，用于检查偶数页页眉。")
+        res = d.build(out / "watermark.docx", contact_sheet=False)
+        self.assertTrue(res["ok"], res["errors"])
+        z = zipfile.ZipFile(res["docx"])
+        settings = z.read("word/settings.xml").decode("utf-8")
+        self.assertIn("evenAndOddHeaders", settings)
+        hdrs = {n: z.read(n).decode("utf-8") for n in z.namelist() if n.startswith("word/header")}
+        self.assertTrue(any("ODD-HEADER" in x for x in hdrs.values()))
+        self.assertTrue(any("EVEN-HEADER" in x for x in hdrs.values()))
+        self.assertTrue(all("v:textpath" in x and "CONFIDENTIAL" in x for x in hdrs.values()))
+        Document(res["docx"])
+        self.assertGreaterEqual(len(res["previews"]), 2)
+
+
+# ---------------------------------------------------------------------------
 def main():
     t0 = time.time()
     loader = unittest.TestLoader()

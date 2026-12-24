@@ -67,7 +67,7 @@ TOC_HINT = "目录由 Word 域生成。首次打开若提示更新域，请选�
 STATIC_TOC_NOTE = "目录为静态生成，页码与本文档的近似分页预览一致。"
 AIGC_END_LEAD = pv.AIGC_NOTICE_LEAD
 AIGC_END_TEXT = pv.AIGC_NOTICE_TEXT
-COVER_STYLES = ("editorial", "dark", "minimal", "report", "photo")
+COVER_STYLES = ("editorial", "dark", "minimal", "report", "photo", "centered", "poster")
 CHART_KINDS = pv.CHART_KINDS
 FOOTER_AI = AIGC_LABEL
 
@@ -179,7 +179,11 @@ class Doc:
 
     def __init__(self, title="", subtitle="", theme="editorial-ivory", author="", meta=None, page="A4",
                  margins=(2.2, 2.0, 2.0, 2.0), header_text=None, footer_text=None, aigc=None,
-                 body_size=11.0, toc_hint=None):
+                 body_size=11.0, toc_hint=None, header_right=None, brand=None, cover_brand=None,
+                 brand_doc=None, keywords=None, comments=None, last_modified_by=None,
+                 line_spacing=1.55, space_after_pt=7.0, first_indent_chars=2.0,
+                 h1_page_break=True, cover_style=None, even_odd_headers=False,
+                 even_header_text=None, even_header_right=None, even_footer_text=None):
         self.title = str(title or "")
         self.subtitle = str(subtitle or "")
         self.theme = core.get_theme(theme) if not isinstance(theme, core.Theme) else theme
@@ -188,8 +192,26 @@ class Doc:
         # None = 跟随应用设置「AI生成标识」(默认关闭); 总开关关闭时即使显式传 True 也不写标识。
         self.aigc = core.resolve_aigc(aigc)
         self.header_text = header_text
+        self.header_right = header_right
         self.footer_text = footer_text
         self.body_size = float(body_size)
+        # brand: None=沿用既有引擎署名；字符串=自定义署名；""/False=清除引擎署名
+        self.brand = brand
+        self.cover_brand = cover_brand
+        self.brand_doc = brand_doc
+        self.keywords = keywords
+        self.comments = comments
+        self.last_modified_by = last_modified_by
+        self.line_spacing = float(line_spacing if line_spacing is not None else 1.55)
+        self.space_after_pt = float(space_after_pt if space_after_pt is not None else 7.0)
+        self.first_indent_chars = float(first_indent_chars if first_indent_chars is not None else 2.0)
+        self.h1_page_break = bool(h1_page_break)
+        self.cover_style = cover_style
+        self.even_odd_headers = bool(even_odd_headers)
+        self.even_header_text = even_header_text
+        self.even_header_right = even_header_right
+        self.even_footer_text = even_footer_text
+        self._watermark = None
         self.toc_hint = toc_hint if toc_hint is not None else TOC_HINT
         self._toc_cfg = None
         self._cover = None
@@ -268,10 +290,34 @@ class Doc:
 
     def _cfg(self):
         header_left = self.header_text if self.header_text is not None else (self.title or "")
-        header_right = "Guncat Office Studio"
-        footer_left = self.footer_text if self.footer_text is not None else (self.title or "Guncat Office Studio")
+        brand_text = self._brand_text()
+        if self.header_right is not None:
+            header_right = self.header_right
+        elif self.brand is not None:
+            header_right = brand_text
+        else:
+            header_right = "Guncat Office Studio"
+        if self.cover_brand is not None:
+            cover_brand = self.cover_brand
+        elif self.brand is not None:
+            cover_brand = brand_text
+        else:
+            cover_brand = "GUNCAT OFFICE STUDIO"
+        if self.brand_doc is not None:
+            brand_doc = self.brand_doc
+        elif self.brand is not None:
+            brand_doc = brand_text
+        else:
+            brand_doc = "Guncat Office Studio"
+        footer_default = self.title or brand_doc or brand_text or ""
+        footer_left = self.footer_text if self.footer_text is not None else footer_default
         if self.aigc and AIGC_LABEL not in str(footer_left):
             footer_left = (str(footer_left) + "  ·  " + AIGC_LABEL) if footer_left else AIGC_LABEL
+        even_header_left = header_left if self.even_header_text is None else self.even_header_text
+        even_header_right_v = header_right if self.even_header_right is None else self.even_header_right
+        even_footer = footer_left if self.even_footer_text is None else self.even_footer_text
+        if self.aigc and AIGC_LABEL not in str(even_footer):
+            even_footer = (str(even_footer) + "  ·  " + AIGC_LABEL) if even_footer else AIGC_LABEL
         return {
             "title": self.title, "subtitle": self.subtitle, "author": self.author,
             "page_w_cm": self.page_w_cm, "page_h_cm": self.page_h_cm,
@@ -280,8 +326,21 @@ class Doc:
             "content_w_cm": self.content_w_cm, "content_h_cm": self.content_h_cm,
             "header_left": str(header_left), "header_right": str(header_right),
             "footer_left": str(footer_left), "aigc": self.aigc, "body_size_pt": self.body_size,
+            "brand": brand_text, "cover_brand": cover_brand, "brand_doc": brand_doc,
+            "body_line_spacing": self.line_spacing, "body_space_after_pt": self.space_after_pt,
+            "body_first_indent_chars": self.first_indent_chars, "h1_page_break": self.h1_page_break,
+            "even_odd_headers": self.even_odd_headers,
+            "even_header_left": str(even_header_left), "even_header_right": str(even_header_right_v),
+            "even_footer_left": str(even_footer), "watermark": dict(self._watermark) if self._watermark else None,
             "header_top_cm": 0.95, "header_line_cm": 1.568, "footer_bottom_cm": 0.90,
         }
+
+    def _brand_text(self):
+        if self.brand is None:
+            return "Guncat Office Studio"
+        if self.brand is False:
+            return ""
+        return str(self.brand).strip()
 
     def _add(self, block):
         self._blocks.append(block)
@@ -303,13 +362,20 @@ class Doc:
     # ======================================================================
     # 封面 / 目录
     # ======================================================================
-    def cover(self, kicker="", title=None, subtitle=None, meta=None, image=None, style="editorial", accent=None):
+    def cover(self, kicker="", title=None, subtitle=None, meta=None, image=None, style=None, accent=None,
+              brand=None, art=None, motif=None, title_size=None, subtitle_size=None,
+              kicker_size=None, meta_columns=None):
         """设置封面（独立分节、零页边距、无页眉页脚；文字全部为 Word 原生可编辑段落）。
 
-        style: editorial | dark | minimal | report | photo（image 必填，未给时回退 dark 艺术背景）。
+        style: editorial | dark | minimal | report | photo（image 必填，未给时回退 dark 艺术背景）
+                | centered | poster；未传时回退 cover_style / 主题 cover_style / editorial。
         可传 image 作为满版 / 半版 / 嵌入图片；accent 覆写强调色。meta 可为 dict 或 [(label, value)]。
+        brand 覆盖封面署名（""/False 隐藏）；art=False/"none" 关闭装饰母题，或 rings|waves|dots|grid|diagonal；
+        title_size / subtitle_size / kicker_size 可指定字号，meta_columns 控制元信息列数。
         """
-        st = str(style or "editorial").strip().lower()
+        st_raw = style if style not in (None, "") else (self.cover_style or getattr(self.theme, "cover_style", None) or "editorial")
+        st = str(st_raw).strip().lower()
+        art_val = art if art is not None else motif
         self._cover = {
             "kicker": "" if kicker is None else str(kicker),
             "title": self.title if title is None else str(title),
@@ -318,6 +384,12 @@ class Doc:
             "image": str(image) if image else None,
             "style": st,
             "accent": accent,
+            "brand": brand,
+            "art": art_val,
+            "title_size": title_size,
+            "subtitle_size": subtitle_size,
+            "kicker_size": kicker_size,
+            "meta_columns": meta_columns,
         }
         return self
 
@@ -341,10 +413,26 @@ class Doc:
         self._add({"type": "toc", "page_break": bool(self._blocks)})
         return self
 
+    def watermark(self, text=None, color=None, opacity=0.08, angle=-45, size=60):
+        """可选页面水印（正文节，非封面）。默认不启用；text 为空时关闭。"""
+        if text is None or str(text).strip() == "":
+            self._watermark = None
+            return self
+        self._watermark = {
+            "text": str(text),
+            "color": color,
+            "opacity": max(0.0, min(1.0, float(opacity if opacity is not None else 0.08))),
+            "angle": float(angle if angle is not None else -45),
+            "size": float(size or 60),
+        }
+        return self
+
     # ======================================================================
     # 标题
     # ======================================================================
-    def h1(self, text, number=None, kicker=None, page_break=True, toc=True, size=None):
+    def h1(self, text, number=None, kicker=None, page_break=None, toc=True, size=None):
+        if page_break is None:
+            page_break = self.h1_page_break
         return self._add({"type": "h1", "text": str(text), "number": number, "kicker": kicker,
                           "page_break": bool(page_break), "toc": bool(toc), "size": size})
 
@@ -394,11 +482,14 @@ class Doc:
     # ======================================================================
     def table(self, headers, rows, widths=None, align=None, caption=None, note=None, zebra=False, font_size=9.5,
               header_fill=None, variant="grid", header_color=None, header_size=None, first_col_bold=False,
-              page_break=False):
+              page_break=False, accent=None, border_color=None, row_fill=None, alt_fill=None,
+              text_color=None, padding=None, line_spacing=None):
         """复杂表格。headers 为列名列表；rows 为行列表，单元格可为字符串/数字或
         {'text','colspan','rowspan','bold','color','fill','align'}。
         widths 为相对列权重（自动归一化到版心宽度）；variant: grid | three-line | lines | striped | minimal；
-        zebra=True 斑马纹；caption 自动编号“表 N”；note 为来源/口径注释；表头行跨页重复。"""
+        zebra=True 斑马纹；caption 自动编号“表 N”；note 为来源/口径注释；表头行跨页重复。
+        accent / border_color / row_fill / alt_fill / text_color 可覆盖主题派生配色；
+        padding 为单元格内边距（cm，数字 / [x,y] / {x,y,header_y}）；line_spacing 控制表内行距。"""
         headers = ["" if h is None else (str(h.get("text", "")) if isinstance(h, dict) else str(h)) for h in (headers or [])]
         rows = [list(r) if isinstance(r, (list, tuple)) else [r] for r in (rows or [])]
         if not headers and not rows:
@@ -420,7 +511,9 @@ class Doc:
                           "caption_label": cap_label, "note": note, "zebra": bool(zebra),
                           "font_size": float(font_size or 9.5), "header_fill": header_fill, "header_color": header_color,
                           "header_size": header_size, "variant": variant or "grid", "first_col_bold": bool(first_col_bold),
-                          "page_break": bool(page_break)})
+                          "accent": accent, "border_color": border_color, "row_fill": row_fill,
+                          "alt_fill": alt_fill, "text_color": text_color, "padding": padding,
+                          "line_spacing": line_spacing, "page_break": bool(page_break)})
 
     # ======================================================================
     # 图片 / 图表
@@ -641,6 +734,72 @@ def _tabs_el(tabs):
     return tabs_el
 
 
+def _finalize_docx_package(path, page_count=1, brand=""):
+    """清理默认模板的空白缩略图，并回填 app.xml 的页数 / 字数等统计。"""
+    p = Path(path)
+    tmp = p.with_suffix(p.suffix + ".tmpfin")
+    with zipfile.ZipFile(p, "r") as zin:
+        names = zin.namelist()
+        data = {n: zin.read(n) for n in names}
+    data.pop("docProps/thumbnail.jpeg", None)
+    if "_rels/.rels" in data:
+        root = etree.fromstring(data["_rels/.rels"])
+        for rel in list(root):
+            target = (rel.get("Target") or "").replace("\\", "/").lstrip("/")
+            rtype = rel.get("Type") or ""
+            if target == "docProps/thumbnail.jpeg" or rtype.endswith("/thumbnail"):
+                root.remove(rel)
+        data["_rels/.rels"] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone="yes")
+    remaining_jpeg = any(n.lower().endswith((".jpg", ".jpeg")) for n in data)
+    if "[Content_Types].xml" in data:
+        root = etree.fromstring(data["[Content_Types].xml"])
+        if not remaining_jpeg:
+            for el in list(root):
+                if el.tag.endswith("Default") and (el.get("Extension") or "").lower() in ("jpg", "jpeg"):
+                    root.remove(el)
+        data["[Content_Types].xml"] = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone="yes")
+
+    doc_text = ""
+    paras = 0
+    lines = 0
+    if "word/document.xml" in data:
+        try:
+            wroot = etree.fromstring(data["word/document.xml"])
+            wn = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            wts = [t.text or "" for t in wroot.iter("{%s}t" % wn)]
+            doc_text = "".join(wts)
+            para_texts = ["".join(t.text or "" for t in p_el.iter("{%s}t" % wn)) for p_el in wroot.iter("{%s}p" % wn)]
+            nonempty = [t for t in para_texts if t.strip()]
+            paras = len(nonempty)
+            lines = sum(max(1, int(math.ceil(len(t) / 40.0))) for t in nonempty)
+        except Exception:
+            doc_text = ""
+    chars_ws = len(doc_text)
+    chars = len(re.sub(r"\s+", "", doc_text))
+    words = len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]|[A-Za-z0-9]+(?:[._%+\-][A-Za-z0-9]+)*", doc_text))
+    pages = max(1, int(page_count or 1))
+    if "docProps/app.xml" in data:
+        try:
+            approot = etree.fromstring(data["docProps/app.xml"])
+            APP_NS = "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"
+            vals = {"Pages": pages, "Words": words, "Characters": chars, "CharactersWithSpaces": chars_ws,
+                    "Lines": max(1, lines), "Paragraphs": max(1, paras),
+                    "Application": brand or "", "Company": brand or ""}
+            for tag, val in vals.items():
+                el = approot.find("{%s}%s" % (APP_NS, tag))
+                if el is None:
+                    el = etree.SubElement(approot, "{%s}%s" % (APP_NS, tag))
+                el.text = str(val)
+            data["docProps/app.xml"] = etree.tostring(approot, xml_declaration=True, encoding="UTF-8", standalone="yes")
+        except Exception:
+            pass
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zout:
+        for n in list(dict.fromkeys(names + list(data.keys()))):
+            if n in data:
+                zout.writestr(n, data[n])
+    os.replace(tmp, p)
+
+
 class _DocxWriter:
     def __init__(self, doc_obj, blocks, cover_ctx, toc_cfg, toc_entries, page_count, asset_dir, produce_id, cfg, warnings=None):
         self.doc_obj = doc_obj
@@ -689,21 +848,38 @@ class _DocxWriter:
         self._write_blocks()
         self._finish_settings()
         self.doc.save(str(path))
+        _finalize_docx_package(path, self.page_count, self.doc_obj._brand_text())
         return str(path)
 
     def _setup_document(self):
         cp = self.doc.core_properties
+        brand_text = self.doc_obj._brand_text()
         cp.title = self.doc_obj.title or ""
         cp.subject = self.doc_obj.subtitle or ""
-        cp.author = self.doc_obj.author or "Guncat Office Studio"
-        cp.last_modified_by = "Guncat Office Studio"
+        cp.author = self.doc_obj.author or brand_text
+        if self.doc_obj.last_modified_by is not None:
+            cp.last_modified_by = str(self.doc_obj.last_modified_by)
+        elif self.doc_obj.author:
+            cp.last_modified_by = self.doc_obj.author
+        else:
+            cp.last_modified_by = brand_text
+        kw = self.doc_obj.keywords
+        if kw is None:
+            kw = ("%s; %s" % (brand_text, self.theme.name)) if brand_text else ""
+            if self.doc_obj.aigc:
+                kw = (kw + "; " + AIGC_LABEL) if kw else AIGC_LABEL
         if self.doc_obj.aigc:
-            cp.keywords = "Guncat Office Studio; %s; %s" % (self.theme.name, AIGC_LABEL)
-            cp.comments = "本文件由 Guncat Office Studio 生成，含人工智能生成内容（AI生成），采用前请核实关键信息与数据。"
+            cp.keywords = kw
+            if self.doc_obj.comments is not None:
+                cp.comments = str(self.doc_obj.comments)
+            elif brand_text:
+                cp.comments = "本文件由 %s 生成，含人工智能生成内容（AI生成），采用前请核实关键信息与数据。" % brand_text
+            else:
+                cp.comments = "本文件含人工智能生成内容（AI生成），采用前请核实关键信息与数据。"
         else:
             # 关闭标识时文档属性里也不留任何 AI 生成相关字样/隐式线索
-            cp.keywords = "Guncat Office Studio; %s" % self.theme.name
-            cp.comments = ""
+            cp.keywords = kw
+            cp.comments = "" if self.doc_obj.comments is None else str(self.doc_obj.comments)
         cp.category = "Report"
         cp.revision = 1
         now = _dt.datetime.now().replace(microsecond=0)
@@ -749,6 +925,8 @@ class _DocxWriter:
     def _finish_settings(self):
         # updateFields 位于 compat 之前（CT_Settings 顺序）；不写入多余 flag
         self._setting("w:updateFields", {"w:val": "true"})
+        if self.cfg.get("even_odd_headers"):
+            self._setting("w:evenAndOddHeaders")
         if self.bg and self.bg.upper() != "FFFFFF":
             self._setting("w:displayBackgroundShape", None, near="after_zoom")
 
@@ -842,7 +1020,8 @@ class _DocxWriter:
 
         defs = [
             # name, role, size, bold, color, kwargs
-            ("Normal", "body", self.doc_obj.body_size, False, ink, dict(before=0, after=7, ls=1.55, widow=True)),
+            ("Normal", "body", self.doc_obj.body_size, False, ink,
+             dict(before=0, after=self.doc_obj.space_after_pt, ls=self.doc_obj.line_spacing, widow=True)),
             ("Title", "display", 40.0, True, ink, dict(before=0, after=0, ls=1.18, keep_next=True, keep_lines=True)),
             ("Subtitle", "body", 15.0, False, muted, dict(before=0, after=0, ls=1.40)),
             ("Heading 1", "display", 21.0, True, ink, dict(before=0, after=16, ls=1.22, keep_next=True, keep_lines=True, outline=0,
@@ -948,8 +1127,14 @@ class _DocxWriter:
 
     def _setup_header_footer(self, body_sec):
         hr = core.mix(self.bg, self.line, 0.92)
-        # ---------- 页眉 ----------
-        hdr = body_sec.header
+        self._fill_header(body_sec.header, self.cfg.get("header_left"), self.cfg.get("header_right"), hr)
+        self._fill_footer(body_sec.footer, self.cfg.get("footer_left"), hr)
+        if self.cfg.get("even_odd_headers"):
+            self._fill_header(body_sec.even_page_header, self.cfg.get("even_header_left"),
+                              self.cfg.get("even_header_right"), hr)
+            self._fill_footer(body_sec.even_page_footer, self.cfg.get("even_footer_left"), hr)
+
+    def _fill_header(self, hdr, left, right, hr):
         hdr.is_linked_to_previous = False
         hp = hdr.paragraphs[0]
         for ch in list(hp._p):
@@ -958,14 +1143,15 @@ class _DocxWriter:
         self._pf(hp, style="Header", before=0, after=0, line_pt=pv.line_height_pt(8.0, 1.3),
                  tabs=[(self.doc_obj.content_w_cm, "right", None)],
                  border={"bottom": {"color": hr, "sz": 4, "space": 4}})
-        if self.cfg.get("header_left"):
+        if left:
             self._style_run(hp.add_run("▍ "), role="body", size=8.0, color=self.accent, bold=True)
-            self._style_run(hp.add_run(self.cfg["header_left"]), role="body", size=8.0, color=self.muted, bold=False)
-        if self.cfg.get("header_right"):
+            self._style_run(hp.add_run(left), role="body", size=8.0, color=self.muted, bold=False)
+        if right:
             hp.add_run("\t")
-            self._style_run(hp.add_run(self.cfg["header_right"]), role="body", size=8.0, color=self.faint, bold=False)
-        # ---------- 页脚 ----------
-        ftr = body_sec.footer
+            self._style_run(hp.add_run(right), role="body", size=8.0, color=self.faint, bold=False)
+        self._watermark_run(hp)
+
+    def _fill_footer(self, ftr, left, hr):
         ftr.is_linked_to_previous = False
         fp = ftr.paragraphs[0]
         for ch in list(fp._p):
@@ -974,15 +1160,59 @@ class _DocxWriter:
         self._pf(fp, style="Footer", before=0, after=0, line_pt=pv.line_height_pt(8.0, 1.3),
                  tabs=[(self.doc_obj.content_w_cm, "right", None)],
                  border={"top": {"color": hr, "sz": 4, "space": 4}})
-        if self.cfg.get("footer_left"):
+        if left:
             self._style_run(fp.add_run("▍ "), role="body", size=8.0, color=self.accent, bold=True)
-            self._style_run(fp.add_run(self.cfg["footer_left"]), role="body", size=8.0, color=self.muted, bold=False)
+            self._style_run(fp.add_run(left), role="body", size=8.0, color=self.muted, bold=False)
         fp.add_run("\t")
         self._style_run(fp.add_run("第 "), role="body", size=8.0, color=self.faint, bold=False)
         self._field(fp, "PAGE", "1", size=8.0, color=self.muted, bold=True)
         self._style_run(fp.add_run(" 页 / 共 "), role="body", size=8.0, color=self.faint, bold=False)
         self._field(fp, "NUMPAGES", str(self.page_count), size=8.0, color=self.muted, bold=True)
         self._style_run(fp.add_run(" 页"), role="body", size=8.0, color=self.faint, bold=False)
+
+    def _watermark_run(self, p):
+        wm = self.cfg.get("watermark")
+        if not wm or not str(wm.get("text") or "").strip():
+            return
+        text = str(wm["text"])
+        color = self._color(wm.get("color"), self.muted)
+        fill = "#" + _hex(color)
+        opacity = max(0.0, min(1.0, float(wm.get("opacity", 0.08))))
+        angle = float(wm.get("angle", -45)) % 360.0
+        size = float(wm.get("size") or 60)
+        wpt = self.doc_obj.page_w_cm / 2.54 * 72.0 * 0.82
+        hpt = max(24.0, size * 1.8)
+
+        def esc(s):
+            return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+        font = self.fonts["body"]["east"]
+        xml = (
+            '<w:pict xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+            'xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">'
+            '<v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e">'
+            '<v:formulas><v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/><v:f eqn="sum 0 0 @2"/>'
+            '<v:f eqn="sum 21600 0 @3"/><v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/><v:f eqn="if @0 0 @2"/>'
+            '<v:f eqn="if @0 @4 21600"/><v:f eqn="mid @5 @6"/><v:f eqn="mid @8 @5"/><v:f eqn="mid @7 @8"/>'
+            '<v:f eqn="mid @6 @7"/><v:f eqn="sum @6 0 @5"/></v:formulas>'
+            '<v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/>'
+            '<v:textpath on="t" fitshape="t"/><v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles>'
+            '<o:lock v:ext="edit" text="t" shapetype="t"/></v:shapetype>'
+            '<v:shape id="PowerPlusWaterMarkObject" o:spid="_x0000_s2049" type="#_x0000_t136" '
+            'style="position:absolute;left:0;text-align:left;margin-left:0;margin-top:0;width:%.1fpt;height:%.1fpt;'
+            'rotation:%.1f;z-index:-251658752;mso-position-horizontal:center;mso-position-horizontal-relative:margin;'
+            'mso-position-vertical:center;mso-position-vertical-relative:margin" o:allowincell="f" fillcolor="%s" stroked="f">'
+            '<v:fill opacity="%.3f"/>'
+            '<v:textpath style="font-family:&quot;%s&quot;;font-size:%.1fpt" string="%s"/>'
+            '</v:shape></w:pict>'
+        ) % (wpt, hpt, angle, fill, opacity, esc(font), size, esc(text))
+        try:
+            run = p.add_run()
+            rpr = run._r.get_or_add_rPr()
+            rpr.append(_el("w:noProof"))
+            run._r.append(parse_xml(xml))
+        except Exception as exc:
+            self.warnings.append("水印写入失败：%s" % exc)
 
     def _field(self, p, instr, cached="", role="body", size=8.0, color=None, bold=False):
         r1 = p.add_run()
@@ -1239,7 +1469,8 @@ class _DocxWriter:
             if ch is not None:
                 if tag == "wp:docPr":
                     ch.set("name", name)
-                    ch.set("descr", alt or (name + "（Guncat Office Studio 生成）"))
+                    brand_mark = self.doc_obj._brand_text()
+                    ch.set("descr", alt or (name + ("（%s 生成）" % brand_mark if brand_mark else "")))
                 anchor.append(ch)
         drawing.replace(inline, anchor)
 
@@ -1402,14 +1633,15 @@ class _DocxWriter:
             first_pt = float(first_pt)
             chars = None
         elif indent:
-            first_pt = 2.0 * size
-            chars = "200"
+            fi = float(self.doc_obj.first_indent_chars)
+            first_pt = fi * size
+            chars = str(int(round(fi * 100))) if fi > 0 else None
         else:
             first_pt = 0.0
             chars = None
         before = float(b.get("space_before_pt")) if b.get("space_before_pt") is not None else 0.0
-        after = float(b.get("space_after_pt")) if b.get("space_after_pt") is not None else (11.0 if lead else 7.0)
-        ls = float(b.get("line_spacing") or (1.62 if lead else 1.55))
+        after = float(b.get("space_after_pt")) if b.get("space_after_pt") is not None else (11.0 if lead else self.doc_obj.space_after_pt)
+        ls = float(b.get("line_spacing") or (1.62 if lead else self.doc_obj.line_spacing))
         p = self.doc.add_paragraph()
         self._pf(p, style="Lead" if lead else "Normal", align=align, before=before, after=after,
                  line_pt=pv.line_height_pt(size, ls), page_break_before=brk, keep_lines=False, widow=True,
@@ -1774,14 +2006,15 @@ class _DocxWriter:
         if abs(tot - self.doc_obj.content_w_cm) > 0.01:
             col_widths = [w * self.doc_obj.content_w_cm / tot for w in col_widths]
         variant = b.get("variant", "grid") or "grid"
-        st = pv.table_style(self.theme, variant, b.get("header_fill"), b.get("header_color"), bool(b.get("zebra")))
+        st = pv.table_style(self.theme, variant, b.get("header_fill"), b.get("header_color"), bool(b.get("zebra")),
+                            accent=b.get("accent"), border_color=b.get("border_color"), row_fill=b.get("row_fill"),
+                            alt_fill=b.get("alt_fill"), text_color=b.get("text_color"))
         variant = st["variant"]
         fs = float(b.get("font_size") or 9.5)
         hfs = float(b.get("header_size") or max(8.8, fs - 0.2))
-        pad_x = 0.20
-        pad_y = 0.17
-        pad_hy = 0.20
-        lh = pv.line_height_pt(fs, 1.38)
+        pad_x, pad_y, pad_hy = pv.table_padding(b)
+        tls = float(b.get("line_spacing") or 1.38)
+        lh = pv.line_height_pt(fs, tls)
         hlh = pv.line_height_pt(hfs, 1.32)
         cm = lambda pt: pt / 72.0 * 2.54
         fb = pv.get_fontbook(self.theme)
@@ -1849,7 +2082,7 @@ class _DocxWriter:
             r, c, cs, rs = cell["r"], cell["c"], cell["cs"], cell["rs"]
             span_w = sum(col_widths[c:c + cs])
             a = pv._norm_align(cell["align"] or align_cols[c])
-            col = self._color(cell["color"], self.ink)
+            col = self._color(cell["color"], st.get("text") or self.ink)
             bold = bool(cell["bold"] or (b.get("first_col_bold") and c == 0))
             nlines = len(_measure(cell["text"], span_w - 2 * pad_x, fs, col, bold))
             ch = nlines * cm(lh) + 2 * pad_y
