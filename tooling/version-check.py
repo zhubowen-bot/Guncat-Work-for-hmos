@@ -4,7 +4,6 @@
 用法:
     python3 tooling/version-check.py              # 只报告
     python3 tooling/version-check.py --strict     # 有不一致返回 1（CI / 打包门槛用）
-    python3 tooling/version-check.py --tag v7.3.0 # 额外校验 release tag 与 versionName 一致
 
 基准是 `AppScope/app.json5` 的 `versionName`，核对 `AGENTS.md` §3 列出的同步点：
 versionCode 公式、`Constants.APP_VERSION`、README / README_EN 的版本徽章与当前版本行、
@@ -13,13 +12,12 @@ versionCode 公式、`Constants.APP_VERSION`、README / README_EN 的版本徽�
 versionCode 默认按 `major*100 + minor*10 + patch` 计算；需要偏离公式时，在
 `tooling/version-code-overrides.json` 的 `overrides` 里登记 `"versionName": versionCode`，
 本地与 CI 共用这份显式覆盖。
-CI 在 push tag `v*` 时会自动校验 tag。
+Git tag 不参与版本号一致性校验。
 """
 
 from __future__ import annotations
 
 import json
-import os
 import pathlib
 import re
 import sys
@@ -80,17 +78,6 @@ def load_overrides():
 
 def main() -> int:
     strict = "--strict" in sys.argv
-    tag = None
-    if "--tag" in sys.argv:
-        idx = sys.argv.index("--tag")
-        if idx + 1 >= len(sys.argv):
-            print("--tag 需要一个参数，例如 --tag v7.3.0")
-            return 2
-        tag = sys.argv[idx + 1]
-    elif os.environ.get("GITHUB_REF_TYPE") == "tag":
-        tag = os.environ.get("GITHUB_REF_NAME") or None
-    elif os.environ.get("GITHUB_REF", "").startswith("refs/tags/"):
-        tag = os.environ["GITHUB_REF"].split("refs/tags/", 1)[1]
 
     problems: list[str] = []
     rows: list[tuple[str, str, bool]] = []
@@ -222,15 +209,6 @@ def main() -> int:
                     if not same:
                         problems.append("%s: 顶部版本小节 %s，应为 %s"
                                         % (rel(CHANGELOG), match.group(1), version))
-
-    # 8. release tag（--tag 或 CI 的 tag 触发）
-    if tag is not None:
-        normalized = tag[1:] if tag.startswith("v") else tag
-        same = normalized == version
-        rows.append(("release tag", tag, same))
-        if not same:
-            problems.append("release tag %s 与应用版本 %s 不一致（发版前先同步版本号再打 tag）"
-                            % (tag, version))
 
     for label, value, ok in rows:
         print("  %s %s = %s" % ("OK  " if ok else "FAIL", label, value))

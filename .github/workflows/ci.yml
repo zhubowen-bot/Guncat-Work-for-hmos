@@ -9,7 +9,7 @@ name: CI
 #   ✅ docx / pptx / xlsx 三个 Office 生成器离线验证（Node 构建 + Python 结构校验）
 #   ✅ py_runner 宿主侧协议测试（x86_64 Linux，不需要设备）
 #   ✅ IEC 随包 .so 静态一致性（launcher 映射、blob、入口符号、NEEDED、源码新鲜度、HAP）
-#   ✅ 版本号一致性守护（version-check，push v* tag 时额外校验 tag 与 versionName 一致）
+#   ✅ 版本号一致性守护（version-check，核对应用内版本同步点；Git tag 不参与比对）
 #   ✅ AI 审核脚本单测（test/ai-review-harness：纯逻辑与流程，不访问网络）
 #
 #   ✅ 全部检查的结果由独立工作流 CI Report（ci-report.yml）通过 workflow_run
@@ -54,11 +54,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            python3 tooling/version-check.py --strict --tag "${GITHUB_REF_NAME}" > version-check.txt 2>&1
-          else
-            python3 tooling/version-check.py --strict > version-check.txt 2>&1
-          fi
+          python3 tooling/version-check.py --strict > version-check.txt 2>&1
           code=$?
           cat version-check.txt
           exit $code

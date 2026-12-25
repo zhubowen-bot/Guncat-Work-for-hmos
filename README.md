@@ -315,4 +315,4 @@ GitHub Actions 运行项目的自动化检查，并在同仓库 PR 的每个提�
 
 ### Tool: github-actions
 
-版本号一致性由 [`tooling/version-check.py`](tooling/version-check.py) 校验；本地可用 `python3 tooling/version-check.py --strict` 检查，`--tag vX.Y.Z` 可提前验证发版标签。需要偏离 `major*100+minor*10+patch` 公式的 versionCode 在 [`tooling/version-code-overrides.json`](tooling/version-code-overrides.json) 显式登记。
+版本号一致性由 [`tooling/version-check.py`](tooling/version-check.py) 校验；本地可用 `python3 tooling/version-check.py --strict` 检查。Git tag 不参与该检查。需要偏离 `major*100+minor*10+patch` 公式的 versionCode 在 [`tooling/version-code-overrides.json`](tooling/version-code-overrides.json) 显式登记。

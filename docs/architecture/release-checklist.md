@@ -81,7 +81,7 @@ libs 里的 `.py`，所以 `.py` 必须在 extras 或 zip 里）。
 - 发布 HAP 必须签名；正式包与 Beta 包的 `bundleName` 以 `AppScope/app.json5` 为准。
 - 同步后用旧版本号全仓搜索一遍；历史发布说明与已发布版本的 changelog 小节保持原样。
 - 同步完跑 `python3 tooling/version-check.py --strict`（CI 与 `tools/build-check.ps1` 也会跑）；
-  发版 tag 必须是 `v<versionName>`，CI 在 push `v*` tag 时会校验。
+  Git tag 不参与版本号一致性校验。
 - versionCode 默认按 `major*100 + minor*10 + patch`；偏离公式时在
   `tooling/version-code-overrides.json` 的 `overrides` 登记，本地与 CI 校验共用。
 - `docs/releases/` 与 `docs/ALIGNMENT_STATUS.md` 是三端发布材料，不在单仓库发版清单内；

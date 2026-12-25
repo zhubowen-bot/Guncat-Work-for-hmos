@@ -68,8 +68,8 @@ CA bundle 可用性（curl/python/git 真握手），以及 npm 解包宿主回�
 - 版本号一致性对应 `tooling/version-check.py`：以 `AppScope/app.json5` 的 `versionName` 为基准，
   核对 `Constants.APP_VERSION`、README 中英文的徽章 / 当前版本行 / 更新记录范围、玩转应用
   `hero-sub` 与维护指南「本次修订」、真机验证文档的「应用版本」、`CHANGELOG.md` 顶部小节，
-  并校验 `versionCode`（默认公式，偏离时以 `tooling/version-code-overrides.json` 的显式覆盖为准）；
-  push tag `v*` 时额外要求 tag 与 `versionName` 一致。
+  并校验 `versionCode`（默认公式，偏离时以 `tooling/version-code-overrides.json` 的显式覆盖为准）。
+  Git tag 不参与版本号一致性校验。
 
 - IEC 原生代码宿主回归对应
   `third_party/bettersh/iec/scripts/test_iec_native_host.sh`：在宿主编出
