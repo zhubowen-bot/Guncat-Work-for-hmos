@@ -64,6 +64,7 @@ ITEM_IDS=(
     types
     ui-copy
     docs
+    release-notes
     license
     version
     sonames
@@ -81,10 +82,11 @@ ITEM_IDS=(
     npm-unpack
 )
 ITEM_NAMES=(
-    "纯逻辑单测（setup.mjs + test-core.mjs，760 项）"
+    "纯逻辑单测（setup.mjs + test-core.mjs，978 项）"
     "服务层类型检查（check-setup.mjs + tsc）"
     "界面文案可复制护栏（check-ui-copy.mjs）"
     "Markdown 相对链接（docs-check.py --strict）"
+    "应用内更新日志同步（release-notes.py --check）"
     "随包第三方许可（license-check.py --strict）"
     "版本号一致性（version-check.py --strict）"
     "共享库 soname 依赖（check-sonames.py --strict）"
@@ -101,7 +103,7 @@ ITEM_NAMES=(
     "IEC CA bundle 可用性与接线（curl/python/git 真握手）"
     "IEC npm 解包宿主回归（2697 条目 / bsdtar 逐文件）"
 )
-ITEM_FAST_SKIP=(0 0 0 0 0 0 1 1 1 1 1 1 0 1 0 1 0 1 1)
+ITEM_FAST_SKIP=(0 0 0 0 0 0 0 1 1 1 1 1 1 0 1 0 1 0 1 1)
 
 print_list() {
     local i
@@ -205,6 +207,11 @@ check_ui_copy() {
 check_docs() {
     command -v python3 >/dev/null 2>&1 || { skip_msg "找不到 python3"; return 77; }
     python3 "$ROOT/tooling/docs-check.py" --strict
+}
+
+check_release_notes() {
+    command -v python3 >/dev/null 2>&1 || { skip_msg "找不到 python3"; return 77; }
+    python3 "$ROOT/tooling/release-notes.py" --check
 }
 
 check_license() {

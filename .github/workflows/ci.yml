@@ -6,6 +6,7 @@ name: CI
 #   ✅ 用量纯逻辑回归（test/usage-harness：北京时间切日 / DeepSeek 峰谷 / usage 归一化）
 #   ✅ 交互界面文字可复制护栏（源码级扫描，见 check-ui-copy.mjs）
 #   ✅ 文档相对链接 + 随包第三方许可（docs-check / license-check）
+#   ✅ 应用内更新日志与 docs/releases 同步（release-notes）
 #   ✅ docx / pptx / xlsx 三个 Office 生成器离线验证（Node 构建 + Python 结构校验）
 #   ✅ py_runner 宿主侧协议测试（x86_64 Linux，不需要设备）
 #   ✅ IEC 随包 .so 静态一致性（launcher 映射、blob、入口符号、NEEDED、源码新鲜度、HAP）
@@ -114,6 +115,9 @@ jobs:
       # 许可不同步会让 HAP 带旧声明/漏原文。放在最便宜的 job 里先失败。
       - name: 文档相对链接（docs-check）
         run: python3 tooling/docs-check.py --strict
+
+      - name: 应用内更新日志同步（release-notes）
+        run: python3 tooling/release-notes.py --check
 
       - name: 随包第三方许可（license-check）
         run: python3 tooling/license-check.py --strict

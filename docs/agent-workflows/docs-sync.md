@@ -12,6 +12,7 @@
 | 界面截图、示意图         | `docs/images/`；玩转应用配图放 `entry/src/main/resources/rawfile/玩转应用/assets/`                                    |
 | 版本号、发布物          | 按 [版本与发布](version-release.md) 的完整清单同步                                                                     |
 | 三端发布说明、三端对照      | `docs/releases/`、`docs/ALIGNMENT_STATUS.md`；仅在 [版本与发布](version-release.md) 的三端条件满足时处理                     |
+| 应用内更新日志          | 每次增删改 `docs/releases/*.md`：同步 `rawfile/releases/` 并手工维护 `common/ReleaseNotes.ts`；规则见 [版本与发布](version-release.md#应用内更新日志) |
 | 协作流程             | `CONTRIBUTING.md`、`AGENTS.md`、`docs/architecture/release-checklist.md`，以及命中的 `docs/agent-workflows/` 文档   |
 
 ## 内容要求

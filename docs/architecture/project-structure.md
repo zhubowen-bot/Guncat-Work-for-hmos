@@ -13,6 +13,8 @@ entry/src/main/ets/
 │   ├── DeepSeekGuidePage.ets       # 模型配置「配置指引」：DeepSeek 注册、API Key 创建与粘贴五步说明
 │   ├── UsagePage.ets               # 用量与成本：账本汇总、53 周热力图、峰谷/额度、CSV 导出
 │   ├── TableOcrPage.ets            # 表格提取插件
+│   ├── LegalPage.ets               # 合规与许可：AI 生成标识说明、第三方组件、许可证原文
+│   ├── ReleaseNotesPage.ets        # 更新日志：按固定顺序浏览随包发布说明
 │   └── WorkspaceManagerPage.ets    # 文件管理页：按历史对话浏览 / 预览 / 重命名 / 导出 / 删除工作区文件
 ├── views/
 │   ├── ChatBubbleView.ets          # 聊天气泡（含深度思考条 / 工具步骤时间线 / WorkStepFormat）
@@ -91,6 +93,7 @@ entry/src/main/ets/
 │   └── ToolCatalog.ts (设置页只读目录) / UsageModels.ts (用量账本模型)
 └── common/
     ├── Constants.ts / Types.ts / Utils.ts / MarkdownSanitizer.ts
+    ├── ReleaseNotes.ts             # 设置页更新日志的固定顺序清单（手工维护，不自动排序）
     ├── GuncatUiLang.ts              # 交互模式语言核心：guncat-ui lang 词法/语法/求值/围栏切分
     ├── GuncatUiLibrary.ts           # 交互模式组件库单一事实源（签名/描述/位置参数表 → 提示词）
     ├── GuncatUiPrompt.ts            # 交互模式系统提示词（语法/组件选择优先级与丰富度/交互/流式顺序/示例/反例/模式职责）
@@ -100,6 +103,7 @@ entry/src/main/ets/
 
 entry/src/main/resources/rawfile/
 ├── agents.json + *_prompt*.md      # 聊天智能体定义与提示词
+├── releases/                       # docs/releases/*.md 的随包原样副本（tooling/release-notes.py 同步）
 └── skills/                         # Agent Skills v2：平铺目录 + frontmatter 单一事实源；见「3.3 技能系统」
     ├── docx/ xlsx/ ppt/            # Office Studio v4：SKILL.md + reference/*.md（interactive: true）
     ├── svg/                        # SVG 生图：SKILL.md + reference/*.md（interactive: true）
