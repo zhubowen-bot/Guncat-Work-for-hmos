@@ -3,6 +3,7 @@
 import { PathMatcher } from './gen/PathMatcher.ts';
 import { Constants } from './gen/Constants.ts';
 import { RELEASE_NOTES } from './gen/ReleaseNotes.ts';
+import { normalizeReleaseNoteMarkdown } from './gen/ReleaseNoteMarkdown.ts';
 import { DiffUtil, FileDiff } from './gen/DiffUtil.ts';
 import { WorkArtifactUtil, SELECT_ARTIFACT_TOOL } from './gen/WorkArtifacts.ts';
 import { EditCore } from './gen/EditCore.ts';
@@ -125,6 +126,24 @@ check('ReleaseNotes: 7.0.0-alpha 位于 7.0.0 的后续版本位置',
 check('ReleaseNotes: 条目不重复', new Set(releaseFiles).size === releaseFiles.length);
 check('ReleaseNotes: 每个条目都有随包副本',
   releaseFiles.every((file) => existsSync(join(RAW_DIR, file))));
+{
+  const scope = normalizeReleaseNoteMarkdown(
+    '[旧版架构](../architecture/iec-runtime.md) 与 [更新记录](../../CHANGELOG.md#800)');
+  check('ReleaseNotes: 仓库相对链接转为 GitHub 地址',
+    scope.includes('(https://github.com/zhubowen-bot/Guncat-Work-for-hmos/blob/main/docs/architecture/iec-runtime.md)') &&
+    scope.includes('(https://github.com/zhubowen-bot/Guncat-Work-for-hmos/blob/main/CHANGELOG.md#800)'));
+  const external = normalizeReleaseNoteMarkdown(
+    '[外链](https://example.com/a) [锚点](#设置) `[代码](../README.md)`\n```md\n[x](../docs/a.md)\n```');
+  check('ReleaseNotes: 外链、锚点和代码片段不改写',
+    external.includes('[外链](https://example.com/a)') &&
+    external.includes('[锚点](#设置)') &&
+    external.includes('`[代码](../README.md)`') &&
+    external.includes('[x](../docs/a.md)'));
+  const html = normalizeReleaseNoteMarkdown('<a href="../features.md">功能</a><img src="../images/a.png" />');
+  check('ReleaseNotes: HTML 相对链接按用途转换',
+    html.includes('href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/blob/main/docs/features.md"') &&
+    html.includes('src="https://raw.githubusercontent.com/zhubowen-bot/Guncat-Work-for-hmos/main/docs/images/a.png"'));
+}
 
 // ===== PathMatcher =====
 console.log('[PathMatcher]');

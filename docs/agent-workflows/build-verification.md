@@ -61,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1 -Full
 3. **IEC HAR 的忽略产物**：HAR 位于 `third_party/bettersh/iec/platform/ohos/har`。以下产物不随新 worktree 检出，应用编译仍需要，可从主目录同名 HAR 复制，只留本机：
    - `oh_modules/libiec_server.so/` 是 HAR 的 native 模块类型入口（目录名带 `.so`），从同一 HAR 的 `src/main/cpp/types/libiec_server/` 复制整个实体目录，包含 `Index.d.ts` 与 `oh-package.json5`。缺失时模块被解析为 any，`IecRuntime.ets` 会成批报 `Use explicit types instead of "any", "unknown"`。
    - `libs/arm64-v8a/libnode.so` 从主目录同名 HAR 的 `libs/arm64-v8a/` 复制，或按原生构建流程重建。
-4. **hvigor 工具链缓存**：hvigor 按 `sha256("<真实项目根目录>:<hvigor版本>")` 前 32 位在 `~/.hvigor/project_caches/<hash>/workspace` 查找工具链。worktree 路径不同会得到新 hash，不能复用其他项目的 workspace。`tools/build-check.ps1` 会计算当前项目的 hash，并在该 workspace 的 `node_modules/@ohos/` 下把 `hvigor`、`hvigor-ohos-plugin` 建成指向 DevEco Studio 对应目录的 Junction；两者必须保持 Junction，不能复制，否则加载两份 hvigor 实例会报 `The root node is not yet available for build`。若仍报 `Cannot find module '@ohos/hvigor-ohos-plugin'`，先核对 hash 是否来自当前项目根路径与 DevEco 的 `tools/hvigor/hvigor/package.json` 版本，再检查该 workspace 的 Junction。
+4. **hvigor 工具链缓存**：hvigor 按 `sha256("<真实项目根目录>:<hvigor版本>")` 前 32 位在 `~/.hvigor/project_caches/<hash>/workspace` 查找工具链。worktree 路径不同会得到新 hash，不能复用其他项目的 workspace。`tools/build-check.ps1` 从脚本位置定位仓库根，可从任意工作目录调用；它会计算当前项目的 hash，并在该 workspace 的 `node_modules/@ohos/` 下把 `hvigor`、`hvigor-ohos-plugin` 建成指向 DevEco Studio 对应目录的 Junction。两者必须保持 Junction，不能复制或留下旧脚本拷贝的实体目录，否则加载两份 hvigor 实例会报 `The root node is not yet available for build`；脚本发现实体目录或错误目标时会要求删除后重试。若仍报 `Cannot find module '@ohos/hvigor-ohos-plugin'`，先核对 hash 是否来自当前项目根路径与 DevEco 的 `tools/hvigor/hvigor/package.json` 版本，再检查该 workspace 的 Junction。
 
 主目录能构建不代表新 worktree 能构建，因为 hvigor 缓存按项目根路径隔离。
 
