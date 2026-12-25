@@ -72,7 +72,8 @@ DeepSeek 以讨论参与者身份回应并决定后续动作
   后续编辑成真实评审或其他正文后仍可触发，其他 CodeRabbit 评审与失败原因不受影响。
 - 机器人只自动修改白名单内的文档、测试等维护类文件，不修改应用底层代码、随包资源、构建
   配置，也不自动改写 `.github/**`、`tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、
-  `CONTRIBUTING.md` 等可执行或 CI 信任边界文件；这些阻塞问题需要维护者人工处理，底层代码
+  `CONTRIBUTING.md`、`docs/agent-workflows/**` 等可执行或 CI 信任边界文件；这些阻塞问题需要
+  维护者人工处理，底层代码
   还需要在本地改完、完成本地构建后重新推送，新一轮 CI 完成后会自动再次审核。
 - 外部贡献者与 fork PR 不进入自动审核与合并，仍由维护者人工处理。
 
@@ -243,13 +244,15 @@ PR 合并或关闭后，自动合并流程已经完成，但讨论区里的新�
 审核发现的问题如果只涉及**项目维护类文件**（与应用底层代码无关），AI 可以在严格校验后
 自动修复，而不是只留评论：
 
-- **允许自动修改的路径白名单**：`docs/**`、`test/**` 下的文档与纯文本（`.md` / `.txt`，
+- **允许自动修改的路径白名单**：`docs/**`（不含 `docs/agent-workflows/**`）、`test/**` 下的
+  文档与纯文本（`.md` / `.txt`，
   例如 harness 的 README），以及仓库根目录的产品文档（`README.md`、`README_EN.md`、
   `CHANGELOG.md`、`LICENSE`、`THIRD_PARTY_NOTICES.md`、`SECURITY.md`）。二进制文件、锁文件
   （`package-lock.json`、`yarn.lock`、`pnpm-lock.yaml`、`oh-package-lock.json5` 等）与生成物
   目录（`test/*/gen/`、`test/*/check/`、`__pycache__` 等）不在范围内。
 - **绝不自动修改的可执行 / CI 信任边界**：`.github/**`（工作流、actions、模板）、
-  `tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、`CONTRIBUTING.md`，以及 `test/**` 下会
+  `tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、`CONTRIBUTING.md`、
+  `docs/agent-workflows/**`，以及 `test/**` 下会
   被 CI 直接执行的测试脚本 / harness（`.py`、`.mjs`、`.js`、`.ts`、`.json`、`.sh`、`.ps1` 等
   非文档文件）。这些文件可能接触 Secrets、决定检查是否通过或影响后续自动化行为，被提示注入
   改写风险高；相关问题只保留 blocking 评论，由维护者人工处理。
@@ -448,7 +451,7 @@ PR 合并或关闭后，自动合并流程已经完成，但讨论区里的新�
 | `.github/workflows/ci-report.yml` | CI / CodeQL 完成后的 Bot 汇报：同一提交一条评论，汇总 CI 检查与 CodeQL 扫描结果 |
 | `tooling/ai-review.py` | 审核脚本：构造 diff 上下文、调用模型、落评论、决定合并 |
 | `test/ai-review-harness/test_ai_review.py` | 离线单测（纯逻辑与流程模拟，不访问网络），CI 每次运行 |
-| `AGENTS.md` / `CONTRIBUTING.md` | 协作流程说明 |
+| `AGENTS.md` / `CONTRIBUTING.md` / `docs/agent-workflows/**` | 协作流程与场景规则 |
 | 仓库 Secret `DEEPSEEK_API_KEY` | DeepSeek API Key；只在仓库 Settings → Secrets 中维护与轮换 |
 
 模型与参数固定写在 `tooling/ai-review.py` 顶部：`MODEL = "deepseek-flash"`、

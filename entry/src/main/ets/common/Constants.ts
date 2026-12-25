@@ -147,7 +147,7 @@ export class Constants {
   static readonly CHAT_SEARCH_MAX_ROUNDS: number = 50;
   // 模型上下文窗口 token 数(DeepSeek V4 系列 1M 级上下文; 超阈值自动压缩历史。
   // 预算优先用 API 返回的真实 prompt tokens 锚定, 无数据时按本会话实测字符→token 比例估算)
-  // 注意: 上下文预算不得在无关优化里擅自改动(见 AGENTS.md §12)。
+  // 注意: 上下文预算不得在无关优化里擅自改动(见 docs/agent-workflows/implementation-baseline.md)。
   static readonly WORK_CONTEXT_WINDOW_TOKENS: number = 1000000;
   // 压缩摘要请求自身遇到上下文超限时, 最多逐条丢弃多少条最旧历史后重试
   // (对齐 Codex: 压缩请求超限时移除最旧一项并继续压缩, 而不是直接回退整条裁剪)。

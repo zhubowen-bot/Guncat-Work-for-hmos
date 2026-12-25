@@ -65,7 +65,7 @@ libs 里的 `.py`，所以 `.py` 必须在 extras 或 zip 里）。
 - 新增随包资产（字体/模型/数据）→ 在 `docs/legal/` 放许可全文；
 - 用户可见的能力变化 → 更新 `docs/features.md`、`docs/guides/usage.md` 与 README（中英）；
 - 版本相关 → 同步 `CHANGELOG.md`；三端发布说明与对照文档只在三端仓库齐备且实际同步时处理
-  （见 `AGENTS.md` §3.1）；
+  （见 [版本与发布](../agent-workflows/version-release.md#三端同步)）；
 - 文档改完跑 `python3 tooling/docs-check.py --strict`，坏链或疑似审核注入会让 CI 失败。
 
 ## 4. 版本号与发布物
@@ -85,7 +85,8 @@ libs 里的 `.py`，所以 `.py` 必须在 extras 或 zip 里）。
 - versionCode 默认按 `major*100 + minor*10 + patch`；偏离公式时在
   `tooling/version-code-overrides.json` 的 `overrides` 登记，本地与 CI 校验共用。
 - `docs/releases/` 与 `docs/ALIGNMENT_STATUS.md` 是三端发布材料，不在单仓库发版清单内；
-  只有三端仓库都在上级目录且本次确实三端同步时才处理，规则见 `AGENTS.md` §3.1。
+  只有三端仓库都在上级目录且本次确实三端同步时才处理，规则见
+  [版本与发布](../agent-workflows/version-release.md#三端同步)。
 
 ## 5. 提交前
 

@@ -5,7 +5,8 @@
     python3 tooling/version-check.py              # 只报告
     python3 tooling/version-check.py --strict     # 有不一致返回 1（CI / 打包门槛用）
 
-基准是 `AppScope/app.json5` 的 `versionName`，核对 `AGENTS.md` §3 列出的同步点：
+基准是 `AppScope/app.json5` 的 `versionName`，核对
+`docs/agent-workflows/version-release.md` 列出的同步点：
 versionCode 公式、`Constants.APP_VERSION`、README / README_EN 的版本徽章与当前版本行、
 更新记录里的版本范围、「玩转应用」首页 hero-sub 与维护指南「本次修订」、
 `docs/guides/device-verification.md` 的「应用版本」、`CHANGELOG.md` 顶部版本小节。

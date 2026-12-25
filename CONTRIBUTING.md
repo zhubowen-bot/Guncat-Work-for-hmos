@@ -221,7 +221,7 @@ ArkTS 不是 TypeScript 的超集，它砍掉了大量动态特性。**最容易
 | 版本变更史 | [更新记录](CHANGELOG.md) |
 | 待办与规划 | [`docs/BACKLOG.md`](docs/BACKLOG.md) |
 | Agent Loop 逐轮改动记录 | [`docs/ITERATION_LOG.md`](docs/ITERATION_LOG.md) |
-| AI 代理协作约定 | [`AGENTS.md`](AGENTS.md) |
+| AI 代理协作约定 | [`AGENTS.md`](AGENTS.md)、[按场景协作规则](docs/agent-workflows/task-lifecycle.md) |
 | 给 AI 的任务请求模板 | [`docs/templates/task-request.md`](docs/templates/task-request.md) |
 
 ---
@@ -233,7 +233,7 @@ ArkTS 不是 TypeScript 的超集，它砍掉了大量动态特性。**最容易
 3. 完成修改，跑通上面对应的验证层（PR 模板里有勾选项，**别勾没跑过的**）。
 4. 提交，遵循下面的提交信息约定。
 5. 发起 Pull Request，说明**改了什么、为什么、怎么验证的**；有 UI 改动请附前后截图。
-6. 维护者明确要求“审批 PR #n 并合并”时，AI 代理按 [`AGENTS.md`](AGENTS.md) §7「手动 PR 审批模式」执行：每轮由全新的子代理独立审核，修复后换新子代理复审，直到子代理批准后直接合并，不再等待或处理云端 Bot 意见。
+6. 维护者明确要求“审批 PR #n 并合并”时，AI 代理按 [GitHub 提交与 PR · 手动 PR 审批模式](docs/agent-workflows/github-pr.md#手动-pr-审批模式)执行：每轮由全新的子代理独立审核，修复后换新子代理复审，直到子代理批准后直接合并，不再等待或处理云端 Bot 意见。
 
 ### 自动化 AI 审核与合并
 
@@ -248,11 +248,13 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   要求、命令、解释与问题会在总结评论的「讨论回应」里逐点回应，并体现在结论中。
 - **不通过**：有阻塞问题时，AI 在对应 diff 行留下**未解决的评审意见（unresolved review
   comment）**，并发布一条总结评论，本次不合并。若阻塞只涉及白名单内的维护类文件
-  （`docs/**`、`test/**` 下的 `.md` / `.txt` 文档与根目录产品文档，与应用底层代码无关），
+  （`docs/**` 中除 `docs/agent-workflows/**` 外的文档、`test/**` 下的 `.md` / `.txt` 文档与
+  根目录产品文档，与应用底层代码无关），
   AI 会优先直接在当前 PR 分支提交修复并触发新一轮 CI 与审核，而不是让你手动改；较大的、
   与当前 PR 无关的维护问题会另开 issue 与修复 PR 走独立审核合并流程。应用底层代码、随包
   资源，以及 `.github/**`、`tooling/**`、`tools/**`、`scripts/**`、`AGENTS.md`、
-  `CONTRIBUTING.md`、`test/**` 下会被 CI 直接执行的测试脚本 / harness、锁文件与生成物等
+  `CONTRIBUTING.md`、`docs/agent-workflows/**`、`test/**` 下会被 CI 直接执行的测试脚本 /
+  harness、锁文件与生成物等
   可执行 / CI 信任边界文件绝不自动修改，这类问题仍需你（或本地编码代理）人工修改，底层代码
   还要在本地完成 HAP 构建后重新推送。
 - **通过并合并**：AI 无阻塞意见且 CI 工作流结论为 `success` 时，脚本直接调用 GitHub 合并接口以

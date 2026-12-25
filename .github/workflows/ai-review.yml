@@ -38,10 +38,12 @@ name: AI Review
 # - AI 总结评论里带一个可勾选的「手动重新审核」复选框；有仓库写权限的用户勾选后
 #   会以 issue_comment edited 事件触发新一轮审核（编辑 bot 评论时用 sender 判断操作者，
 #   并校验其对仓库的写权限）；
-# - 不涉及应用底层代码的维护类问题（仅 docs/**、test/** 与根目录产品文档）可由 AI
+# - 不涉及应用底层代码的维护类问题（docs/** 中除 docs/agent-workflows/** 外的文档、
+#   test/** 与根目录产品文档）可由 AI
 #   自动修复：优先直接在当前 PR 分支提交修复并触发新一轮 CI 审核；较大的独立问题会
 #   新建 issue 与修复 PR。工作流 / actions / tooling / tools / scripts 等可执行或
-#   接触 Secrets 的路径、AGENTS.md / CONTRIBUTING.md、应用底层代码、随包资源与构建配置
+#   接触 Secrets 的路径、AGENTS.md / CONTRIBUTING.md / docs/agent-workflows/**、
+#   应用底层代码、随包资源与构建配置
 #   绝不自动修改；
 # - 由于 GITHUB_TOKEN 推送的提交不会触发 pull_request 工作流、其 workflow_dispatch
 #   运行的完成也不会级联到 workflow_run，脚本修复后会显式 dispatch ci.yml 与本工作流

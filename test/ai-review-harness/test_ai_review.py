@@ -443,6 +443,7 @@ class PureLogicTests(unittest.TestCase):
         self.assertTrue(ai_review.should_skip_patch("oh-package-lock.json5"))
         self.assertTrue(ai_review.should_skip_patch("entry/build/default/x.js"))
         self.assertTrue(ai_review.should_skip_patch("test/guncat-harness/gen/out.js"))
+        self.assertFalse(ai_review.should_skip_patch("docs/agent-workflows/github-pr.md"))
         self.assertTrue(ai_review.should_skip_patch("entry/src/main/resources/base/media/icon.png"))
         self.assertFalse(ai_review.should_skip_patch("entry/src/main/ets/common/Foo.ets"))
         self.assertFalse(ai_review.should_skip_patch("docs/readme.md"))
@@ -713,6 +714,8 @@ class PureLogicTests(unittest.TestCase):
             "scripts/prepare-big-libs.sh",
             "AGENTS.md",
             "CONTRIBUTING.md",
+            "docs/agent-workflows/github-pr.md",
+            "docs/agent-workflows/changelog.md",
             "test/ai-review-harness/test_ai_review.py",
             "test/guncat-harness/setup.mjs",
             "test/usage-harness/usage-test.ts",
