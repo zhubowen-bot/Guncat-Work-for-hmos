@@ -33,35 +33,31 @@ $wrapper = Join-Path $deveco 'tools\hvigor\bin\hvigorw.js'
 & $node $wrapper --version 2>&1 | Out-Null
 
 $cacheRoot = Join-Path $env:USERPROFILE '.hvigor\project_caches'
-$workspace = $null
-if (Test-Path $cacheRoot) {
-  foreach ($dir in Get-ChildItem $cacheRoot -Directory) {
-    $candidate = Join-Path $dir.FullName 'workspace'
-    if (Test-Path $candidate) { $workspace = $candidate; break }
-  }
+$projectRoot = (Resolve-Path '.').Path
+$hvigorVersion = (Get-Content (Join-Path $deveco 'tools\hvigor\hvigor\package.json') -Raw | ConvertFrom-Json).version
+$hashInput = "${projectRoot}:$hvigorVersion"
+$sha256 = [System.Security.Cryptography.SHA256]::Create()
+try {
+  $hashBytes = [System.Text.Encoding]::UTF8.GetBytes($hashInput)
+  $projectHash = ([System.BitConverter]::ToString($sha256.ComputeHash($hashBytes)) -replace '-', '').ToLowerInvariant()
+} finally {
+  $sha256.Dispose()
 }
-if (-not $workspace) {
-  Write-Error "未能定位 hvigor workspace(请先在 DevEco Studio 里打开过一次本项目)"
-  exit 2
-}
+$workspace = Join-Path (Join-Path $cacheRoot $projectHash.Substring(0, 32)) 'workspace'
 
-# 把 DevEco 内置的 hvigor 包补齐到 workspace(离线可用, 无需 npm 网络)
+# hvigor 按真实项目根路径与版本定位 workspace；复用的是当前项目的缓存，
+# 不能拿其他项目缓存顶替。工具包只在当前 workspace 建 Junction，避免复制后加载两份 hvigor。
 $bundled = Join-Path $deveco 'tools\hvigor'
 $ohosDir = Join-Path $workspace 'node_modules\@ohos'
 New-Item -ItemType Directory -Force -Path $ohosDir | Out-Null
 foreach ($pkg in @('hvigor', 'hvigor-ohos-plugin')) {
   $dst = Join-Path $ohosDir $pkg
   if (-not (Test-Path (Join-Path $dst 'package.json'))) {
-    robocopy (Join-Path $bundled $pkg) $dst /E /NFL /NDL /NJH /NJS /NP | Out-Null
-  }
-  $depDir = Join-Path (Join-Path $bundled $pkg) 'node_modules\@ohos'
-  if (Test-Path $depDir) {
-    foreach ($dep in Get-ChildItem $depDir -Directory) {
-      $depDst = Join-Path $ohosDir $dep.Name
-      if (-not (Test-Path $depDst)) {
-        robocopy $dep.FullName $depDst /E /NFL /NDL /NJH /NJS /NP | Out-Null
-      }
+    if (Test-Path $dst) {
+      Write-Error "hvigor 工具目录异常: $dst。删除该目录后重试"
+      exit 2
     }
+    New-Item -ItemType Junction -Path $dst -Target (Join-Path $bundled $pkg) | Out-Null
   }
 }
 
