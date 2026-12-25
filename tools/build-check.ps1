@@ -123,6 +123,12 @@ if ($hasRootfs) {
     Write-Error "文档里有坏链(exit $LASTEXITCODE) —— 修好再打包"
     exit 4
   }
+  Write-Host '== 应用内更新日志同步检查 =='
+  & wsl -d Ubuntu -u root -- bash -c "cd '$wslPath' && python3 tooling/release-notes.py --check" 2>&1 | Select-Object -Last 4
+  if ($LASTEXITCODE -ne 0) {
+    Write-Error "应用内更新日志与 docs/releases 不同步(exit $LASTEXITCODE) —— 运行 tooling/release-notes.py --sync 并检查 ReleaseNotes.ts"
+    exit 10
+  }
   Write-Host '== 原生库依赖闭合检查 =='
   & wsl -d Ubuntu -u root -- bash -c "cd '$wslPath' && python3 tooling/python/check-sonames.py --strict" 2>&1 | Select-Object -Last 5
   if ($LASTEXITCODE -ne 0) {

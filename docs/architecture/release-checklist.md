@@ -15,17 +15,18 @@ powershell -ExecutionPolicy Bypass -File tools/build-check.ps1
 0. `test/guncat-harness/check-setup.mjs` + `tsc -p check/tsconfig.json` —— **与 CI 完全一致**的
    服务层类型检查（失败 `exit 7`）。不跑这一步就会出现“本地通过、GitHub 报 TS2339”的来回。
 1. `tooling/docs-check.py --strict` —— 文档相对链接/锚点与审核注入护栏（坏链 `exit 4`）；
-2. `tooling/python/check-sonames.py --strict` —— **随包 `.so` 依赖闭合**：soname 齐全、
+2. `tooling/release-notes.py --check` —— `docs/releases/` 与随包副本一致、固定顺序清单覆盖完整（失败 `exit 10`）；
+3. `tooling/python/check-sonames.py --strict` —— **随包 `.so` 依赖闭合**：soname 齐全、
    Python 扩展都带 `libpython3.12.so`、无 glibc 泄漏（失败 `exit 6`）；
-3. `tooling/license-check.py --strict` —— 随包组件是否都有许可声明（缺失 `exit 5`）；
-4. `tooling/version-check.py --strict` —— 版本号各同步点一致性（不一致 `exit 8`）。
+4. `tooling/license-check.py --strict` —— 随包组件是否都有许可声明（缺失 `exit 5`）；
+5. `tooling/version-check.py --strict` —— 版本号各同步点一致性（不一致 `exit 8`）。
 
 `-Full` 或 `-WithPythonStack` 才会在打包前额外跑 **24 项 Python 运行库自检**
 （`tooling/python/run-verify-stack.sh`，qemu 用户态约 10 分钟，失败 `exit 3`）。
 默认跳过且**非必要不跑**：即使改过 Python 运行库也先跑普通构建；只有用户明确要求，
 或原生 Python 运行库被彻底重建/改坏、普通检查无法确认时才加 `-Full` 排查。
 
-> 为什么要第 2 道：qemu 验证会被构建机/rootfs 里的同名库遮住（Alpine 自带 `libz.so.1`），
+> 为什么要第 3 道：qemu 验证会被构建机/rootfs 里的同名库遮住（Alpine 自带 `libz.so.1`），
 > 真机上才暴露 `libz.so.1` 缺失、扩展缺 `DT_NEEDED libpython` 这类问题。
 > 静态扫 soname 不需要设备，能在打包前拦住。
 >
@@ -66,6 +67,8 @@ libs 里的 `.py`，所以 `.py` 必须在 extras 或 zip 里）。
 - 用户可见的能力变化 → 更新 `docs/features.md`、`docs/guides/usage.md` 与 README（中英）；
 - 版本相关 → 同步 `CHANGELOG.md`；三端发布说明与对照文档只在三端仓库齐备且实际同步时处理
   （见 [版本与发布](../agent-workflows/version-release.md#三端同步)）；
+- 新增、修改、重命名或删除 `docs/releases/*.md` → 同步 `rawfile/releases/` 并手工维护
+  `common/ReleaseNotes.ts`（见 [应用内更新日志](../agent-workflows/version-release.md#应用内更新日志)）；
 - 文档改完跑 `python3 tooling/docs-check.py --strict`，坏链或疑似审核注入会让 CI 失败。
 
 ## 4. 版本号与发布物
@@ -86,12 +89,13 @@ libs 里的 `.py`，所以 `.py` 必须在 extras 或 zip 里）。
   `tooling/version-code-overrides.json` 的 `overrides` 登记，本地与 CI 校验共用。
 - `docs/releases/` 与 `docs/ALIGNMENT_STATUS.md` 是三端发布材料，不在单仓库发版清单内；
   只有三端仓库都在上级目录且本次确实三端同步时才处理，规则见
-  [版本与发布](../agent-workflows/version-release.md#三端同步)。
+  [版本与发布](../agent-workflows/version-release.md#三端同步)；其中发布说明一旦变化，仍须按
+  [应用内更新日志](../agent-workflows/version-release.md#应用内更新日志) 同步到设置页。
 
 ## 5. 提交前
 
 ```bash
-cd test/guncat-harness && node setup.mjs && node test-core.mjs   # 应全绿（现 760 项）
+cd test/guncat-harness && node setup.mjs && node test-core.mjs   # 应全绿（现 978 项）
 cd test/usage-harness && npx -y -p typescript@5.5.4 tsc -p tsconfig.json && node out/test/usage-harness/usage-test.js
 ```
 

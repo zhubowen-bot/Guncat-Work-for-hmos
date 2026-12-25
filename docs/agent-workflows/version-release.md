@@ -48,3 +48,19 @@ python3 tooling/version-check.py --strict
 缺仓库或只改鸿蒙版时，不动这两处，并汇报“三端文档未动，因只有当前仓库改动”。
 
 三端同步时，以三个仓库实际状态为准，不把鸿蒙细节套到 PC/Android。发布说明的平台差异、产物表和版本号分别核对；未实现写“—”，不补想象。`docs/ALIGNMENT_STATUS.md` 的日期、三端版本和差异项按另两仓库现状修改；三仓库分别提交，不在一个仓库假装三端都改完。
+
+## 应用内更新日志
+
+设置 →「系统」→「更新日志」展示 `docs/releases/` 的全部发布说明。`docs/releases/` 与当前应用版本没有强对应关系，不按 `Constants.APP_VERSION` 过滤；`8.0.0` 可以同时有 `8.0.0-preview`、`8.0.0-alpha` 等独立发布说明。
+
+每次新增、修改、重命名或删除 `docs/releases/*.md`，同步执行：
+
+1. 运行 `python3 tooling/release-notes.py --sync`，把源文件原样复制到 `entry/src/main/resources/rawfile/releases/`，并清理多余副本。`docs/releases/` 是唯一事实源，不只手改随包副本。
+2. 手工维护 `entry/src/main/ets/common/ReleaseNotes.ts` 的 `RELEASE_NOTES`：为新文件补条目，删除已移除文件的条目，文件改名时同步改路径与标题。
+3. 运行 `python3 tooling/release-notes.py --check`。脚本只校验内容一致、无缺漏/多余文件和清单覆盖完整，不生成或推断顺序。
+
+顺序规则：
+
+- 数组顺序就是界面从上到下的顺序，始终从新到旧。
+- 顺序必须写死在 `RELEASE_NOTES` 中，禁止用文件名、版本号、日期或 `.sort()` 自动排序。
+- 版本后缀不按字典序判断。`7.0.0-alpha` 是 `7.0.0` 的后续版本，因此在列表中必须位于 `7.0.0` 上方；其他不符合直觉的后缀同样按实际发布顺序手工插入。

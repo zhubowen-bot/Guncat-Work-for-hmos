@@ -544,6 +544,14 @@ struct SettingsPage {
               .strokeWidth(0.5)
               .color($r('app.color.divider'))
               .margin({ left: 56 })
+            this.buildOptionRow($r('sys.symbol.doc_text'), '更新日志',
+              '查看各版本发布说明', (): void => {
+                router.pushUrl({ url: 'pages/ReleaseNotesPage' }).catch((): void => {});
+              })
+            Divider()
+              .strokeWidth(0.5)
+              .color($r('app.color.divider'))
+              .margin({ left: 56 })
             this.buildOptionRow($r('sys.symbol.wand_and_stars'), 'AI生成标识',
               this.aigcSummary(), (): void => {
                 this.view = 'aigc';

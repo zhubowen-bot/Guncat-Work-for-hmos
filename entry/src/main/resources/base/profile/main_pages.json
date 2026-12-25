@@ -7,6 +7,7 @@
     "pages/UsagePage",
     "pages/PersonalInstructionEditPage",
     "pages/LegalPage",
+    "pages/ReleaseNotesPage",
     "pages/WorkspaceManagerPage"
   ]
 }

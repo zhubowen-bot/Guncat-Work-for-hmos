@@ -2,6 +2,7 @@
 // 运行: node setup.mjs && node test-core.mjs (Node ≥ 22.6 原生 TS strip)
 import { PathMatcher } from './gen/PathMatcher.ts';
 import { Constants } from './gen/Constants.ts';
+import { RELEASE_NOTES } from './gen/ReleaseNotes.ts';
 import { DiffUtil, FileDiff } from './gen/DiffUtil.ts';
 import { WorkArtifactUtil, SELECT_ARTIFACT_TOOL } from './gen/WorkArtifacts.ts';
 import { EditCore } from './gen/EditCore.ts';
@@ -104,6 +105,26 @@ function check(name, cond) {
     console.log('  FAIL: ' + name);
   }
 }
+
+// ===== ReleaseNotes =====
+console.log('[ReleaseNotes]');
+const releaseFiles = RELEASE_NOTES.map((item) => item.file);
+check('ReleaseNotes: 固定顺序为从新到旧', JSON.stringify(releaseFiles) === JSON.stringify([
+  'releases/v8.0.0-preview.md',
+  'releases/v7.3.0.md',
+  'releases/v7.2.0.md',
+  'releases/v7.1.0.md',
+  'releases/v7.0.0-alpha.md',
+  'releases/v7.0.0.md',
+  'releases/v6.3.0.md',
+  'releases/v6.2.0.md'
+]));
+check('ReleaseNotes: 7.0.0-alpha 位于 7.0.0 的后续版本位置',
+  releaseFiles.indexOf('releases/v7.0.0-alpha.md') <
+    releaseFiles.indexOf('releases/v7.0.0.md'));
+check('ReleaseNotes: 条目不重复', new Set(releaseFiles).size === releaseFiles.length);
+check('ReleaseNotes: 每个条目都有随包副本',
+  releaseFiles.every((file) => existsSync(join(RAW_DIR, file))));
 
 // ===== PathMatcher =====
 console.log('[PathMatcher]');
