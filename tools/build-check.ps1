@@ -7,7 +7,7 @@
 #   - @Prop 类型必须可赋值(null 需要显式联合类型)。
 # 这个脚本跑一次真实编译, 把这些错误在提交前拦下来。
 #
-# 用法(在仓库根目录):
+# 用法(可在任意目录调用):
 #   powershell -ExecutionPolicy Bypass -File tools/build-check.ps1
 #   (装了 PowerShell 7 也可以用: pwsh -File tools/build-check.ps1)
 # 注意: 本脚本含中文注释, 必须以 UTF-8 with BOM 保存, 否则 Windows PowerShell 5.1
@@ -16,6 +16,9 @@
 # 前置条件: 已安装 DevEco Studio(默认路径 C:\Program Files\Huawei\DevEco Studio)。
 # 首次运行会在 ~/.hvigor/project_caches/<hash>/workspace 下准备 hvigor 依赖。
 $ErrorActionPreference = 'Stop'
+
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Set-Location -LiteralPath $repoRoot
 
 $deveco = 'C:\Program Files\Huawei\DevEco Studio'
 if (-not (Test-Path $deveco)) {
@@ -33,9 +36,8 @@ $wrapper = Join-Path $deveco 'tools\hvigor\bin\hvigorw.js'
 & $node $wrapper --version 2>&1 | Out-Null
 
 $cacheRoot = Join-Path $env:USERPROFILE '.hvigor\project_caches'
-$projectRoot = (Resolve-Path '.').Path
 $hvigorVersion = (Get-Content (Join-Path $deveco 'tools\hvigor\hvigor\package.json') -Raw | ConvertFrom-Json).version
-$hashInput = "${projectRoot}:$hvigorVersion"
+$hashInput = "${repoRoot}:$hvigorVersion"
 $sha256 = [System.Security.Cryptography.SHA256]::Create()
 try {
   $hashBytes = [System.Text.Encoding]::UTF8.GetBytes($hashInput)
@@ -52,12 +54,25 @@ $ohosDir = Join-Path $workspace 'node_modules\@ohos'
 New-Item -ItemType Directory -Force -Path $ohosDir | Out-Null
 foreach ($pkg in @('hvigor', 'hvigor-ohos-plugin')) {
   $dst = Join-Path $ohosDir $pkg
-  if (-not (Test-Path (Join-Path $dst 'package.json'))) {
-    if (Test-Path $dst) {
-      Write-Error "hvigor 工具目录异常: $dst。删除该目录后重试"
-      exit 2
-    }
+  $existing = Get-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+  if ($null -eq $existing) {
     New-Item -ItemType Junction -Path $dst -Target (Join-Path $bundled $pkg) | Out-Null
+    continue
+  }
+  if ($existing.LinkType -ne 'Junction') {
+    Write-Error "hvigor 工具目录不是 Junction: $dst。删除该目录后重试"
+    exit 2
+  }
+  $targets = @($existing.Target)
+  if ($targets.Count -eq 0) {
+    Write-Error "hvigor Junction 缺少目标: $dst。删除该目录后重试"
+    exit 2
+  }
+  $actualTarget = ([string]$targets[0]).TrimEnd('\')
+  $expectedTarget = (Join-Path $bundled $pkg).TrimEnd('\')
+  if (-not [string]::Equals($actualTarget, $expectedTarget, [System.StringComparison]::OrdinalIgnoreCase)) {
+    Write-Error "hvigor Junction 指向错误: $dst -> $actualTarget。删除该目录后重试"
+    exit 2
   }
 }
 
@@ -88,7 +103,7 @@ try {
 Write-Host '== 服务层类型检查(tsc) =='
 $npx = Get-Command npx -ErrorAction SilentlyContinue
 if ($null -ne $npx) {
-  Push-Location (Join-Path (Get-Location) 'test\guncat-harness')
+  Push-Location (Join-Path $repoRoot 'test\guncat-harness')
   try {
     & node check-setup.mjs 2>&1 | Out-Null
     & npx -y -p typescript@5.5.4 tsc -p check/tsconfig.json 2>&1 | Select-Object -Last 8
@@ -104,7 +119,7 @@ if ($null -ne $npx) {
 }
 
 if ($hasRootfs) {
-  $here = (Get-Location).Path
+  $here = $repoRoot
   $drive = $here.Substring(0, 1).ToLower()
   $wslPath = '/mnt/' + $drive + ($here.Substring(2) -replace '\\', '/')
   Write-Host '== 技能目录校验与目录生成物同步 =='

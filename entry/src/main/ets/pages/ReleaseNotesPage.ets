@@ -7,6 +7,7 @@ import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { RichTextView } from '../views/RichTextView';
 import { RELEASE_NOTES, ReleaseNoteItem } from '../common/ReleaseNotes';
+import { normalizeReleaseNoteMarkdown } from '../common/ReleaseNoteMarkdown';
 
 @Entry
 @Component
@@ -205,15 +206,19 @@ struct ReleaseNotesPage {
     this.content = '';
     this.loadError = '';
     this.loading = true;
-    let context: common.UIAbilityContext =
-      this.getUIContext().getHostContext() as common.UIAbilityContext;
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    if (context === undefined) {
+      this.loadError = '无法读取发布说明：当前页面上下文不可用';
+      this.loading = false;
+      return;
+    }
     context.resourceManager.getRawFileContent(item.file)
       .then((data: Uint8Array) => {
         if (this.selectedFile !== item.file) {
           return;
         }
         let decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
-        this.content = decoder.decodeToString(data, { stream: false });
+        this.content = normalizeReleaseNoteMarkdown(decoder.decodeToString(data, { stream: false }));
         this.loading = false;
       })
       .catch((error: Error) => {

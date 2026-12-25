@@ -32,6 +32,7 @@ function port(relSrc, relDst, replaces) {
 
 port('common/Constants.ts', 'Constants.ts', []);
 port('common/ReleaseNotes.ts', 'ReleaseNotes.ts', []);
+port('common/ReleaseNoteMarkdown.ts', 'ReleaseNoteMarkdown.ts', []);
 port('common/DataUrl.ts', 'DataUrl.ts', []);
 port('common/PathMatcher.ts', 'PathMatcher.ts', []);
 port('common/DiffUtil.ts', 'DiffUtil.ts', []);
