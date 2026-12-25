@@ -14,6 +14,7 @@ export class ReleaseNoteItem {
 }
 
 export const RELEASE_NOTES: ReleaseNoteItem[] = [
+  new ReleaseNoteItem('releases/v8.0.0.md', 'Version 8.0.0'),
   new ReleaseNoteItem('releases/v8.0.0-preview.md', 'Version 8.0.0-preview'),
   new ReleaseNoteItem('releases/v7.3.0.md', 'Version 7.3.0'),
   new ReleaseNoteItem('releases/v7.2.0.md', 'Version 7.2.0'),

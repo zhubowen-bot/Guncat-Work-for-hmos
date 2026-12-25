@@ -111,6 +111,7 @@ function check(name, cond) {
 console.log('[ReleaseNotes]');
 const releaseFiles = RELEASE_NOTES.map((item) => item.file);
 check('ReleaseNotes: 固定顺序为从新到旧', JSON.stringify(releaseFiles) === JSON.stringify([
+  'releases/v8.0.0.md',
   'releases/v8.0.0-preview.md',
   'releases/v7.3.0.md',
   'releases/v7.2.0.md',
