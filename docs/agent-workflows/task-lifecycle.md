@@ -25,7 +25,7 @@
 1. 阅读 `README.md`、`CONTRIBUTING.md`、场景文档及任务直接相关的 `docs/`。
 2. 运行 `git status --short`，识别他人未提交改动；不得覆盖、回退或顺手提交无关文件。
 3. 判断改动是否影响用户可见行为、版本号、发布物和其他文档；不确定时先查文档与代码，不猜。
-4. 若任务默认需要提交和 PR，按 [GitHub 提交与 PR](github-pr.md) 完成目标分支同步、PR 状态核对、开放 PR/issue 查重、worktree 与分支准备。用户明确“只改文件”“只本地提交”“不要 PR”等例外时，按例外范围跳过相应动作，但仍要保护现有工作区。
+4. 若任务默认需要提交和 PR，按 [GitHub 提交与 PR](github-pr.md) 完成目标分支同步、PR 状态核对、开放 PR/issue 查重、worktree 与分支准备，以及同步后的历史 worktree 自动清理。用户明确“只改文件”“只本地提交”“不要 PR”等例外时，按例外范围跳过相应动作，但仍要保护现有工作区。
 5. 根据场景实现。涉及应用代码时遵守 `CONTRIBUTING.md` 的编码规范与 [应用开发底线](implementation-baseline.md)。
 
 ## 实现与验证
