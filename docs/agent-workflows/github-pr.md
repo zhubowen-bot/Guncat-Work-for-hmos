@@ -18,6 +18,14 @@
 
    始终同步 PR 目标远端，不依赖当前分支的 upstream 配置或 fork 的 `origin/main`。PR 合并后本地 `main` 不会自动更新，要及时同步。
 
+   同步完成后执行历史 worktree 自动清理：
+
+   ```bash
+   python3 tooling/cleanup-worktrees.py --apply
+   ```
+
+   脚本默认只演练；`--apply` 只清理 `.tmp/worktrees/` 中已注册、工作区干净、分支头不等于 `main`、分支头已并入同步后的本地 `main`、未锁定且最近提交超过默认 24 小时的 worktree。它不使用强制删除，不删除本地分支，也不处理未注册目录或工作区外路径；Windows 上启用 Git 的 `core.longpaths`。需要调整保留时长时传 `--min-age-hours`。
+
 2. **核对已有 PR 与落地状态**：开始、续改或判断改动是否生效前，查 PR 的 `state` / `merged`（如 `gh pr view <n> --json state,mergedAt`），`git fetch <目标远端> --prune`，并核对 `<目标远端>/main` 是否已包含对应合并提交。刚合并可能尚未进入同步后的 `main`。
    - `open`：在原分支续改并 push，不另开 PR。
    - `merged`：不要继续 push 旧分支，因为它不会进入 `main`；同步最新目标 `main` 后另开分支和 PR。
@@ -62,7 +70,7 @@
    - 没有交互工具时，不要只在普通回复里提问后自行处理；在收尾汇报列出这些 PR 的编号、标题、`head SHA` 和未解决线程概况，留待后续有交互的会话确认。
    - 每轮首次检查时记录全部开放 PR 的编号和 `head SHA` 快照，供收尾判断“历史 PR”。不要 sleep 或轮询等待 CI/Bot 复审，只处理已有意见，新意见留给后续提交或会话。
 3. **单向同步上游**：PR 期间目标分支有新提交时，只在任务分支执行 `git fetch <目标远端>` 和 `git rebase <目标远端>/main`（本仓库 `origin`，fork 为 `upstream`），必要时 `git push --force-with-lease`。严禁反向提 PR 把 `main` 合进功能分支。
-4. **合并后的清理**：PR 合并后及时同步本地目标 `main`，并从主目录 `git worktree remove` 清理对应 worktree。
+4. **合并后的清理**：PR 合并后及时同步本地目标 `main`，并从主目录 `git worktree remove` 清理对应 worktree。下次开工同步 `main` 后，历史清理脚本会兜底处理超过保留期仍未清理的已合并 worktree。
 5. **询问并代为合并就绪的历史 PR**：每轮收尾时，在本会话改动/推送和评审线程检查后，只从会话开始时的开放 PR 快照筛选非本会话创建、推送或续改的历史 PR。满足以下全部条件时，才用交互工具列编号、标题、`head SHA`、检查和线程摘要，询问是否代为合并：
    - 在会话开始快照内，且不是本会话创建、推送或续改的 PR；
    - 非 draft，且 GitHub 判定可合并、无冲突；
