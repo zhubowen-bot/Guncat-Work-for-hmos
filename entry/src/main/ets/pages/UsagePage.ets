@@ -70,6 +70,7 @@ struct UsagePage {
 
   private context: common.UIAbilityContext | null = null;
   private appeared: boolean = false;
+  private exportingCsv: boolean = false;
   private settingsLoaded: boolean = false;
   private saveTimer: number = -1;
   private rebuildTimer: number = -1;
@@ -493,9 +494,10 @@ struct UsagePage {
 
   private async exportCsv(): Promise<void> {
     let ctx: common.UIAbilityContext | null = this.context;
-    if (ctx === null) {
+    if (ctx === null || this.exportingCsv) {
       return;
     }
+    this.exportingCsv = true;
     try {
       let lines: string[] = [
         'date,provider,model,calls,input_hit,input_miss,output,cost_cny,cost_usd,allowance_usd,list_cost_usd,missing_usage'
@@ -517,12 +519,12 @@ struct UsagePage {
       }
       let name: string = 'guncat-usage-' + UsageTime.todayKey() + '.csv';
       let path: string = ctx.filesDir + '/' + name;
-      let file: fileIo.File = fileIo.openSync(path,
+      let file: fileIo.File = await fileIo.open(path,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
       try {
-        fileIo.writeSync(file.fd, lines.join('\n'));
+        await fileIo.write(file.fd, lines.join('\n'));
       } finally {
-        fileIo.closeSync(file.fd);
+        await fileIo.close(file);
       }
       let uri: string = fileUri.getUriFromPath(path);
       let utd: string = uniformTypeDescriptor.getUniformDataTypeByFilenameExtension('.csv');
@@ -535,6 +537,8 @@ struct UsagePage {
       await controller.show(ctx, { selectionMode: systemShare.SelectionMode.SINGLE });
     } catch (e) {
       promptAction.showToast({ message: '导出失败', duration: 2000 });
+    } finally {
+      this.exportingCsv = false;
     }
   }
 

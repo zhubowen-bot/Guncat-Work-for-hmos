@@ -1556,13 +1556,24 @@ export class ChatViewModel {
     }
     let root: string = WorkFileService.workspaceRoot(this.context, conv.id);
     let abs: string | null = WorkFileService.resolveSafe(root, rel);
-    if (abs === null || !fileIo.accessSync(abs) || fileIo.statSync(abs).isDirectory()) {
+    let stat: fileIo.Stat | null = null;
+    if (abs !== null) {
+      try {
+        stat = await fileIo.stat(abs);
+      } catch (e) {
+        // 文件可能已被删除。
+      }
+    }
+    if (abs === null || stat === null || stat.isDirectory()) {
       promptAction.showToast({ message: '文件不存在或已被删除', duration: 1500 });
       return;
     }
     // 分享属于"生成合成内容导出/下载": 文本类文件在临时副本里补显式标识,
     // 不改动工作区里的原始文件。Office/SVG 在生成时已写入标识。
-    let shareAbs: string = this.buildAigcShareCopy(rel, abs);
+    let shareAbs: string = await this.buildAigcShareCopy(rel, abs, stat.size);
+    if (this.currentConversationId !== conv.id) {
+      return;
+    }
     let uri: string = fileUri.getUriFromPath(shareAbs);
     let baseName: string = rel.substring(rel.lastIndexOf('/') + 1);
     let dot: number = rel.lastIndexOf('.');
@@ -1586,8 +1597,8 @@ export class ChatViewModel {
   // 分享前生成带显式标识的临时副本(md/txt/svg); 其他格式原样返回。
   // 只写 cacheDir, 不触碰工作区原文件; 失败时回退原文件, 保证分享可用。
   // 「AI生成标识」关闭时直接分享原文件, 不生成带标识副本。
-  private buildAigcShareCopy(rel: string, abs: string): string {
-    if (this.context === null || !AigcMark.isEnabled()) {
+  private async buildAigcShareCopy(rel: string, abs: string, size: number): Promise<string> {
+    if (this.context === null || !AigcMark.isEnabled() || size > 4 * 1024 * 1024) {
       return abs;
     }
     let lower: string = rel.toLowerCase();
@@ -1596,7 +1607,15 @@ export class ChatViewModel {
       return abs;
     }
     try {
-      let buf: ArrayBuffer = WorkFileService.readBytesPublic(abs, 4 * 1024 * 1024);
+      let buf: ArrayBuffer = new ArrayBuffer(size);
+      let source: fileIo.File = await fileIo.open(abs, fileIo.OpenMode.READ_ONLY);
+      try {
+        if (size > 0 && (await fileIo.read(source.fd, buf)) !== size) {
+          return abs;
+        }
+      } finally {
+        await fileIo.close(source);
+      }
       let decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
       let text: string = decoder.decodeToString(new Uint8Array(buf), { stream: false });
       let marked: string = text;
@@ -1613,21 +1632,32 @@ export class ChatViewModel {
         return abs;
       }
       let dir: string = this.context.cacheDir + '/aigc_share';
-      WorkFileService.ensureDir(dir);
+      if (!(await fileIo.access(dir))) {
+        try {
+          await fileIo.mkdir(dir, true);
+        } catch (e) {
+          // 并发分享时目录可能已由另一个任务建好。
+          if (!(await fileIo.access(dir))) {
+            return abs;
+          }
+        }
+      }
       let name: string = rel.substring(rel.lastIndexOf('/') + 1);
       let out: string = dir + '/' + AigcMark.newProduceId() + '_' + name;
       let encoder: util.TextEncoder = new util.TextEncoder();
       let bytes: Uint8Array = encoder.encode(marked);
-      let file: fileIo.File = fileIo.openSync(out,
+      let file: fileIo.File = await fileIo.open(out,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
       try {
         let buffer: ArrayBuffer = bytes.buffer as ArrayBuffer;
         if (bytes.byteOffset !== 0 || bytes.byteLength !== buffer.byteLength) {
           buffer = bytes.slice().buffer as ArrayBuffer;
         }
-        fileIo.writeSync(file.fd, buffer);
+        if ((await fileIo.write(file.fd, buffer)) !== buffer.byteLength) {
+          return abs;
+        }
       } finally {
-        fileIo.closeSync(file);
+        await fileIo.close(file);
       }
       return out;
     } catch (e) {
