@@ -53,21 +53,26 @@ export class FileService {
     let files: SharedFileMeta[] = [];
     let count: number = Math.min(5, uris.length);
     for (let i: number = 0; i < count; i++) {
+      let name: string = FileService.nameFromUri(uris[i], 'shared-file-' + (i + 1).toString());
+      let size: number = 0;
       try {
         let stat: fileIo.Stat = fileIo.statSync(uris[i]);
         if (!stat.isFile()) {
           continue;
         }
-        let name: string = FileService.nameFromUri(uris[i], 'shared-file-' + (i + 1).toString());
-        files.push({
-          name: name,
-          uri: uris[i],
-          fileType: FileService.guessTypeByName(name),
-          size: stat.size
-        });
+        size = stat.size;
       } catch (error) {
-        hilog.error(DOMAIN, TAG, 'inspect shared uri failed: %{public}s', JSON.stringify(error));
+        // 某些分享/打开方式 URI 只有 open/copy 能力而没有 stat。这里只降级为未知大小,
+        // 不提前丢弃; 真正的可读性由后续 open/copy 或附件读取判定。
+        hilog.warn(DOMAIN, TAG, 'stat shared uri failed, keep uri for open fallback: %{public}s',
+          JSON.stringify(error));
       }
+      files.push({
+        name: name,
+        uri: uris[i],
+        fileType: FileService.guessTypeByName(name),
+        size: size
+      });
     }
     return files;
   }

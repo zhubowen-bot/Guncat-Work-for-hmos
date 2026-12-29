@@ -436,8 +436,9 @@ export class ChatViewModel {
     // interactiveAgent 必然存在(上面已 splice 进列表), firstAgent 只是极端兜底。
     let draft: Conversation | null = this.findDraftConversation();
     let startupAgent: Agent | null = interactiveAgent !== null ? interactiveAgent : firstAgent;
+    let draftAgent: Agent | null = null;
     if (draft !== null) {
-      let draftAgent: Agent | null = this.agentById(draft.agentId);
+      draftAgent = this.agentById(draft.agentId);
       if (draftAgent !== null) {
         startupAgent = draftAgent;
       }
@@ -447,8 +448,10 @@ export class ChatViewModel {
       if (this.context !== null) {
         await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_AGENT_ID, startupAgent.id);
       }
-      if (draft !== null) {
+      if (draft !== null && draftAgent !== null) {
         await this.openConversation(draft.id);
+      } else if (draft !== null) {
+        await this.openDraftForAgent(startupAgent.id);
       } else {
         this.currentConversationId = '';
         if (this.context !== null) {
