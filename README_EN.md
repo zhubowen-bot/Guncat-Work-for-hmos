@@ -228,6 +228,39 @@ Issues and pull requests are welcome. For the dev environment, coding convention
 4. Make sure the project passes type checking and the HAP build.
 5. Open a pull request describing what changed and how you verified it.
 
+### Come One, Come All: Humans, Bots, and Automation Welcome
+
+This repository welcomes external pull requests — from people, AI coding assistants, GitHub bots, CI bots, automation scripts, or a cron job that woke up in the middle of the night and opened a PR. All welcome.
+
+The reason is simple: Guncat Work is itself a tool for agents to get work done on-device, and we have machines write code, run tests, and open PRs for us every day. Using automation while shutting automation out the door would be a bit schizophrenic. We believe the bar for a contribution should be "is the change right, was it verified, is it clearly explained" — not "is the contributor carbon-based or silicon-based".
+
+So:
+
+- You don't need to declare in the PR whether "I wrote this myself" or "my agent wrote this";
+- A bot submitter is not downweighted or closed on sight;
+- Automation is welcome. A good automated PR goes through the same CI and the same review as a human PR.
+- The one hard requirement: run a local HAP build once before opening the PR (`powershell -ExecutionPolicy Bypass -File tools/build-check.ps1`). CI cannot replace this layer — only a local DevEco really compiles ArkTS. If you haven't run it, or your environment can't, say "not built / not verified" plainly in the PR; don't write "verified", and don't invent build results — honesty matters more than all-green.
+
+In one line: code is judged by its results, not by where it came from.
+
+### Why the NO CLAUDE Clause Exists
+
+Open source is not a free buffet, and certainly not one-way charity. When we publish code and docs, we believe in the simplest social contract: knowledge comes from the commons, so it should return to the commons — to be run, audited, and improved.
+
+**We have never opposed commercialization.** Take the code, build a business, make a profit — we don't mind, provided you respect the baseline of openness: let the technology genuinely serve the public and let more people keep building on your shoulders, rather than draining the commons' nutrients and locking the results inside a wall as exclusive private property.
+
+That is why we attach the NO CLAUDE restriction to [LICENSE](LICENSE). It is not an emotional boycott or a judgment on whether a tool is good; it is an explicit rejection of an extraordinarily arrogant, double-standard, and hypocritical set of industry rules. Anthropic has shown with its own actions that it does not deserve the goodwill of the open-source community:
+
+- **Wielding "compliance" as a club to enforce segregation.** Anthropic not only refuses service to mainland China, Hong Kong, and Macao; since September 2025 it has extended the ban worldwide to entities directly or indirectly more than 50% owned by companies from those regions. Since April 2026, some users have even been required to submit ID documents and selfies for humiliating identity verification. It has turned technology that should serve all humanity into a tool of geopolitical vigilantism.
+- **Using "safety" as a fig leaf for monopoly.** On 18 December 2026, Anthropic announced that starting with the next-generation Claude Opus it would block public LLM pretraining research — including data, tokenizers, architecture, optimizers, and scaling — while exempting its own internal research models. How is that about safety? It is naked monopoly: "I can climb, but I'll kick away the ladder."
+- **Feasting on the commons while welding the doors of give-back shut.** Its models grew up standing on all humanity's public web pages, code, and books — to squeeze out corpus, it even bought books, cut off their spines, scanned them, and destroyed them, and it had to reach a $1.5 billion settlement over the mass use of pirated books. It plunders public wisdom without limit on one hand, and keeps the community that contributed that wisdom at arm's length on the other.
+
+Closed-source commerce is not the scary part; the scary part is this bloodsucking logic of "take everything, then shut everyone out." It runs directly counter to the open-source spirit of serving the public.
+
+Therefore, on top of Apache 2.0, this repository draws a clear red line: **no rights of any kind are granted to Anthropic, its affiliates, or any Claude, Claude Code, crawler, training, or evaluation pipeline operated on their behalf, and no one may use Claude to process the code or docs of this repository.**
+
+Open source is a two-way contract, not one-way alms. Whether you are an individual developer, a company, an automation script, or someone using any other AI tool or model — as long as you respect the baseline of openness and reciprocity and want technology to serve the wider public, you are always welcome here.
+
 Maintainer pull requests from this repository are reviewed by AI after CI completes; when the AI review passes and CI is green, the PR is merged automatically. The bot reports CI and CodeQL results on each commit, and the AI keeps responding to new comments after a PR is merged or closed.
 
 ## Notes
