@@ -56,7 +56,7 @@ import { HarnessTools, WEB_FETCH_TOOL_NAME } from '../service/HarnessTools';
 import { StorageManager } from '../data/StorageManager';
 import { RetainedWorkspaces } from '../service/RetainedWorkspaces';
 import { StorageCleanupSettings } from '../service/StorageCleanupSettings';
-import { StorageCleanupPolicy } from '../common/StorageCleanupPolicy';
+import { StorageCleanupPolicy, StorageCleanupTarget } from '../common/StorageCleanupPolicy';
 import { Constants } from '../common/Constants';
 import { AigcMark } from '../common/AigcMark';
 import { generateMessageId } from '../common/Utils';
@@ -772,8 +772,71 @@ export class ChatViewModel {
     } catch (e) { console.error('automatic storage cleanup failed: ' + JSON.stringify(e)); }
   }
 
+  private storageTargetTitle(conv: Conversation): string {
+    let title: string = conv.title.trim();
+    if (title !== '') { return title; }
+    if (conv.mode === Constants.MODE_WORK) { return '工作模式会话'; }
+    if (conv.mode === Constants.MODE_INTERACTIVE) { return '交互模式会话'; }
+    return '未命名对话';
+  }
+
+  // 手动清理页的候选项来自真实会话与现有工作区；locked 项仅供展示，不会被选中或删除。
+  storageHistoryTargets(): StorageCleanupTarget[] {
+    let result: StorageCleanupTarget[] = [];
+    for (let i: number = 0; i < this.conversations.length; i++) {
+      let conv: Conversation = this.conversations[i];
+      if (conv.id === '') { continue; }
+      let timestamps: number[] = [];
+      for (let j: number = 0; j < conv.messages.length; j++) {
+        timestamps.push(conv.messages[j].timestamp);
+      }
+      let target: StorageCleanupTarget = new StorageCleanupTarget();
+      target.id = conv.id;
+      target.title = this.storageTargetTitle(conv);
+      target.time = StorageCleanupPolicy.activityAt(conv.createdAt, timestamps);
+      target.locked = conv.id === this.currentConversationId || conv.id === this.runningConvId;
+      result.push(target);
+    }
+    result.sort((a: StorageCleanupTarget, b: StorageCleanupTarget): number => {
+      if (a.locked !== b.locked) { return a.locked ? -1 : 1; }
+      if (a.time !== b.time) { return b.time - a.time; }
+      return a.title.localeCompare(b.title);
+    });
+    return result;
+  }
+
+  // 工作区以整组为单位清理；空的活动工作区沿用原规则不列入，独立保留的空工作区仍可清理。
+  storageWorkspaceTargets(): StorageCleanupTarget[] {
+    if (this.context === null) { return []; }
+    let items: Conversation[] = this.conversations.concat(RetainedWorkspaces.list(this.context));
+    let seen: Set<string> = new Set<string>();
+    let result: StorageCleanupTarget[] = [];
+    for (let i: number = 0; i < items.length; i++) {
+      let conv: Conversation = items[i];
+      let id: string = conv.id;
+      if (id === '' || seen.has(id)) { continue; }
+      seen.add(id);
+      let root: string = WorkFileService.workspaceRoot(this.context, id);
+      try { fileIo.lstatSync(root); } catch (e) { continue; }
+      let retainedOnly: boolean = !this.conversations.some((item: Conversation): boolean => item.id === id);
+      if (!retainedOnly && fileIo.listFileSync(root).length === 0) { continue; }
+      let target: StorageCleanupTarget = new StorageCleanupTarget();
+      target.id = id;
+      target.title = retainedOnly ? '已保留的工作区' : this.storageTargetTitle(conv);
+      target.time = WorkFileService.workspaceRootMtime(this.context, id) * 1000;
+      result.push(target);
+    }
+    result.sort((a: StorageCleanupTarget, b: StorageCleanupTarget): number => {
+      if (a.time !== b.time) { return b.time - a.time; }
+      return a.title.localeCompare(b.title);
+    });
+    return result;
+  }
+
   // cutoff=0 表示全部历史；当前会话和运行中的会话始终保护。
-  async cleanStorageConversations(cutoff: number, withFiles: boolean): Promise<number> {
+  // selectedIds 非空时只清理这些 id；自动清理仍传 null，沿用时间规则。
+  async cleanStorageConversations(cutoff: number, withFiles: boolean,
+    selectedIds: string[] | null = null): Promise<number> {
     if (this.context === null || !StorageManager.conversationsLoadOk()) { return 0; }
     let keep: Conversation[] = [];
     let removed: number = 0;
@@ -784,8 +847,12 @@ export class ChatViewModel {
       for (let j: number = 0; j < conv.messages.length; j++) {
         timestamps.push(conv.messages[j].timestamp);
       }
-      if (!StorageCleanupPolicy.eligible(conv.id, this.currentConversationId, this.runningConvId,
-        conv.createdAt, timestamps, cutoff)) { keep.push(conv); continue; }
+      let eligible: boolean = selectedIds === null ?
+        StorageCleanupPolicy.eligible(conv.id, this.currentConversationId, this.runningConvId,
+          conv.createdAt, timestamps, cutoff) :
+        conv.id !== '' && conv.id !== this.currentConversationId && conv.id !== this.runningConvId &&
+          selectedIds.indexOf(conv.id) >= 0;
+      if (!eligible) { keep.push(conv); continue; }
       if (!withFiles && !RetainedWorkspaces.retain(this.context, conv)) { failed = true; keep.push(conv); continue; }
       if (withFiles) {
         WorkFileService.deleteWorkspace(this.context, conv.id);
@@ -811,7 +878,7 @@ export class ChatViewModel {
     return removed;
   }
 
-  async cleanStorageWorkspaces(): Promise<number> {
+  async cleanStorageWorkspaces(selectedIds: string[] | null = null): Promise<number> {
     if (this.context === null || this.isStreaming || this.isParsing) { return 0; }
     if (!StorageManager.conversationsLoadOk()) { throw new Error('conversation archive unavailable'); }
     let items: Conversation[] = this.conversations.concat(RetainedWorkspaces.list(this.context));
@@ -821,6 +888,7 @@ export class ChatViewModel {
       let id: string = items[i].id;
       if (id === '' || seen.has(id)) { continue; }
       seen.add(id);
+      if (selectedIds !== null && selectedIds.indexOf(id) < 0) { continue; }
       let root: string = WorkFileService.workspaceRoot(this.context, id);
       let exists: boolean = true;
       try { fileIo.lstatSync(root); } catch (e) {

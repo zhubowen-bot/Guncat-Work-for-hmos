@@ -48,6 +48,7 @@ const Page = compileClass(pageSource,
   ['private async refresh(', 'private async refreshAfterCleanup('], { StorageSpaceService: service });
 const page = new Page();
 Object.assign(page, { ctx: {}, busy: false, scanInProgress: false, refreshPending: false });
+page.loadCleanupTargets = () => {};
 const firstScan = page.refresh();
 await page.refresh();
 await page.refresh();
@@ -71,6 +72,7 @@ page.busy = false;
 let failOnce = true;
 const retryPage = new Page();
 Object.assign(retryPage, { ctx: {}, busy: false, scanInProgress: false, refreshPending: false });
+retryPage.loadCleanupTargets = () => {};
 const originalSummary = service.scanSummary;
 service.scanSummary = async () => {
   if (failOnce) { failOnce = false; throw new Error('unavailable'); }
@@ -121,4 +123,42 @@ entries.set('live-empty', true);
 vm.conversations = [{ id: 'live-empty' }];
 assert.equal(await vm.cleanStorageWorkspaces(), 0);
 assert.equal(entries.has('live-empty'), true, 'keep existing empty live workspace');
+
+entries.set('picked', true);
+entries.set('other', true);
+markers.add('picked');
+markers.add('other');
+selected = ['picked', 'other'];
+vm.conversations = [];
+assert.equal(await vm.cleanStorageWorkspaces(['picked']), 1);
+assert.equal(entries.has('picked'), false, 'delete explicitly selected workspace');
+assert.equal(entries.has('other'), true, 'keep unselected workspace');
+assert.equal(markers.has('picked'), false);
+assert.equal(markers.has('other'), true);
+
+let retainedIds = [];
+let closedLogs = [];
+const selectedVm = compileClass(vmSource, ['async cleanStorageConversations('], {
+  StorageCleanupPolicy: { eligible: () => { throw new Error('selected cleanup must not use cutoff policy'); } },
+  RetainedWorkspaces: { retain: (_ctx, conv) => { retainedIds.push(conv.id); return true; } },
+  WorkFileService: { deleteWorkspace: () => {} },
+  SessionLogService: { close: (_ctx, id) => { closedLogs.push(id); } },
+  fileIo: { accessSync: () => false },
+  StorageManager: { conversationsLoadOk: () => true }
+});
+const selectedState = new selectedVm();
+Object.assign(selectedState, {
+  context: {}, currentConversationId: 'current', runningConvId: 'running',
+  conversations: [
+    { id: 'current', title: '', messages: [] },
+    { id: 'running', title: '', messages: [] },
+    { id: 'picked', title: '', messages: [] },
+    { id: 'other', title: '', messages: [] }
+  ],
+  persistConversations: async () => {}, flushConversations: async () => {}, notifyUIChange: () => {}
+});
+assert.equal(await selectedState.cleanStorageConversations(0, false, ['current', 'running', 'picked']), 1);
+assert.deepEqual(selectedState.conversations.map((item) => item.id), ['current', 'running', 'other']);
+assert.deepEqual(retainedIds, ['picked'], 'detached history keeps its workspace marker');
+assert.deepEqual(closedLogs, ['picked']);
 console.log('storage review regression passed');

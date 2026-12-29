@@ -1,10 +1,14 @@
 import { router, promptAction } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { StorageManager } from '../data/StorageManager';
+import { StorageCleanupTarget } from '../common/StorageCleanupPolicy';
 import { StorageCleanupSettings } from '../service/StorageCleanupSettings';
 import { StorageSnapshot, StorageSpaceService } from '../service/StorageSpaceService';
 import { SettingsSession } from '../viewmodel/SettingsSession';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
+
+const CLEANUP_SCOPES: string[] = ['all', '30', '90', '180', '365', 'custom'];
+const CLEANUP_DAYS: number[] = [30, 90, 180, 365];
 
 @Entry
 @Component
@@ -23,6 +27,13 @@ struct StorageSpacePage {
   @State private selectHistory: boolean = false;
   @State private selectFiles: boolean = false;
   @State private selectCache: boolean = false;
+  @State private historyScope: string = 'all';
+  @State private filesScope: string = 'all';
+  @State private historyTargets: StorageCleanupTarget[] = [];
+  @State private workspaceTargets: StorageCleanupTarget[] = [];
+  @State private selectedHistoryIds: string[] = [];
+  @State private selectedWorkspaceIds: string[] = [];
+  @State private pickerIds: string[] = [];
   private ctx: common.UIAbilityContext | null = null;
   private vm: ChatViewModel | null = null;
 
@@ -33,6 +44,7 @@ struct StorageSpacePage {
     this.refresh();
   }
   onBackPress(): boolean {
+    if (this.view === 'history-picker' || this.view === 'files-picker') { this.view = 'clean'; return true; }
     if (this.view !== 'overview') { this.view = 'overview'; return true; }
     return false;
   }
@@ -41,6 +53,123 @@ struct StorageSpacePage {
     this.autoEnabled = await StorageManager.loadBoolean(this.ctx, StorageCleanupSettings.ENABLED, false);
     this.autoFiles = await StorageManager.loadBoolean(this.ctx, StorageCleanupSettings.WORKSPACES, false);
     this.days = await StorageCleanupSettings.days(this.ctx);
+  }
+  private openView(target: string): void {
+    this.view = target;
+    if (target === 'clean') { this.loadCleanupTargets(); }
+  }
+  private loadCleanupTargets(): void {
+    if (this.vm === null) { return; }
+    try {
+      this.historyTargets = this.vm.storageHistoryTargets();
+      this.workspaceTargets = this.vm.storageWorkspaceTargets();
+      this.selectedHistoryIds = this.retainExistingIds(this.selectedHistoryIds, this.historyTargets);
+      this.selectedWorkspaceIds = this.retainExistingIds(this.selectedWorkspaceIds, this.workspaceTargets);
+    } catch (e) {
+      this.error = '无法读取可清理项目，请稍后重试';
+    }
+  }
+  private retainExistingIds(ids: string[], targets: StorageCleanupTarget[]): string[] {
+    let kept: string[] = [];
+    for (let i: number = 0; i < ids.length; i++) {
+      let exists: boolean = false;
+      for (let j: number = 0; j < targets.length; j++) {
+        if (ids[i] === targets[j].id && !targets[j].locked) { exists = true; break; }
+      }
+      if (exists) { kept.push(ids[i]); }
+    }
+    return kept;
+  }
+  private scopeDays(scope: string): number {
+    for (let i: number = 0; i < CLEANUP_DAYS.length; i++) {
+      if (scope === CLEANUP_DAYS[i].toString()) { return CLEANUP_DAYS[i]; }
+    }
+    return 0;
+  }
+  private scopeLabel(scope: string): string {
+    if (scope === 'all') { return '全部'; }
+    if (scope === 'custom') { return '自定义'; }
+    return scope + ' 天前';
+  }
+  private matchesScope(target: StorageCleanupTarget, scope: string, selectedIds: string[]): boolean {
+    if (target.locked) { return false; }
+    if (scope === 'all') { return true; }
+    if (scope === 'custom') { return selectedIds.indexOf(target.id) >= 0; }
+    let days: number = this.scopeDays(scope);
+    return days > 0 && target.time > 0 && target.time < Date.now() - days * 86400000;
+  }
+  private historyIdsForCleanup(): string[] {
+    let ids: string[] = [];
+    for (let i: number = 0; i < this.historyTargets.length; i++) {
+      if (this.matchesScope(this.historyTargets[i], this.historyScope, this.selectedHistoryIds)) {
+        ids.push(this.historyTargets[i].id);
+      }
+    }
+    return ids;
+  }
+  private workspaceIdsForCleanup(): string[] {
+    let ids: string[] = [];
+    for (let i: number = 0; i < this.workspaceTargets.length; i++) {
+      if (this.matchesScope(this.workspaceTargets[i], this.filesScope, this.selectedWorkspaceIds)) {
+        ids.push(this.workspaceTargets[i].id);
+      }
+    }
+    return ids;
+  }
+  private scopeSummary(history: boolean): string {
+    let count: number = history ? this.historyIdsForCleanup().length : this.workspaceIdsForCleanup().length;
+    let unit: string = history ? '条对话' : '个工作区';
+    let scope: string = history ? this.historyScope : this.filesScope;
+    if (count === 0) { return '当前筛选下没有可清理项'; }
+    if (scope === 'all') { return '将清理全部 ' + count.toString() + ' ' + unit; }
+    if (scope === 'custom') { return '已勾选 ' + count.toString() + ' ' + unit; }
+    return '仅清理早于 ' + scope + ' 天的 ' + count.toString() + ' ' + unit;
+  }
+  private openPicker(history: boolean): void {
+    this.pickerIds = history ? this.selectedHistoryIds.slice() : this.selectedWorkspaceIds.slice();
+    this.view = history ? 'history-picker' : 'files-picker';
+  }
+  private pickerTargets(): StorageCleanupTarget[] {
+    return this.view === 'history-picker' ? this.historyTargets : this.workspaceTargets;
+  }
+  private pickerSelectable(): StorageCleanupTarget[] {
+    return this.pickerTargets().filter((target: StorageCleanupTarget): boolean => !target.locked);
+  }
+  private togglePicker(id: string, selected: boolean): void {
+    if (selected) {
+      if (this.pickerIds.indexOf(id) < 0) { this.pickerIds = this.pickerIds.concat([id]); }
+    } else {
+      this.pickerIds = this.pickerIds.filter((value: string): boolean => value !== id);
+    }
+  }
+  private selectAllPicker(): void {
+    let all: StorageCleanupTarget[] = this.pickerSelectable();
+    let ids: string[] = [];
+    for (let i: number = 0; i < all.length; i++) { ids.push(all[i].id); }
+    this.pickerIds = ids;
+  }
+  private confirmPicker(): void {
+    if (this.pickerIds.length === 0) { return; }
+    let ids: string[] = this.pickerIds.slice();
+    if (this.view === 'history-picker') {
+      this.selectedHistoryIds = ids;
+      this.historyScope = 'custom';
+      this.selectHistory = true;
+    } else {
+      this.selectedWorkspaceIds = ids;
+      this.filesScope = 'custom';
+      this.selectFiles = true;
+    }
+    this.view = 'clean';
+  }
+  private formatDate(ms: number): string {
+    if (ms <= 0) { return '时间未知'; }
+    let date: Date = new Date(ms);
+    let month: string = (date.getMonth() + 1).toString();
+    let day: string = date.getDate().toString();
+    if (month.length < 2) { month = '0' + month; }
+    if (day.length < 2) { day = '0' + day; }
+    return date.getFullYear().toString() + '-' + month + '-' + day;
   }
   private async refresh(afterCleanup: boolean = false): Promise<void> {
     if (this.ctx === null) { return; }
@@ -70,6 +199,7 @@ struct StorageSpacePage {
       this.loading = false;
       this.detailsLoading = false;
       this.scanInProgress = false;
+      if (afterCleanup) { this.loadCleanupTargets(); }
       if (this.refreshPending) {
         this.refreshPending = false;
         this.refresh(true);
@@ -114,14 +244,19 @@ struct StorageSpacePage {
     if ((this.selectHistory || this.selectFiles) && !StorageManager.conversationsLoadOk()) {
       promptAction.showToast({ message: '对话存档不可用，无法清理对话或工作区' }); return;
     }
+    let historyIds: string[] = this.selectHistory ? this.historyIdsForCleanup() : [];
+    let workspaceIds: string[] = this.selectFiles ? this.workspaceIdsForCleanup() : [];
+    if (historyIds.length === 0 && workspaceIds.length === 0 && !this.selectCache) {
+      promptAction.showToast({ message: '当前筛选下没有可清理项' }); return;
+    }
     let selected: string[] = [];
-    if (this.selectHistory) { selected.push('对话历史'); }
-    if (this.selectFiles) { selected.push('工作区文件'); }
+    if (historyIds.length > 0) { selected.push(historyIds.length.toString() + ' 条对话'); }
+    if (workspaceIds.length > 0) { selected.push(workspaceIds.length.toString() + ' 个工作区'); }
     if (this.selectCache) { selected.push('缓存'); }
     try {
       let choice: promptAction.ShowDialogSuccessResponse = await promptAction.showDialog({
         title: '确认清理',
-        message: '将清理：' + selected.join('、') + '。对话和工作区文件删除后无法恢复；当前对话会保留，选中工作区时其文件也会清除。',
+        message: '将清理：' + selected.join('、') + '。对话和工作区文件删除后无法恢复；当前对话会保留。',
         buttons: [{ text: '取消', color: '#6B7280' }, { text: '清理', color: '#E05252' }]
       });
       if (choice.index !== 1) { return; }
@@ -130,8 +265,9 @@ struct StorageSpacePage {
     this.busy = true;
     let message: string = '清理完成';
     try {
-      if (this.selectFiles) { await this.vm.cleanStorageWorkspaces(); }
-      if (this.selectHistory) { await this.vm.cleanStorageConversations(0, this.selectFiles); }
+      // 先处理对话会为未一并删除的工作区落保护标记；随后定向清理文件会移除对应标记。
+      if (historyIds.length > 0) { await this.vm.cleanStorageConversations(0, false, historyIds); }
+      if (workspaceIds.length > 0) { await this.vm.cleanStorageWorkspaces(workspaceIds); }
       if (this.selectCache && !await StorageSpaceService.clearCache(this.ctx)) { message = '部分缓存未能清理'; }
     } catch (e) { message = '部分内容未能清理，请重试'; }
     this.busy = false;
@@ -142,6 +278,8 @@ struct StorageSpacePage {
     if (this.view === 'detail') { return '占用详情'; }
     if (this.view === 'clean') { return '手动清理'; }
     if (this.view === 'auto') { return '自动清理'; }
+    if (this.view === 'history-picker') { return '勾选对话'; }
+    if (this.view === 'files-picker') { return '勾选工作区'; }
     return '存储空间';
   }
   build() {
@@ -149,7 +287,11 @@ struct StorageSpacePage {
       Row() {
         Button() { SymbolGlyph($r('sys.symbol.chevron_left')).fontSize(20).fontColor([$r('app.color.text_primary')]) }
           .width(40).height(40).backgroundColor(Color.Transparent)
-          .onClick((): void => { if (this.view === 'overview') { router.back(); } else { this.view = 'overview'; } })
+          .onClick((): void => {
+            if (this.view === 'overview') { router.back(); }
+            else if (this.view === 'history-picker' || this.view === 'files-picker') { this.view = 'clean'; }
+            else { this.view = 'overview'; }
+          })
         Text(this.title()).fontSize(20).fontWeight(FontWeight.Bold).fontColor($r('app.color.text_primary'))
           .layoutWeight(1).margin({ left: 6 })
         if (this.view === 'overview') {
@@ -163,7 +305,8 @@ struct StorageSpacePage {
           if (this.view === 'overview') { this.overview() }
           else if (this.view === 'detail') { this.detail() }
           else if (this.view === 'clean') { this.manual() }
-          else { this.automatic() }
+          else if (this.view === 'auto') { this.automatic() }
+          else { this.picker() }
         }.width('100%').constraintSize({ maxWidth: 720 }).padding({ left: 20, right: 20, top: 16, bottom: 36 })
       }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off)
     }.width('100%').height('100%').backgroundColor($r('app.color.background'))
@@ -196,7 +339,7 @@ struct StorageSpacePage {
         Text(subtitle).fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       SymbolGlyph($r('sys.symbol.chevron_right')).fontSize(15).fontColor([$r('app.color.text_tertiary')])
-    }.width('100%').padding({ top: 17, bottom: 17 }).onClick((): void => { this.view = target; })
+    }.width('100%').padding({ top: 17, bottom: 17 }).onClick((): void => { this.openView(target); })
     Divider().color($r('app.color.divider')).strokeWidth(0.5)
   }
   @Builder private detailRow(label: string, size: number, total: number) {
@@ -242,16 +385,113 @@ struct StorageSpacePage {
     }.width('100%').padding({ top: 13, bottom: 13 })
     Divider().color($r('app.color.divider')).strokeWidth(0.5)
   }
+  @Builder private scopeChip(history: boolean, scope: string) {
+    Text(this.scopeLabel(scope))
+      .fontSize(12)
+      .fontWeight((history ? this.historyScope : this.filesScope) === scope ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor((history ? this.historyScope : this.filesScope) === scope ?
+        $r('app.color.brand') : $r('app.color.text_secondary'))
+      .height(32)
+      .padding({ left: 12, right: 12 })
+      .borderRadius(16)
+      .backgroundColor((history ? this.historyScope : this.filesScope) === scope ?
+        $r('app.color.brand_light') : $r('app.color.surface'))
+      .border({ width: 1, color: (history ? this.historyScope : this.filesScope) === scope ?
+        $r('app.color.brand_light') : $r('app.color.divider') })
+      .onClick((): void => {
+        if (scope === 'custom') { this.openPicker(history); return; }
+        if (history) {
+          this.historyScope = scope;
+          this.selectHistory = true;
+        } else {
+          this.filesScope = scope;
+          this.selectFiles = true;
+        }
+      })
+  }
+  @Builder private scopePicker(history: boolean) {
+    Scroll() {
+      Row({ space: 6 }) {
+        ForEach(CLEANUP_SCOPES, (scope: string) => {
+          this.scopeChip(history, scope)
+        }, (scope: string) => scope)
+      }.padding({ right: 2 })
+    }
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
+    .width('100%')
+    .align(Alignment.Start)
+    .margin({ top: 2, bottom: 6 })
+    Text(this.scopeSummary(history))
+      .fontSize(12)
+      .fontColor($r('app.color.text_secondary'))
+      .width('100%')
+      .lineHeight(18)
+    if (!history) {
+      Text('“30 天前”等选项只清理最近修改时间早于对应天数的整个工作区；自定义可逐组勾选。')
+        .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%').lineHeight(18)
+    } else {
+      Text('“30 天前”等选项只清理最后活动时间早于对应天数的对话；当前及运行中的对话始终保留。')
+        .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%').lineHeight(18)
+    }
+  }
   @Builder private manual() {
     Text('选择要清理的内容').fontSize(17).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).width('100%')
-    this.choiceRow('对话历史', '清理历史对话和事件日志，保留当前对话', this.selectHistory, 'history')
-    this.choiceRow('工作区文件', '清理所有工作区中的文件，包含当前工作区', this.selectFiles, 'files')
+    this.choiceRow('对话历史', '按时间筛选或逐条勾选，清理对话和事件日志，保留当前对话', this.selectHistory, 'history')
+    if (this.selectHistory) { this.scopePicker(true) }
+    this.choiceRow('工作区文件', '按时间筛选或逐组勾选，清理工作区中的全部文件', this.selectFiles, 'files')
+    if (this.selectFiles) { this.scopePicker(false) }
     this.choiceRow('缓存', '清理临时缓存文件', this.selectCache, 'cache')
     Text('清理对话时，未选中的工作区文件会保留在文件管理中。正在执行任务时不能清理。')
       .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%').lineHeight(19)
     Button(this.busy ? '正在清理…' : '清理所选内容').width('100%').height(48)
       .backgroundColor($r('app.color.text_primary')).fontColor($r('app.color.background'))
       .enabled(!this.busy).onClick((): void => { this.clean(); })
+  }
+  @Builder private picker() {
+    Column({ space: 4 }) {
+      Text(this.view === 'history-picker' ? '勾选要清理的对话' : '勾选要清理的工作区')
+        .fontSize(17).fontWeight(FontWeight.Medium).fontColor($r('app.color.text_primary')).width('100%')
+      Text(this.view === 'history-picker' ?
+        '当前及运行中的对话会列出但不可勾选；清理对话后，对应工作区文件会保留。' :
+        '每个工作区作为一组清理，组内文件不会拆分；清理工作区不会删除对话历史。')
+        .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%').lineHeight(18)
+    }.width('100%').alignItems(HorizontalAlign.Start).margin({ bottom: 8 })
+    Row({ space: 8 }) {
+      Button('全选').fontSize(13).height(34).backgroundColor($r('app.color.surface'))
+        .fontColor($r('app.color.text_primary')).onClick((): void => { this.selectAllPicker(); })
+      Button('清空').fontSize(13).height(34).backgroundColor($r('app.color.surface'))
+        .fontColor($r('app.color.text_primary')).onClick((): void => { this.pickerIds = []; })
+      Blank()
+      Text('已勾选 ' + this.pickerIds.length.toString() + ' 项')
+        .fontSize(12).fontColor($r('app.color.text_secondary'))
+    }.width('100%').alignItems(VerticalAlign.Center)
+    if (this.pickerSelectable().length === 0) {
+      Text('暂无可清理项').fontSize(14).fontColor($r('app.color.text_secondary'))
+        .width('100%').padding({ top: 36, bottom: 36 }).textAlign(TextAlign.Center)
+    } else {
+      Column() {
+        ForEach(this.pickerTargets(), (target: StorageCleanupTarget) => {
+          Row({ space: 12 }) {
+            Checkbox()
+              .select(this.pickerIds.indexOf(target.id) >= 0)
+              .enabled(!target.locked)
+              .onChange((value: boolean): void => { this.togglePicker(target.id, value); })
+            Column({ space: 4 }) {
+              Text(target.title).fontSize(15).fontColor($r('app.color.text_primary'))
+                .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+              Text(target.locked ? '当前对话或运行中的任务，必须保留' : this.formatDate(target.time))
+                .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          }.width('100%').padding({ top: 12, bottom: 12 }).alignItems(VerticalAlign.Center)
+          Divider().color($r('app.color.divider')).strokeWidth(0.5)
+        }, (target: StorageCleanupTarget) => target.id)
+      }.width('100%')
+    }
+    Button(this.pickerIds.length === 0 ? '至少勾选 1 项' : '确定（已选 ' + this.pickerIds.length.toString() + ' 项）')
+      .width('100%').height(48).margin({ top: 8 })
+      .backgroundColor($r('app.color.text_primary')).fontColor($r('app.color.background'))
+      .enabled(this.pickerIds.length > 0).onClick((): void => { this.confirmPicker(); })
   }
   @Builder private automatic() {
     Row({ space: 12 }) {
