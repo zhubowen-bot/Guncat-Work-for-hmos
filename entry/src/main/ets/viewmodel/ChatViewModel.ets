@@ -1613,6 +1613,7 @@ export class ChatViewModel {
       !lower.endsWith('.html') && !lower.endsWith('.htm')) {
       return abs;
     }
+    let incompleteCopy: string | null = null;
     try {
       // 多读一个字节，区分完整文件和刚好填满旧大小的截断副本。
       let buf: ArrayBuffer = new ArrayBuffer(size + 1);
@@ -1656,6 +1657,7 @@ export class ChatViewModel {
       let bytes: Uint8Array = encoder.encode(marked);
       let file: fileIo.File = await fileIo.open(out,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      incompleteCopy = out;
       try {
         let buffer: ArrayBuffer = bytes.buffer as ArrayBuffer;
         if (bytes.byteOffset !== 0 || bytes.byteLength !== buffer.byteLength) {
@@ -1667,9 +1669,18 @@ export class ChatViewModel {
       } finally {
         await fileIo.close(file);
       }
+      incompleteCopy = null;
       return out;
     } catch (e) {
       return abs;
+    } finally {
+      if (incompleteCopy !== null) {
+        try {
+          await fileIo.unlink(incompleteCopy);
+        } catch (e) {
+          // 清理失败不应妨碍分享原文件。
+        }
+      }
     }
   }
 
