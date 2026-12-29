@@ -24,7 +24,7 @@
    python3 tooling/cleanup-worktrees.py --apply
    ```
 
-   脚本默认只演练；`--apply` 只清理 `.tmp/worktrees/` 中已注册、工作区干净、分支头不等于 `main`、分支头已并入同步后的本地 `main`、未锁定且最近提交超过默认 24 小时的 worktree。它不使用强制删除，不删除本地分支，也不处理未注册目录或工作区外路径；Windows 上启用 Git 的 `core.longpaths`。需要调整保留时长时传 `--min-age-hours`。
+   脚本默认只演练；`--apply` 只清理 `.tmp/worktrees/` 中已注册、工作区干净、分支头不等于 `main`、分支头已并入同步后的本地 `main`、未锁定且最近提交超过默认 24 小时的 worktree。它不使用强制删除，不删除本地分支，也不处理未注册目录或工作区外路径；Windows 上启用 Git 的 `core.longpaths`。单个 worktree 检查失败时只保留该项并继续处理其他候选，最终返回非零退出码。需要调整保留时长时传 `--min-age-hours`。
 
 2. **核对已有 PR 与落地状态**：开始、续改或判断改动是否生效前，查 PR 的 `state` / `merged`（如 `gh pr view <n> --json state,mergedAt`），`git fetch <目标远端> --prune`，并核对 `<目标远端>/main` 是否已包含对应合并提交。刚合并可能尚未进入同步后的 `main`。
    - `open`：在原分支续改并 push，不另开 PR。

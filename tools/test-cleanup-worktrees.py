@@ -85,6 +85,10 @@ class CleanupWorktreesSelfTest(unittest.TestCase):
     def merge_branch(self, branch: str) -> None:
         run_git(self.repo, "merge", "--no-ff", "--no-edit", branch)
 
+    def corrupt_index(self, worktree: Path) -> None:
+        git_dir = Path(run_git(worktree, "rev-parse", "--absolute-git-dir").stdout.strip())
+        (git_dir / "index").write_bytes(b"not a git index")
+
     def add_long_ignored_path(self, worktree: Path) -> None:
         segments = ["a" * 40] * 8
         path = worktree / "entry" / "build" / Path(*segments) / "cache.bin"
@@ -157,6 +161,31 @@ class CleanupWorktreesSelfTest(unittest.TestCase):
 
         proc = run_git(self.repo, "show-ref", "--verify", "--quiet", "refs/heads/feat/merged")
         self.assertEqual(proc.returncode, 0)
+
+    def test_single_inspection_failure_preserves_item_and_continues(self):
+        broken = self.make_worktree("broken-index", "feat/broken-index")
+        self.commit_old(broken, "broken.txt", "broken\n")
+        self.merge_branch("feat/broken-index")
+        self.corrupt_index(broken)
+
+        healthy = self.make_worktree("healthy-after-broken", "feat/healthy")
+        self.commit_old(healthy, "healthy.txt", "healthy\n")
+        self.merge_branch("feat/healthy")
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = self.cleaner.main(
+                ["--apply", "--min-age-hours", "24"],
+                repo_root=self.repo,
+            )
+
+        self.assertEqual(code, 1)
+        self.assertTrue(broken.exists())
+        self.assertFalse(healthy.exists())
+        self.assertIn("保留 broken-index：检查失败", stderr.getvalue())
+        self.assertIn("已清理 healthy-after-broken", stdout.getvalue())
+        self.assertIn("失败 1", stdout.getvalue())
 
 
 if __name__ == "__main__":
