@@ -50,7 +50,7 @@ import { SubagentService } from '../service/SubagentService';
 import { PersonalInstructionStore } from '../service/PersonalInstructionStore';
 import { ToolCallRecord } from '../model/ToolCallRecord';
 import { FileUploadService } from '../service/FileUploadService';
-import { FileService, PickedFile } from '../service/FileService';
+import { FileService, PickedFile, SharedFileMeta } from '../service/FileService';
 import { MultimodalService } from '../service/MultimodalService';
 import { HarnessTools, WEB_FETCH_TOOL_NAME } from '../service/HarnessTools';
 import { StorageManager } from '../data/StorageManager';
@@ -420,9 +420,8 @@ export class ChatViewModel {
       this.sweepOrphanData();
     }, 1200);
 
-    // 启动落点: 固定进入交互模式(Intelligent UI), 不再恢复"上次使用的智能体"。
-    // 打开应用的第一屏就是"能操作的界面"; 想用工作模式或某个聊天智能体, 走空态大标题处的
-    // 模式切换胶囊(setInteractiveMode / setWorkMode)或侧边栏, 而不是靠上次偶然停在的那个智能体。
+    // 启动落点: 没有草稿时固定进入交互模式(Intelligent UI), 不恢复"上次使用的智能体"。
+    // 已有统一草稿时保留它尚未发送的待定归属; 系统分享把草稿切到工作模式后重启, 不能被启动逻辑改回去。
     let firstAgent: Agent | null = null;
     let interactiveAgent: Agent | null = null;
     for (let i: number = 0; i < this.agents.length; i++) {
@@ -435,17 +434,21 @@ export class ChatViewModel {
       }
     }
     // interactiveAgent 必然存在(上面已 splice 进列表), firstAgent 只是极端兜底。
-    // 启动固定进入交互模式。已有统一草稿就打开它; 没有草稿时不凭空创建,
-    // 等用户点"新建对话"、首次发送或主动换挡时再创建。
+    let draft: Conversation | null = this.findDraftConversation();
     let startupAgent: Agent | null = interactiveAgent !== null ? interactiveAgent : firstAgent;
+    if (draft !== null) {
+      let draftAgent: Agent | null = this.agentById(draft.agentId);
+      if (draftAgent !== null) {
+        startupAgent = draftAgent;
+      }
+    }
     if (startupAgent !== null) {
       this.currentAgent = startupAgent;
       if (this.context !== null) {
         await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_AGENT_ID, startupAgent.id);
       }
-      let draft: Conversation | null = this.findDraftConversation();
       if (draft !== null) {
-        await this.openDraftForAgent(startupAgent.id);
+        await this.openConversation(draft.id);
       } else {
         this.currentConversationId = '';
         if (this.context !== null) {
@@ -1307,8 +1310,8 @@ export class ChatViewModel {
   //
   // 交接口径(工作模式与交互模式一致, 由 agentLoopMode 判断):
   //   - 拍照 / 工作区上传: 只落工作区, 从不进附件区(交互模式此前会落到附件区再当附件发给模型);
-  //   - 系统分享: 先暂存进附件区(保留给"切回聊天模式后继续发送"这条退路), 同时写一份进工作区;
-  //     若分享到达时不在 Agent Loop 模式(还没有工作区可用), 就只暂存, 等真正发送时再补写 ——
+  //   - 系统分享: 任意文件按 URI 直接写进工作区, 只有图片另暂存一份附件作为切回聊天模式的退路;
+  //     若分享到达时不在 Agent Loop 模式(还没有工作区可用), 就先暂存, 等真正发送时再补写 ——
   //     见 sendMessage 里对 pendingFiles 的兜底同步。
   //   附件区在工作/交互模式里**只作为暂存**, 不再送到模型: 那两个模式的模型入口是工作区。
   //
@@ -2132,14 +2135,33 @@ export class ChatViewModel {
     promptAction.showToast({ message: '照片已加入附件', duration: 2000 });
   }
 
-  private isImagePickedFile(file: PickedFile): boolean {
-    if (file.fileType.startsWith('image/')) {
+  private isImageFile(name: string, fileType: string): boolean {
+    if (fileType.startsWith('image/')) {
       return true;
     }
-    let lower: string = file.name.toLowerCase();
+    let lower: string = name.toLowerCase();
     return lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') ||
       lower.endsWith('.webp') || lower.endsWith('.gif') || lower.endsWith('.bmp') ||
       lower.endsWith('.heic') || lower.endsWith('.heif');
+  }
+
+  private async syncSharedFileToWorkspace(conv: Conversation, file: SharedFileMeta): Promise<string> {
+    if (this.context === null) {
+      return '';
+    }
+    let source: string = file.uri !== '' ? file.uri : file.name;
+    let key: string = conv.id + '\n' + source;
+    let known: string | undefined = this.workspaceSyncedSources.get(key);
+    if (known !== undefined && known !== '') {
+      return known;
+    }
+    let name: string = await WorkFileService.saveUriFileDirect(this.context, conv.id, file.uri, file.name);
+    if (name === '') {
+      return '';
+    }
+    this.workspaceSyncedSources.set(key, name);
+    this.workspaceJustAdded.push(name);
+    return name;
   }
 
   // 系统分享 / 打开方式入口(URIs 来自 EntryAbility 解析的 Share Kit / ability.params.stream / want.uri)
@@ -2147,12 +2169,12 @@ export class ChatViewModel {
     if (uris.length === 0) {
       return;
     }
-    let files: PickedFile[] = await FileService.readSharedFiles(uris);
-    if (files.length === 0) {
+    let sharedFiles: SharedFileMeta[] = FileService.inspectSharedFiles(uris);
+    if (sharedFiles.length === 0) {
       promptAction.showToast({ message: '无法读取分享的文件', duration: 2000 });
       return;
     }
-    // 文档等非图片文件进入尚未发送的统一草稿时, 直接采用工作模式。
+    // 非图片文件进入尚未发送的统一草稿时, 直接采用工作模式。
     // 只改草稿的待定归属, 不换会话 ID; 用户仍可继续换挡。历史会话不自动切走。
     let convNow: Conversation | null = this.currentConversation;
     if (convNow === null && this.currentAgent !== null) {
@@ -2161,8 +2183,8 @@ export class ChatViewModel {
     }
     if (convNow !== null && convNow.messages.length === 0) {
       let hasNonImage: boolean = false;
-      for (let i: number = 0; i < files.length; i++) {
-        if (!this.isImagePickedFile(files[i])) {
+      for (let i: number = 0; i < sharedFiles.length; i++) {
+        if (!this.isImageFile(sharedFiles[i].name, sharedFiles[i].fileType)) {
           hasNonImage = true;
           break;
         }
@@ -2171,52 +2193,65 @@ export class ChatViewModel {
         await this.openDraftForAgent(Constants.WORK_AGENT_ID);
       }
     }
-    // 两条去向, 顺序有讲究: 先落工作区, 再进附件区解析(解析要调多模态接口, 可能几秒,
-    // 工作区那份不该跟着一起等)。
-    //   1) 附件区暂存(所有模式都做): 用户切回聊天模式后仍能把它作为附件发出去;
-    //   2) Agent Loop 模式(工作/交互)额外写一份进沙箱工作区 —— 这两个模式的模型入口是工作区,
-    //      分享的文件必须在那里就位; 门禁用 agentLoopMode(交互模式与工作模式共用同一个工作区)。
-    // 同步失败(写盘失败)不谎报成功: 直接告诉用户, 文件仍留在附件区, 发送时会再补一次。
+    // Agent Loop 模式下按 URI 直接写入工作区, 不整份读入内存, 也不让任意二进制文件进入
+    // 聊天附件预解析。图片仍暂存一份附件, 留给用户切回聊天模式时继续使用。
     let workspaceSynced: number = -1;
+    let attachmentCount: number = 0;
     if (this.agentLoopMode && this.context !== null) {
       let conv: Conversation | null = this.currentConversation;
       if (conv === null) {
-        // 理论上 init 完成后不会再出现; 真出现就明确报"未同步", 不要静默留在附件区
         workspaceSynced = 0;
       } else {
-        let names: string[] = this.syncPickedFilesToWorkspace(conv, files);
         workspaceSynced = 0;
-        for (let i: number = 0; i < names.length; i++) {
-          if (names[i] !== '') {
+        let imageUris: string[] = [];
+        for (let i: number = 0; i < sharedFiles.length; i++) {
+          let saved: string = await this.syncSharedFileToWorkspace(conv, sharedFiles[i]);
+          if (saved !== '') {
             workspaceSynced++;
+          }
+          if (this.isImageFile(sharedFiles[i].name, sharedFiles[i].fileType)) {
+            imageUris.push(sharedFiles[i].uri);
           }
         }
         if (workspaceSynced > 0) {
           await this.refreshWorkspace();
         }
+        if (imageUris.length > 0) {
+          let imageFiles: PickedFile[] = await FileService.readSharedFiles(imageUris);
+          attachmentCount = imageFiles.length;
+          if (attachmentCount > 0) {
+            await this.enqueueFiles(imageFiles);
+          }
+        }
+      }
+    } else {
+      let files: PickedFile[] = await FileService.readSharedFiles(uris);
+      attachmentCount = files.length;
+      if (attachmentCount > 0) {
+        await this.enqueueFiles(files);
       }
     }
-    await this.enqueueFiles(files);
-    if (workspaceSynced === files.length) {
+    let total: number = sharedFiles.length;
+    if (workspaceSynced === total) {
       promptAction.showToast({
-        message: files.length.toString() + ' 个分享文件已加入附件并同步到工作区',
+        message: total.toString() + ' 个分享文件已写入工作区',
         duration: 2000
       });
     } else if (workspaceSynced > 0) {
       promptAction.showToast({
-        message: workspaceSynced.toString() + '/' + files.length.toString() + ' 个分享文件已同步到工作区',
+        message: workspaceSynced.toString() + '/' + total.toString() + ' 个分享文件已写入工作区',
         duration: 2000
       });
-    } else if (workspaceSynced === 0) {
+    } else if (attachmentCount > 0) {
       promptAction.showToast({
-        message: files.length.toString() + ' 个分享文件已加入附件, 但同步到工作区失败',
+        message: attachmentCount.toString() + ' 个分享文件已加入附件' +
+          (workspaceSynced === 0 ? ', 但写入工作区失败' : ''),
         duration: 2500
       });
+    } else if (workspaceSynced === 0) {
+      promptAction.showToast({ message: '分享文件写入工作区失败', duration: 2500 });
     } else {
-      promptAction.showToast({
-        message: files.length.toString() + ' 个分享文件已加入附件',
-        duration: 2000
-      });
+      promptAction.showToast({ message: '无法读取分享的文件', duration: 2000 });
     }
   }
 

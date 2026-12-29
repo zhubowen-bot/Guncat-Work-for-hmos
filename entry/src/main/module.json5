@@ -82,6 +82,11 @@
               },
               {
                 "scheme": "file",
+                "utd": "general.object",
+                "maxFileSupported": 5
+              },
+              {
+                "scheme": "file",
                 "utd": "general.composite-object",
                 "maxFileSupported": 5
               },
