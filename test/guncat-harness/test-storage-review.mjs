@@ -1,0 +1,124 @@
+// Execute the real refresh and cleanup methods with controlled platform stubs.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { stripTypeScriptTypes } from 'node:module';
+
+const root = fileURLToPath(new URL('../../entry/src/main/ets/', import.meta.url));
+function method(source, signature) {
+  const start = source.indexOf(signature);
+  assert.notEqual(start, -1, signature);
+  const bodyStart = source.indexOf('{', start);
+  let depth = 1;
+  let i = bodyStart + 1;
+  for (; depth > 0 && i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    if (source[i] === '}') depth--;
+  }
+  assert.equal(depth, 0);
+  return source.slice(start, i).replace('private async', 'async');
+}
+function compileClass(source, names, globals) {
+  const methods = names.map((name) => method(source, name)).join('\n');
+  const js = stripTypeScriptTypes('class Subject {\n' + methods + '\n}');
+  return new Function(...Object.keys(globals), js + '\nreturn Subject;')(...Object.values(globals));
+}
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+const pageSource = readFileSync(root + 'pages/StorageSpacePage.ets', 'utf8');
+let summaryCalls = 0;
+let detailCalls = 0;
+const firstSummary = deferred();
+const firstDetails = deferred();
+const service = {
+  scanSummary: async () => {
+    summaryCalls++;
+    return summaryCalls === 1 ? firstSummary.promise : { total: 300, app: 30 };
+  },
+  scanDetails: async () => {
+    detailCalls++;
+    return detailCalls === 1 ? firstDetails.promise : { workspace: 3, history: 4, runtime: 5 };
+  }
+};
+const Page = compileClass(pageSource,
+  ['private async refresh(', 'private async refreshAfterCleanup('], { StorageSpaceService: service });
+const page = new Page();
+Object.assign(page, { ctx: {}, busy: false, scanInProgress: false, refreshPending: false });
+const firstScan = page.refresh();
+await page.refresh();
+await page.refresh();
+assert.equal(summaryCalls, 1, 'first scan must not overlap');
+firstSummary.resolve({ total: 200, app: 20 });
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(page.snapshot.app, 20, 'summary must appear before details');
+assert.equal(page.loading, false);
+assert.equal(page.detailsLoading, true);
+await page.refreshAfterCleanup();
+firstDetails.resolve({ workspace: 1, history: 2, runtime: 3 });
+await firstScan;
+await new Promise((resolve) => setImmediate(resolve));
+assert.equal(summaryCalls, 2, 'cleanup must queue exactly one rescan');
+assert.equal(page.snapshot.workspace, 3);
+assert.equal(page.scanInProgress, false);
+page.busy = true;
+await page.refresh();
+assert.equal(summaryCalls, 2, 'manual refresh must not race with cleanup');
+page.busy = false;
+let failOnce = true;
+const retryPage = new Page();
+Object.assign(retryPage, { ctx: {}, busy: false, scanInProgress: false, refreshPending: false });
+const originalSummary = service.scanSummary;
+service.scanSummary = async () => {
+  if (failOnce) { failOnce = false; throw new Error('unavailable'); }
+  return { total: 100, app: 10 };
+};
+await retryPage.refresh();
+assert.equal(retryPage.scanInProgress, false, 'failed scan releases the guard');
+await retryPage.refresh();
+assert.equal(retryPage.snapshot.total, 100, 'retry can succeed');
+service.scanSummary = originalSummary;
+
+const vmSource = readFileSync(root + 'viewmodel/ChatViewModel.ets', 'utf8');
+const entries = new Map([['empty', true], ['full', true], ['stuck', true]]);
+const markers = new Set(['empty', 'full', 'missing', 'denied', 'stuck']);
+const noEntry = () => Object.assign(new Error('missing'), { code: 13900002 });
+const io = { listFileSync: () => [], lstatSync: (path) => {
+  const id = path.split('/').pop();
+  if (id === 'denied') throw Object.assign(new Error('denied'), { code: 13900012 });
+  if (!entries.has(id)) throw noEntry();
+  return {};
+} };
+const work = {
+  workspaceRoot: (_ctx, id) => '/work/' + id,
+  deleteWorkspace: (_ctx, id) => { if (id !== 'stuck') entries.delete(id); }
+};
+let selected = ['empty', 'full', 'missing', 'denied'];
+const retained = {
+  list: () => selected.map((id) => ({ id })),
+  forget: (_ctx, id) => markers.delete(id)
+};
+const Vm = compileClass(vmSource, ['async cleanStorageWorkspaces('], {
+  fileIo: io, WorkFileService: work, RetainedWorkspaces: retained,
+  StorageManager: { conversationsLoadOk: () => true }
+});
+const vm = new Vm();
+Object.assign(vm, { context: {}, isStreaming: false, isParsing: false, conversations: [],
+  refreshWorkspace: async () => {} });
+await assert.rejects(vm.cleanStorageWorkspaces(), /workspace check failed/);
+assert.equal(markers.has('denied'), true, 'retain marker on access error');
+assert.equal(markers.has('empty'), false, 'remove marker after deleting empty directory');
+assert.equal(markers.has('missing'), false, 'remove marker when directory is absent');
+assert.equal(markers.has('full'), false, 'remove marker after deleting populated directory');
+selected = ['stuck'];
+await assert.rejects(vm.cleanStorageWorkspaces(), /workspace deletion failed/);
+assert.equal(markers.has('stuck'), true, 'retain marker when deletion fails');
+selected = [];
+entries.set('live-empty', true);
+vm.conversations = [{ id: 'live-empty' }];
+assert.equal(await vm.cleanStorageWorkspaces(), 0);
+assert.equal(entries.has('live-empty'), true, 'keep existing empty live workspace');
+console.log('storage review regression passed');

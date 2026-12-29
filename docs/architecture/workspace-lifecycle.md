@@ -15,6 +15,8 @@
 | `cacheDir/work_office/`、`cacheDir/dim_*` 等 | Office/PDF 解析的临时解包目录 | 每次解析 `finally` 删除；缓存目录由系统按需回收 |
 | `filesDir/retained_workspaces/<会话ID>.json` | 清理对话时选择保留的工作区索引 | 文件管理可继续访问；启动清扫跳过对应目录 |
 
+手动清理工作区时，确认目录删除或不存在后才移除保留标记；路径检查失败时保留标记。
+
 工作区目录名 = 会话 ID 经 `WorkFileService.workspaceDirName()` 净化后的形态（当前 ID 形如
 `conv_<时间戳>_<随机数>`，净化是恒等映射；保留净化是为了历史数据与注入防护）。
 

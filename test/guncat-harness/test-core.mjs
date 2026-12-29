@@ -4,6 +4,7 @@ import { PathMatcher } from './gen/PathMatcher.ts';
 import { Constants } from './gen/Constants.ts';
 import { StorageCleanupPolicy } from './gen/StorageCleanupPolicy.ts';
 import assert from 'node:assert/strict';
+import './test-storage-review.mjs';
 
 assert.equal(StorageCleanupPolicy.eligible('a', 'a', '', 1, [2], 10), false);
 assert.equal(StorageCleanupPolicy.eligible('a', '', 'a', 1, [2], 10), false);

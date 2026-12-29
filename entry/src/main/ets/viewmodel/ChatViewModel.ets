@@ -72,6 +72,7 @@ import {
 } from '../common/GuncatUiRuntime';
 import { GuncatUiLang, UiProgram } from '../common/GuncatUiLang';
 import { promptAction } from '@kit.ArkUI';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { common, Want, wantConstant } from '@kit.AbilityKit';
 import { cameraPicker, camera } from '@kit.CameraKit';
@@ -844,15 +845,27 @@ export class ChatViewModel {
       let id: string = items[i].id;
       if (id === '' || seen.has(id)) { continue; }
       seen.add(id);
-      if (WorkFileService.workspaceRootHasEntries(this.context, id)) {
-        WorkFileService.deleteWorkspace(this.context, id);
-        if (!fileIo.accessSync(WorkFileService.workspaceRoot(this.context, id))) {
-          RetainedWorkspaces.forget(this.context, id);
-          removed++;
-        } else {
-          throw new Error('workspace deletion failed');
-        }
+      let root: string = WorkFileService.workspaceRoot(this.context, id);
+      let exists: boolean = true;
+      try { fileIo.lstatSync(root); } catch (e) {
+        if ((e as BusinessError).code !== 13900002) { throw new Error('workspace check failed'); }
+        exists = false;
       }
+      // 仍有关联对话的空工作区无需删除，避免改变其既有生命周期。
+      let retainedOnly: boolean = !this.conversations.some((conv: Conversation): boolean => conv.id === id);
+      if (exists && !retainedOnly && fileIo.listFileSync(root).length === 0) { continue; }
+      if (exists) {
+        WorkFileService.deleteWorkspace(this.context, id);
+        try {
+          fileIo.lstatSync(root);
+          throw new Error('workspace deletion failed');
+        } catch (e) {
+          if ((e as BusinessError).code !== 13900002) { throw new Error('workspace deletion failed'); }
+        }
+        removed++;
+      }
+      // 确认目录已不存在后才移除标记；任何检查失败都保留保护。
+      RetainedWorkspaces.forget(this.context, id);
     }
     await this.refreshWorkspace();
     return removed;
