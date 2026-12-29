@@ -3884,6 +3884,13 @@ class WorkflowConfigTests(unittest.TestCase):
         self.assertNotIn("actions: write", job)
         self.assertNotIn("issues: write", job)
 
+    def test_external_summary_url_points_to_review_run_not_ci(self):
+        text = (ROOT / ".github" / "workflows" / "ai-review.yml").read_text(encoding="utf-8")
+        job = text.split("  external-review:\n", 1)[1].split("  # 先做来源预检", 1)[0]
+        run_url = next(line for line in job.splitlines() if line.strip().startswith("RUN_URL:"))
+        self.assertIn("github.server_url, github.repository, github.run_id", run_url)
+        self.assertNotIn("github.event.workflow_run", run_url)
+
     def test_workflow_does_not_cancel_in_progress_reviews(self):
         text = (ROOT / ".github" / "workflows" / "ai-review.yml").read_text(
             encoding="utf-8"
