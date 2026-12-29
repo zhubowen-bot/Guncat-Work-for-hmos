@@ -1,6 +1,6 @@
 # Guncat Work（鸿蒙版）
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-7-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-8-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 > 中文 | [English](README_EN.md)
@@ -294,6 +294,9 @@ Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/e
       <td align="center" valign="top" width="14.28%"><a href="https://gitgost.livrasand.com/"><img src="https://avatars.githubusercontent.com/u/317136056?v=4&size=100" width="100px" height="100px" alt="Anonymous user"/><br /><sub><b>Anonymous user</b></sub></a><br /><a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/commits?author=gitgost-sa2" title="Documentation">📖</a> <a href="#ideas-gitgost-sa2" title="Ideas, Planning, & Feedback">🤔</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/features/actions"><img src="https://avatars.githubusercontent.com/u/41898282?v=4&size=100" width="100px" height="100px" alt="GitHub Actions"/><br /><sub><b>GitHub Actions</b></sub></a><br /><a href="#infra-github-actions" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a> <a href="#tool-github-actions" title="Tools">🔧</a></td>
       <td align="center" valign="top" width="14.28%"><a href="http://tianxingleo.top"><img src="https://avatars.githubusercontent.com/u/237200863?v=4&size=100" width="100px" height="100px" alt="tianxingleo"/><br /><sub><b>tianxingleo</b></sub></a><br /><a href="#ideas-tianxingleo" title="Ideas, Planning, & Feedback">🤔</a></td>
+    </tr>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/dkfaubur645"><img src="https://avatars.githubusercontent.com/u/142861453?v=4&size=100" width="100px" height="100px" alt="Sebastian Schumm"/><br /><sub><b>Sebastian Schumm</b></sub></a><br /><a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/commits?author=dkfaubur645" title="Code">💻</a> <a href="https://github.com/zhubowen-bot/Guncat-Work-for-hmos/issues?q=author%3Adkfaubur645" title="Bug reports">🐛</a></td>
     </tr>
   </tbody>
 </table>
