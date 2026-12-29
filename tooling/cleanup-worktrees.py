@@ -40,6 +40,7 @@ class Candidate:
     age_hours: float | None
     reason: str
     eligible: bool
+    inspection_failed: bool = False
 
 
 def reconfigure_streams() -> None:
@@ -197,14 +198,24 @@ def cleanup(
     registered = {item.path.resolve() for item in worktrees}
     current_time = time.time() if now is None else now
     candidates: list[Candidate] = []
+    failed = 0
 
     for worktree in worktrees:
         if worktree.path.resolve() == root:
             continue
         if is_inside(worktree.path, worktree_base):
-            candidates.append(
-                classify(root, worktree_base, worktree, main_oid, min_age_hours, current_time)
-            )
+            try:
+                candidate = classify(
+                    root,
+                    worktree_base,
+                    worktree,
+                    main_oid,
+                    min_age_hours,
+                    current_time,
+                )
+            except RuntimeError as exc:
+                candidate = Candidate(worktree, None, "检查失败：%s" % exc, False, True)
+            candidates.append(candidate)
 
     unregistered = 0
     for child in worktree_base.iterdir():
@@ -214,14 +225,17 @@ def cleanup(
 
     eligible = 0
     removed = 0
-    failed = 0
     preserved = 0
     for candidate in candidates:
         worktree = candidate.worktree
         name = display_name(worktree)
         if not candidate.eligible:
             preserved += 1
-            print("保留 %s：%s" % (name, candidate.reason))
+            if candidate.inspection_failed:
+                failed += 1
+                print("保留 %s：%s" % (name, candidate.reason), file=sys.stderr)
+            else:
+                print("保留 %s：%s" % (name, candidate.reason))
             continue
         eligible += 1
         if not apply:
