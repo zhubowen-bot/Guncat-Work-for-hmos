@@ -9,20 +9,54 @@
 //     2. 本轮已经决定收尾、但队列里还有插话时 —— 驱动再跑一轮, 而不是 break 收工。
 //   两处都在"轮"的边界上, 任何在途工具/流式输出都不会被切断。
 //
+// 队列同时承载用户补充与 `/compact` 等控制在安全边界执行的动作；两种条目必须共用
+// 同一个 FIFO，才能保留“先说要求、后压缩”和“先压缩、后补要求”的真实顺序。
 // 只做纯逻辑(无 HarmonyOS 依赖), 由 test/guncat-harness 的断言守着。
+export class SteerAction {
+  static readonly TEXT: string = 'text';
+  static readonly COMPACT: string = 'compact';
+
+  kind: string = SteerAction.TEXT;
+  text: string = '';
+  sourceMessageId: string = '';
+
+  static message(text: string, sourceMessageId: string): SteerAction {
+    let action: SteerAction = new SteerAction();
+    action.kind = SteerAction.TEXT;
+    action.text = text;
+    action.sourceMessageId = sourceMessageId;
+    return action;
+  }
+
+  static compactCommand(): SteerAction {
+    let action: SteerAction = new SteerAction();
+    action.kind = SteerAction.COMPACT;
+    return action;
+  }
+}
+
 export class SteerQueue {
   // 注入请求时统一加的前缀: 让模型知道这是任务执行中追加的要求, 而不是新开的一轮任务
   static readonly INJECT_PREFIX: string = '【用户补充】';
 
-  private items: string[] = [];
+  private items: SteerAction[] = [];
 
   // 入队; 空串/纯空白不入队(返回 false)
-  push(text: string): boolean {
+  push(text: string, sourceMessageId: string = ''): boolean {
     let value: string = text.trim();
     if (value === '') {
       return false;
     }
-    this.items.push(value);
+    this.items.push(SteerAction.message(value, sourceMessageId));
+    return true;
+  }
+
+  // 同一边界只需一次压缩；重复发送时由调用方给出“已排队”回执。
+  pushCompact(): boolean {
+    if (this.hasPendingCompact()) {
+      return false;
+    }
+    this.items.push(SteerAction.compactCommand());
     return true;
   }
 
@@ -30,13 +64,31 @@ export class SteerQueue {
     return this.items.length > 0;
   }
 
+  hasPendingCompact(): boolean {
+    for (let i: number = 0; i < this.items.length; i++) {
+      if (this.items[i].kind === SteerAction.COMPACT) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  hasPendingText(): boolean {
+    for (let i: number = 0; i < this.items.length; i++) {
+      if (this.items[i].kind === SteerAction.TEXT) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   size(): number {
     return this.items.length;
   }
 
-  // 到达安全插话点: 整体取走(保持入队顺序)并清空队列
-  drain(): string[] {
-    let out: string[] = this.items;
+  // 到达安全插话点: 整体取走(保持入队顺序)并清空队列；执行期间新入队的条目留给下一边界
+  drainActions(): SteerAction[] {
+    let out: SteerAction[] = this.items;
     this.items = [];
     return out;
   }

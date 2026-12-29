@@ -32,7 +32,7 @@ import { WorkLoopStateMachine } from '../common/WorkLoopStateMachine';
 import { WorkLoopPlanner, WorkLoopTurnInfo, WorkLoopStep } from '../common/WorkLoopPlanner';
 import { WorkLoopStepInfoBuilder } from '../common/WorkLoopStepInfoBuilder';
 import { SkillRuntime } from '../common/SkillRuntime';
-import { SteerQueue } from '../common/SteerQueue';
+import { SteerAction, SteerQueue } from '../common/SteerQueue';
 import { SessionLogAggregator } from '../common/SessionLogAggregator';
 import { AgentLoader } from '../service/AgentLoader';
 import { PluginHotLoader } from '../service/PluginHotLoader';
@@ -103,6 +103,14 @@ class WorkCompactionOutcome {
   error: string = '';
   beforeChars: number = 0;
   afterChars: number = 0;
+}
+
+class SteerBoundaryOutcome {
+  actionCount: number = 0;
+  textCount: number = 0;
+  compactRequested: boolean = false;
+  hasMore: boolean = false;
+  aborted: boolean = false;
 }
 
 class ToolCallRepairSnapshot {
@@ -193,8 +201,8 @@ export class ChatViewModel {
   // 只在"安全插话点"(一轮工具结果全部落地、本轮 assistant 收尾之后)注入下一步请求;
   // 绝不在工具/流式输出执行到一半时把它们切断(见 common/SteerQueue.ts 的边界说明)。
   private workSteerQueue: SteerQueue = new SteerQueue();
-  // 与插话队列一一对应的 UI 消息 ID，供压缩检查点记录精确覆盖边界。
-  private pendingSteerMessageIds: string[] = [];
+  private compactAtBoundaryRunning: boolean = false;
+  private compactBoundaryRunId: number = 0;
   // 待回答的 ask_user_question(由 ChatPage 定时同步, 渲染问题卡片)
   pendingAsk: PendingAsk | null = null;
   // 已生成过 LLM 标题的会话(每会话一次, 应用运行期内)
@@ -2548,9 +2556,7 @@ export class ChatViewModel {
     this.persistConversations();
     this.notifyUIChange();
     if (this.isStreaming) {
-      if (this.workSteerQueue.push(text)) {
-        this.pendingSteerMessageIds.push(userMsg.id);
-      }
+      this.workSteerQueue.push(text, userMsg.id);
       return;
     }
     this.executeWorkLoop(conv);
@@ -2637,14 +2643,13 @@ export class ChatViewModel {
       return;
     }
     // @引用同样生效: 插话里点名 @a.md 就把正文带进这次注入(比如"按 @requirements.md 的口径重做")
+    let msg: Message = Message.ofUser(generateMessageId(), value, value, []);
     let queued: string = this.expandMentions(conv.id, value);
-    let accepted: boolean = this.workSteerQueue.push(queued);
+    let accepted: boolean = this.workSteerQueue.push(queued, msg.id);
     if (!accepted) {
       return;
     }
-    let msg: Message = Message.ofUser(generateMessageId(), value, value, []);
     conv.messages.push(msg);
-    this.pendingSteerMessageIds.push(msg.id);
     this.persistConversations();
     this.notifyUIChange();
     // 留痕: 插话在哪个时刻入队、当时队列里有几条(排查"插话没回应"时看这一条)
@@ -2718,9 +2723,7 @@ export class ChatViewModel {
         // 只有这个会话自己在跑时才走插话通道; 别的会话在跑时先留在历史里,
         // 等用户下次在这个会话里发消息时一起带给模型(绝不能塞进另一个会话的任务)。
         if (this.runningConvId === curConv.id) {
-          if (this.workSteerQueue.push(text)) {
-            this.pendingSteerMessageIds.push(userMsg.id);
-          }
+          this.workSteerQueue.push(text, userMsg.id);
         }
       } else {
         this.executeWorkLoop(curConv);
@@ -2751,6 +2754,35 @@ export class ChatViewModel {
 
   // `/compact` 的唯一执行入口：只汇总当前模型窗口并持久化检查点，不把命令写成用户消息，
   // 也不触发普通任务/插话。失败时完整 UI 历史、已有检查点与 usage 锚点均保持不变。
+  // 生成中的命令由这里先入队，等当前流式/工具回合完整落定后在活动循环安全边界执行；
+  // 绝不能直接调用下面的离线入口，否则会覆盖活动循环的 abortSignal/runningConvId/stream 状态。
+  queueCompactAtSafeBoundary(): boolean {
+    let conv: Conversation | null = this.currentConversation;
+    if (conv === null || !this.agentLoopMode || !this.isStreaming ||
+      this.runningConvId !== conv.id) {
+      return false;
+    }
+    if (this.apiConfig.apiKey.trim() === '') {
+      promptAction.showToast({ message: '请先配置 API Key', duration: 2000 });
+      return false;
+    }
+    if (conv.messages.length === 0) {
+      promptAction.showToast({ message: '当前会话还没有可压缩的上下文', duration: 2000 });
+      return false;
+    }
+    let added: boolean = !this.compactAtBoundaryRunning && this.workSteerQueue.pushCompact();
+    promptAction.showToast({
+      message: added ? '已排队：当前步骤安全结束后压缩上下文' :
+        '上下文压缩已排队或正在执行，无需重复发送',
+      duration: 2500
+    });
+    if (added && this.context !== null) {
+      SessionLogService.append(this.context, conv.id, 'compact_queued',
+        { 'queued': this.workSteerQueue.size() });
+    }
+    return true;
+  }
+
   async compactCurrentConversation(): Promise<SlashCommandExecutionResult> {
     let result: SlashCommandExecutionResult = new SlashCommandExecutionResult();
     let conv: Conversation | null = this.currentConversation;
@@ -3251,16 +3283,77 @@ export class ChatViewModel {
     this.persistConversations();
   }
 
-  private appendDrainedSteerMessages(messages: LoopMessage[]): string[] {
-    let drained: string[] = this.workSteerQueue.drain();
-    for (let i: number = 0; i < drained.length; i++) {
-      let injected: LoopMessage = LoopMessage.user(SteerQueue.inject(drained[i]));
-      if (this.pendingSteerMessageIds.length > 0) {
-        injected.sourceMessageId = this.pendingSteerMessageIds.shift() as string;
+  // 安全边界按 FIFO 消费插话与控制命令：普通文本进入模型历史，`/compact` 只压缩当前
+  // live window，绝不作为用户补充文本发给模型。压缩期间新到条目留在队列给下一边界。
+  private async consumePendingSteerActions(messages: LoopMessage[], conv: Conversation,
+    metrics: LoopMetrics): Promise<SteerBoundaryOutcome> {
+    let outcome: SteerBoundaryOutcome = new SteerBoundaryOutcome();
+    let boundarySignal: AbortSignal = this.abortSignal;
+    do {
+      let actions: SteerAction[] = this.workSteerQueue.drainActions();
+      if (actions.length === 0) {
+        break;
       }
-      messages.push(injected);
-    }
-    return drained;
+      outcome.actionCount += actions.length;
+      for (let i: number = 0; i < actions.length; i++) {
+        if (boundarySignal.aborted) {
+          outcome.aborted = true;
+          break;
+        }
+        let action: SteerAction = actions[i];
+        if (action.kind === SteerAction.COMPACT) {
+          outcome.compactRequested = true;
+          promptAction.showToast({ message: '正在安全边界压缩上下文…', duration: 2000 });
+          this.compactBoundaryRunId++;
+          let operationId: number = this.compactBoundaryRunId;
+          this.compactAtBoundaryRunning = true;
+          let compacted: WorkCompactionOutcome = new WorkCompactionOutcome();
+          let unexpectedError: string = '';
+          try {
+            compacted = await this.compactWorkHistoryIfNeeded(
+              messages, true, conv.mode, conv, true, boundarySignal);
+          } catch (e) {
+            let err: Error = e as Error;
+            unexpectedError = err.message !== undefined && err.message !== '' ?
+              err.message : '未知错误';
+          } finally {
+            if (this.compactBoundaryRunId === operationId) {
+              this.compactAtBoundaryRunning = false;
+            }
+          }
+          if (boundarySignal.aborted) {
+            outcome.aborted = true;
+            break;
+          }
+          if (unexpectedError === '' && compacted.persisted) {
+            metrics.recordCompaction();
+            promptAction.showToast({
+              message: '上下文已压缩：模型窗口由 ' + compacted.beforeChars.toString() +
+                ' 字符缩减为 ' + compacted.afterChars.toString() + ' 字符',
+              duration: 2500
+            });
+          } else {
+            promptAction.showToast({
+              message: '上下文压缩失败，已保留原历史并继续任务：' +
+                (unexpectedError !== '' ? unexpectedError :
+                  (compacted.error !== '' ? compacted.error : '未知错误')),
+              duration: 3000
+            });
+          }
+          continue;
+        }
+        let injected: LoopMessage = LoopMessage.user(SteerQueue.inject(action.text));
+        if (action.sourceMessageId !== '') {
+          injected.sourceMessageId = action.sourceMessageId;
+        }
+        messages.push(injected);
+        outcome.textCount++;
+      }
+      outcome.hasMore = this.workSteerQueue.hasPending();
+    } while (outcome.hasMore && !boundarySignal.aborted);
+    outcome.aborted = outcome.aborted || boundarySignal.aborted;
+    outcome.hasMore = this.workSteerQueue.hasPending();
+    return outcome;
   }
 
   private async executeWorkLoop(conv: Conversation): Promise<void> {
@@ -3283,7 +3376,8 @@ export class ChatViewModel {
     this.workRepeatDetector.reset();
     // 新任务从空队列开始: 上一轮遗留的插话早已进了会话历史(会随历史一起带给模型), 不会丢
     this.workSteerQueue.clear();
-    this.pendingSteerMessageIds = [];
+    this.compactBoundaryRunId++;
+    this.compactAtBoundaryRunning = false;
     this.pendingAsk = null;
     if (this.context !== null) {
       SubagentService.bind(this.apiConfig, this.loopThinkingEnabled, this.loopEffortForRequest,
@@ -3455,17 +3549,36 @@ export class ChatViewModel {
         let plan = WorkLoopPlanner.decide(planInfo);
         if (plan.action === WorkLoopStep.FINISH) {
           // 收尾前先看插话队列: 有插话时"收尾"就是最近的安全插话点 —— 本轮 assistant 已完整落地,
-          // 把用户补充注入历史后再跑一轮, 而不是 break 收工(否则这条插话只会留在队列里没人回应)
+          // 先按 FIFO 处理普通补充与 `/compact`, 有补充时再跑一轮。
+          let finishBoundary: SteerBoundaryOutcome | null = null;
+          let maxTokensHandled: boolean = false;
           if (this.workSteerQueue.hasPending()) {
             this.finalizeWorkTurn(turnMsg, false, conv);
             messages.push(LoopMessage.fromTurn(turn, turnMsg.id));
-            this.appendDrainedSteerMessages(messages);
-            continue;
+            if (!this.workSteerQueue.hasPendingText() &&
+              LoopDecisions.shouldBreakOnMaxTokens(turn.finishReason)) {
+              metrics.recordMaxTokens();
+              let tailNote: string = this.needsUiContinuation(conv) ?
+                ' 本轮输出达到模型上限(max tokens), 界面还没成形, 正在自动重新生成…' :
+                ' 本轮输出达到模型上限(max tokens), 已自动收尾。发送"继续"接着输出。';
+              this.appendTurnNote(turnMsg, tailNote);
+              turnEndStatus = 'max_tokens';
+              maxTokensHandled = true;
+            }
+            finishBoundary = await this.consumePendingSteerActions(messages, conv, metrics);
+            if (finishBoundary.aborted || this.abortSignal.aborted) {
+              turnEndStatus = 'aborted';
+              break;
+            }
+            if (finishBoundary.textCount > 0) {
+              continue;
+            }
+          } else {
+            this.finalizeWorkTurn(turnMsg, false, conv);
           }
           finalAnswerText = turn.content;
-          this.finalizeWorkTurn(turnMsg, false, conv);
           // 粘性 max-tokens(对齐 dsh): 输出顶到上限即收尾并提示续跑
-          if (LoopDecisions.shouldBreakOnMaxTokens(turn.finishReason)) {
+          if (!maxTokensHandled && LoopDecisions.shouldBreakOnMaxTokens(turn.finishReason)) {
             metrics.recordMaxTokens();
             let tailNote: string = this.needsUiContinuation(conv) ?
               ' 本轮输出达到模型上限(max tokens), 界面还没成形, 正在自动重新生成…' :
@@ -3655,9 +3768,13 @@ export class ChatViewModel {
         for (let r: number = 0; r < reminders.length; r++) {
           messages.push(LoopMessage.user(reminders[r]));
         }
-        // 用户插话(next-step steering): 本轮工具结果已全部落地, 这是最近的安全插话点 ——
-        // 在下一轮请求之前把队列整体取出, 附在历史末尾
-        this.appendDrainedSteerMessages(messages);
+        // 本轮工具结果已全部落地: 按 FIFO 注入普通补充，并在命令位置压缩 live window。
+        let boundary: SteerBoundaryOutcome =
+          await this.consumePendingSteerActions(messages, conv, metrics);
+        if (boundary.aborted || this.abortSignal.aborted) {
+          turnEndStatus = 'aborted';
+          break;
+        }
       }
 
       // 步数耗尽: 在最后一条消息上标注(防失控保险, 正常长任务触不到)
@@ -3738,7 +3855,8 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
     this.workRepeatDetector.reset();
     // 新任务从空队列开始: 上一轮遗留的插话早已进了会话历史(会随历史一起带给模型), 不会丢
     this.workSteerQueue.clear();
-    this.pendingSteerMessageIds = [];
+    this.compactBoundaryRunId++;
+    this.compactAtBoundaryRunning = false;
     this.pendingAsk = null;
     if (this.context !== null) {
       SubagentService.bind(this.apiConfig, this.loopThinkingEnabled, this.loopEffortForRequest,
@@ -3850,13 +3968,19 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
       // 这时不能再"等下一轮"——下一轮开始会清空队列; 也不能塞进已经定稿的历史。
       // 补跑有限几轮, 把插话交给模型(依然是轮边界, 不打断任何在途工具)。
       let tailSteerRounds: number = 0;
-      while (!this.abortSignal.aborted && !res.maxStepsReached &&
-        tailSteerRounds < Constants.WORK_STEER_TAIL_ROUNDS && this.workSteerQueue.hasPending()) {
+      while (!this.abortSignal.aborted &&
+        tailSteerRounds < Constants.WORK_STEER_TAIL_ROUNDS && this.workSteerQueue.hasPending() &&
+        (!res.maxStepsReached || !this.workSteerQueue.hasPendingText())) {
         tailSteerRounds++;
-        let drainedTail: string[] = this.appendDrainedSteerMessages(messages);
+        let tailBoundary: SteerBoundaryOutcome =
+          await this.consumePendingSteerActions(messages, conv, metrics);
         if (this.context !== null) {
           SessionLogService.append(this.context, conv.id, 'steer_tail',
-            { 'round': tailSteerRounds, 'count': drainedTail.length });
+            { 'round': tailSteerRounds, 'count': tailBoundary.actionCount });
+        }
+        if (tailBoundary.aborted || this.abortSignal.aborted ||
+          (tailBoundary.textCount === 0 && !this.workSteerQueue.hasPending())) {
+          break;
         }
         startStep = startStep + Math.max(1, res.steps);
         state = new WorkLoopStepState();
@@ -4101,20 +4225,39 @@ if (this.abortSignal.aborted) {
         let plan = WorkLoopPlanner.decide(planInfo);
         if (plan.action === WorkLoopStep.FINISH) {
           // 收尾前先看插话队列: 本轮 assistant 已经完整落地(没有工具在跑), 这里就是最近的安全插话点。
-          // 把插话注入历史后交给驱动再跑一轮, 而不是 break —— 否则这条插话只会留在队列里,
-          // 下轮开始被清空, 用户看到的是"插话成功却没人回应"。
+          // 按 FIFO 处理补充/压缩；只有确有文本补充时才让驱动再跑一轮。
+          let finishBoundary: SteerBoundaryOutcome | null = null;
+          let maxTokensHandled: boolean = false;
           if (this.workSteerQueue.hasPending()) {
             this.finalizeWorkTurn(turnMsg, false, conv);
             messages.push(LoopMessage.fromTurn(turn, turnMsg.id));
-            let drainedFinish: string[] = this.appendDrainedSteerMessages(messages);
-            pendingSteerInfo = WorkLoopStepInfoBuilder.steer(
-              drainedFinish.length, turn.content.length, turn.finishReason);
-            break;
+            if (!this.workSteerQueue.hasPendingText() &&
+              LoopDecisions.shouldBreakOnMaxTokens(turn.finishReason)) {
+              metrics.recordMaxTokens();
+              let tailNote: string = this.needsUiContinuation(conv) ?
+                ' 本轮输出达到模型上限(max tokens), 界面还没成形, 正在自动重新生成…' :
+                ' 本轮输出达到模型上限(max tokens), 已自动收尾。发送"继续"接着输出。';
+              this.appendTurnNote(turnMsg, tailNote);
+              state.turnEndStatus = 'max_tokens';
+              maxTokensHandled = true;
+            }
+            finishBoundary = await this.consumePendingSteerActions(messages, conv, metrics);
+            if (finishBoundary.aborted || this.abortSignal.aborted) {
+              state.turnEndStatus = 'aborted';
+              info = WorkLoopStepInfoBuilder.aborted();
+              break;
+            }
+            if (finishBoundary.textCount > 0) {
+              pendingSteerInfo = WorkLoopStepInfoBuilder.steer(
+                finishBoundary.textCount, turn.content.length, turn.finishReason);
+              break;
+            }
+          } else {
+            this.finalizeWorkTurn(turnMsg, false, conv);
           }
           state.finalAnswerText = turn.content;
-          this.finalizeWorkTurn(turnMsg, false, conv);
           // 粘性 max-tokens(对齐 dsh): 输出顶到上限即收尾并提示续跑
-          if (LoopDecisions.shouldBreakOnMaxTokens(turn.finishReason)) {
+          if (!maxTokensHandled && LoopDecisions.shouldBreakOnMaxTokens(turn.finishReason)) {
             metrics.recordMaxTokens();
             let tailNote: string = this.needsUiContinuation(conv) ?
               ' 本轮输出达到模型上限(max tokens), 界面还没成形, 正在自动重新生成…' :
@@ -4306,9 +4449,14 @@ if (this.abortSignal.aborted) {
         for (let r: number = 0; r < reminders.length; r++) {
           messages.push(LoopMessage.user(reminders[r]));
         }
-        // 用户插话(next-step steering): 本轮工具结果已全部落地, 这是最近的安全插话点 ——
-        // 在下一轮请求之前把队列整体取出, 附在历史末尾
-        this.appendDrainedSteerMessages(messages);
+        // 本轮工具结果已全部落地: 按 FIFO 注入普通补充，并在命令位置压缩 live window。
+        let boundary: SteerBoundaryOutcome =
+          await this.consumePendingSteerActions(messages, conv, metrics);
+        if (boundary.aborted || this.abortSignal.aborted) {
+          state.turnEndStatus = 'aborted';
+          info = WorkLoopStepInfoBuilder.aborted();
+          break;
+        }
         }
         if (pendingSteerInfo !== null) {
           return pendingSteerInfo;
@@ -5116,6 +5264,11 @@ if (this.abortSignal.aborted) {
     }
     this.markStreamEnd();
     this.abortSignal.aborted = true;
+    // Stop 是用户明确中止当前任务：尚未消费的插话/压缩命令不再作用于后续任务；
+    // 已写入 UI 历史的普通插话仍保留，用户可重新发送或直接继续。
+    this.workSteerQueue.clear();
+    this.compactBoundaryRunId++;
+    this.compactAtBoundaryRunning = false;
     ChatService.abort();
     AgentLoopService.abort();
     // 深度取消工具内 HTTP: 真正销毁在途 download_file / web_fetch 请求, 避免底层继续占用

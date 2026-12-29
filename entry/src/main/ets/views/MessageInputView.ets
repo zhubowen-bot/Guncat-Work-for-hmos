@@ -33,7 +33,7 @@ export struct MessageInputView {
   @Prop isListening: boolean = false;
   // 工作模式执行中允许插话(steering): 流式时同时提供 发送(插话) 与 停止 两个按钮
   @Prop allowSteer: boolean = false;
-  // 仅工作/交互模式空闲时开放斜杠命令; 忙碌时保留普通输入与插话, 不让命令抢占执行边界
+  // 工作/交互模式开放命令候选；生成中仍可展示与回填，但发送是否执行由页面单独校验
   @Prop @Watch('onSlashAvailabilityChange') allowSlashCommands: boolean = false;
   @Prop placeholder: string = '输入消息';
   // @文件引用候选的取数回调(工作区里的文件相对路径); 返回空数组表示当前形态没有工作区

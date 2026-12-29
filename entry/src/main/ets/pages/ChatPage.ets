@@ -809,8 +809,8 @@ struct ChatPage {
               isParsing: this.vm.isParsing,
               isListening: this.isListening,
               allowSteer: this.vm.agentLoopMode && !this.compactCommandRunning,
-              allowSlashCommands: this.vm.agentLoopMode && !this.vm.isStreaming &&
-                !this.vm.isParsing && !this.isListening && !this.compactCommandRunning,
+              allowSlashCommands: this.vm.agentLoopMode && !this.vm.isParsing &&
+                !this.isListening && !this.compactCommandRunning,
               getMentionPaths: (): string[] => this.mentionCandidatePaths(),
               // 聊天模式的输入框也要保持一行: 占位文案不带省略号, 避免被挤成两行
               placeholder: this.vm.agentLoopMode ? this.vm.loopInputPlaceholder : '输入消息',
@@ -2062,9 +2062,20 @@ struct ChatPage {
       this.showToast('正在压缩上下文，请稍候');
       return false;
     }
-    if (this.vm.isStreaming || this.vm.isParsing) {
-      this.showToast('当前任务尚未结束，请稍后再压缩上下文');
+    if (this.vm.isParsing) {
+      this.showToast('正在解析文件，请稍后再压缩上下文');
       return false;
+    }
+    if (this.vm.isStreaming) {
+      if (!this.vm.streamingHere) {
+        this.showToast('另一个会话正在执行任务，请切回该会话后再压缩');
+        return false;
+      }
+      if (!this.vm.queueCompactAtSafeBoundary()) {
+        this.showToast('当前无法排队压缩，请稍后再试');
+        return false;
+      }
+      return true;
     }
     this.compactCommandRunning = true;
     try {
