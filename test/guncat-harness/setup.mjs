@@ -48,6 +48,11 @@ port('common/ToolRegistry.ts', 'ToolRegistry.ts', []);
 port('common/PromptBuilder.ts', 'PromptBuilder.ts', []);
 port('common/ProjectInstructions.ts', 'ProjectInstructions.ts', []);
 port('common/CompactionRetention.ts', 'CompactionRetention.ts', []);
+port('common/ContextCheckpoint.ts', 'ContextCheckpoint.ts', [
+  ["from '../model/Message'", "from './Message.ts'"],
+  ["from '../model/ToolCallRecord'", "from './ToolCallRecord.ts'"]
+]);
+port('common/SlashCommand.ts', 'SlashCommand.ts', []);
 port('common/ShellCommandPolicy.ts', 'ShellCommandPolicy.ts', []);
 port('model/PersonalInstruction.ts', 'PersonalInstruction.ts', []);
 port('model/ToolCatalog.ts', 'ToolCatalog.ts', []);
@@ -94,6 +99,15 @@ port('common/SteerQueue.ts', 'SteerQueue.ts', []);
 port('model/ToolCallRecord.ts', 'ToolCallRecord.ts', []);
 port('model/Attachment.ts', 'Attachment.ts', []);
 port('model/Message.ts', 'Message.ts', [['@Observed', '']]);
+writeFileSync(join(genDir, 'ConversationId.ts'),
+  `export function generateConversationId(): string {\n` +
+  `  return 'conv_' + Date.now() + '_' + Math.floor(Math.random() * 1000000);\n` +
+  `}\n`);
+port('model/Conversation.ts', 'Conversation.ts',
+  [
+    ["from '../common/Utils'", "from './ConversationId.ts'"],
+    ["from '../common/ContextCheckpoint'", "from './ContextCheckpoint.ts'"]
+  ]);
 port('common/WorkArtifacts.ts', 'WorkArtifacts.ts', [
   ["from '../model/Message'", "from './Message.ts'"],
   ["from '../model/ToolCallRecord'", "from './ToolCallRecord.ts'"],

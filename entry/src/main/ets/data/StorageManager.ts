@@ -618,14 +618,20 @@ export class StorageManager {
           msgs.push(StorageManager.sanitizeMessage(rawArr[j] as Record<string, Object>));
         }
       }
-      out.push({
+      let cleanConversation: Record<string, Object> = {
         'id': (c['id'] as string) ?? '',
         'agentId': (c['agentId'] as string) ?? '',
         'title': (c['title'] as string) ?? '',
         'messages': msgs,
         'createdAt': (c['createdAt'] as number) ?? 0,
         'mode': (c['mode'] as string) ?? 'chat'
-      });
+      };
+      // 附件瘦身只替换 messages 中的内联媒体，不能顺带丢掉持久化上下文检查点。
+      let rawContext: Object = c['context'];
+      if (rawContext !== undefined && rawContext instanceof Object) {
+        cleanConversation['context'] = rawContext;
+      }
+      out.push(cleanConversation);
     }
     return out;
   }

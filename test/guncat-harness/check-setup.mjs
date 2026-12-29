@@ -57,6 +57,8 @@ for (const [relSrc, relDst, replaces] of [
   ['common/PromptBuilder.ts', 'PromptBuilder.ts', []],
   ['common/ProjectInstructions.ts', 'ProjectInstructions.ts', []],
   ['common/CompactionRetention.ts', 'CompactionRetention.ts', []],
+  ['common/ContextCheckpoint.ts', 'ContextCheckpoint.ts', []],
+  ['common/SlashCommand.ts', 'SlashCommand.ts', []],
   ['model/PersonalInstruction.ts', 'PersonalInstruction.ts', []],
   ['model/ToolCatalog.ts', 'ToolCatalog.ts', []],
   ['common/PersonalInstructionPrompt.ts', 'PersonalInstructionPrompt.ts', []],
@@ -135,6 +137,7 @@ for (const [relSrc, relDst, replaces] of [
   ['model/Attachment.ts', 'Attachment.ts', []],
   ['model/Agent.ts', 'Agent.ts', []],
   ['model/Message.ts', 'Message.ts', [['@Observed', '']]],
+  ['model/Conversation.ts', 'Conversation.ts', []],
   ['model/ToolCallRecord.ts', 'ToolCallRecord.ts', []],
   ['model/UsageModels.ts', 'UsageModels.ts', []],
 ]) {

@@ -27,7 +27,17 @@ import { ToolSchemaValidator } from './gen/ToolSchemaValidator.ts';
 import { ToolRegistry, SkillMeta, SkillFileMeta } from './gen/ToolRegistry.ts';
 import { PromptBuilder } from './gen/PromptBuilder.ts';
 import { ProjectInstructionCandidate, ProjectInstructions } from './gen/ProjectInstructions.ts';
-import { CompactionRetention } from './gen/CompactionRetention.ts';
+import { CompactionRetention, RetainedUserRequirement } from './gen/CompactionRetention.ts';
+import {
+  ContextCheckpoint,
+  ContextCheckpointLogic,
+  ContextUsageAnchor,
+  ConversationContextState
+} from './gen/ContextCheckpoint.ts';
+import { SlashCommandCatalog, SlashCommandParser } from './gen/SlashCommand.ts';
+import { Conversation } from './gen/Conversation.ts';
+import { Attachment } from './gen/Attachment.ts';
+import { Message } from './gen/Message.ts';
 import { ShellCommandPolicy } from './gen/ShellCommandPolicy.ts';
 import { PersonalInstruction } from './gen/PersonalInstruction.ts';
 import { PersonalInstructionPrompt } from './gen/PersonalInstructionPrompt.ts';
@@ -797,12 +807,334 @@ console.log('[CompactionRetention]');
     budgeted.length === 1 && budgeted[0].content === newest);
 
   const long = 'START-' + 'x'.repeat(120) + '-END';
-  const shortened = CompactionRetention.select([long], 52, 52);
+  const shortened = CompactionRetention.select([long], 52, 52, ['m-long']);
   check('压缩保留: 长消息保留开头与结尾',
     shortened.length === 1 && shortened[0].truncated &&
     shortened[0].content.startsWith('START-') && shortened[0].content.endsWith('-END') &&
     shortened[0].content.indexOf('保留开头与结尾') !== -1 &&
     shortened[0].content.length <= 52);
+
+  const withIds = CompactionRetention.select(
+    ['旧要求', '重复要求', '重复要求', '最新要求'],
+    1000, 200, ['m-old', 'm-dup-old', 'm-dup-new', 'm-new']);
+  check('压缩保留: 为原消息写入稳定 ID 且去重时保留最新 ID',
+    withIds.length === 3 && withIds[0].messageId === 'm-old' &&
+    withIds[1].messageId === 'm-dup-new' && withIds[2].messageId === 'm-new');
+  check('压缩保留: 旧调用不传 ID 时保持空串兼容',
+    retained.every((item) => item.messageId === ''));
+
+  const retainedJson = JSON.parse(JSON.stringify(shortened[0].toJson()));
+  const retainedRound = RetainedUserRequirement.fromJson(retainedJson);
+  check('压缩保留: RetainedUserRequirement JSON 往返完整',
+    retainedRound.messageId === 'm-long' &&
+    retainedRound.content === shortened[0].content &&
+    retainedRound.originalChars === long.length && retainedRound.truncated === true);
+}
+
+// ===== ContextCheckpoint =====
+console.log('[ContextCheckpoint]');
+
+{
+  const makeMessages = () => {
+    const first = Message.ofUser('m1', '请读取文件并保留中文输出', 'display-v1', [
+      Attachment.of('note.txt', '附件解析文本', 'file', 'thumb-v1', 'data-v1', 'file-1')
+    ]);
+    first.timestamp = 1000;
+    first.reasoning = 'reasoning-v1';
+    const call = ToolCallRecord.of('call-1', 'read_file', '{"path":"a.txt"}');
+    call.result = 'file body';
+    call.isError = false;
+    first.toolCalls = [call];
+
+    const second = Message.ofAssistant('m2', '已读取文件');
+    second.timestamp = 1001;
+    const third = Message.ofUser('m3', '继续修改', '', []);
+    third.timestamp = 1002;
+    return [first, second, third];
+  };
+
+  const messages = makeMessages();
+  const baseFingerprint = ContextCheckpointLogic.fingerprintPrefix(messages, 0);
+  const ignoredRuntimeFields = makeMessages();
+  ignoredRuntimeFields[0].reasoning = '完全不同的思考';
+  ignoredRuntimeFields[0].attachments[0].thumbnail = 'thumb-v2';
+  ignoredRuntimeFields[0].attachments[0].dataUrl = 'data-v2';
+  ignoredRuntimeFields[0].toolCalls[0].argsJson = '{"path":"changed.txt","pad":"' + 'x'.repeat(20) + '"}';
+  check('指纹: 思考、工具参数与内联媒体变化不影响已覆盖前缀',
+    ContextCheckpointLogic.fingerprintPrefix(ignoredRuntimeFields, 0) === baseFingerprint);
+
+  const changedFingerprint = (mutate) => {
+    const copy = makeMessages();
+    mutate(copy[0]);
+    return ContextCheckpointLogic.fingerprintPrefix(copy, 0);
+  };
+  const coreChanges = [
+    (msg) => { msg.content += '!'; },
+    (msg) => { msg.id += '!'; },
+    (msg) => { msg.role = 'assistant'; },
+    (msg) => { msg.timestamp += 1; }
+  ];
+  check('指纹: 正文、ID、角色、时间变化都会使前缀失效',
+    coreChanges.every((mutate) => changedFingerprint(mutate) !== baseFingerprint));
+  const attachmentChanges = [
+    (msg) => { msg.attachments[0].name += '!'; },
+    (msg) => { msg.attachments[0].type = 'image'; },
+    (msg) => { msg.attachments[0].parsedText += '!'; },
+    (msg) => { msg.attachments[0].fileId += '!'; }
+  ];
+  check('指纹: 附件稳定字段变化会使前缀失效',
+    attachmentChanges.every((mutate) => changedFingerprint(mutate) !== baseFingerprint));
+  const toolChanges = [
+    (msg) => { msg.toolCalls[0].id += '!'; },
+    (msg) => { msg.toolCalls[0].name += '!'; },
+    (msg) => { msg.toolCalls[0].result += '!'; },
+    (msg) => { msg.toolCalls[0].isError = true; }
+  ];
+  check('指纹: 工具调用 ID、名称、结果、错误标记变化会使前缀失效',
+    toolChanges.every((mutate) => changedFingerprint(mutate) !== baseFingerprint));
+
+  const suffixChanged = makeMessages();
+  suffixChanged[1].content += ' 新内容';
+  check('指纹: 覆盖边界之后的变更不影响已覆盖前缀',
+    ContextCheckpointLogic.fingerprintPrefix(suffixChanged, 0) === baseFingerprint);
+  check('指纹: 覆盖边界之内的变更会改变对应前缀',
+    ContextCheckpointLogic.fingerprintPrefix(suffixChanged, 1) !==
+    ContextCheckpointLogic.fingerprintPrefix(messages, 1));
+  check('指纹: 越界边界按最后一条消息处理',
+    ContextCheckpointLogic.fingerprintPrefix(suffixChanged, 99) ===
+    ContextCheckpointLogic.fingerprintPrefix(suffixChanged, suffixChanged.length - 1));
+
+  const retained = new RetainedUserRequirement();
+  retained.messageId = 'm1';
+  retained.content = '必须保留原始要求';
+  retained.originalChars = retained.content.length;
+  retained.truncated = true;
+  const checkpoint = ContextCheckpointLogic.createCheckpoint(
+    'cp-1', ContextCheckpointLogic.TRIGGER_MANUAL, '  状态摘要  ', [retained],
+    messages, 'm2', 120, 32, 'deepseek-chat', 'deepseek');
+  check('检查点: 创建时生成版本、覆盖数量与前缀指纹',
+    checkpoint !== null && checkpoint.version === ContextCheckpointLogic.VERSION &&
+    checkpoint.id === 'cp-1' && checkpoint.trigger === ContextCheckpointLogic.TRIGGER_MANUAL &&
+    checkpoint.coveredThroughMessageId === 'm2' && checkpoint.coveredMessageCount === 2 &&
+    checkpoint.prefixFingerprint === ContextCheckpointLogic.fingerprintPrefix(messages, 1));
+  check('检查点: 摘要去首尾空白并保留元信息',
+    checkpoint.summary === '状态摘要' && checkpoint.retained.length === 1 &&
+    checkpoint.retained[0].messageId === 'm1' && checkpoint.beforeChars === 120 &&
+    checkpoint.afterChars === 32 && checkpoint.model === 'deepseek-chat' &&
+    checkpoint.provider === 'deepseek' && checkpoint.createdAt > 0);
+
+  const checkpointRound = ContextCheckpoint.fromJson(
+    JSON.parse(JSON.stringify(checkpoint.toJson())));
+  check('检查点: JSON 往返保留全部字段与保留要求',
+    checkpointRound.version === checkpoint.version && checkpointRound.id === checkpoint.id &&
+    checkpointRound.trigger === checkpoint.trigger &&
+    checkpointRound.summary === checkpoint.summary &&
+    checkpointRound.coveredThroughMessageId === checkpoint.coveredThroughMessageId &&
+    checkpointRound.coveredMessageCount === checkpoint.coveredMessageCount &&
+    checkpointRound.prefixFingerprint === checkpoint.prefixFingerprint &&
+    checkpointRound.retained.length === 1 &&
+    checkpointRound.retained[0].messageId === 'm1' &&
+    checkpointRound.retained[0].content === retained.content &&
+    checkpointRound.createdAt === checkpoint.createdAt &&
+    checkpointRound.beforeChars === checkpoint.beforeChars &&
+    checkpointRound.afterChars === checkpoint.afterChars &&
+    checkpointRound.model === checkpoint.model && checkpointRound.provider === checkpoint.provider);
+
+  const anchor = new ContextUsageAnchor();
+  anchor.provider = 'deepseek';
+  anchor.model = 'deepseek-chat';
+  anchor.protocol = 'openai-completions';
+  anchor.promptTokens = 1234;
+  anchor.promptChars = 4567;
+  anchor.updatedAt = 8901;
+  const anchorRound = ContextUsageAnchor.fromJson(
+    JSON.parse(JSON.stringify(anchor.toJson())));
+  check('usage 锚点: JSON 往返保留协议、模型与计数字段',
+    anchorRound.provider === anchor.provider && anchorRound.model === anchor.model &&
+    anchorRound.protocol === anchor.protocol &&
+    anchorRound.promptTokens === anchor.promptTokens &&
+    anchorRound.promptChars === anchor.promptChars &&
+    anchorRound.updatedAt === anchor.updatedAt);
+
+  const state = new ConversationContextState();
+  state.checkpoint = checkpointRound;
+  state.usage = anchorRound;
+  const stateRound = ConversationContextState.fromJson(
+    JSON.parse(JSON.stringify(state.toJson())));
+  check('上下文状态: checkpoint 与 usage 一并往返',
+    stateRound.checkpoint !== null && stateRound.usage !== null &&
+    stateRound.checkpoint.id === 'cp-1' &&
+    stateRound.usage.promptTokens === 1234);
+  const emptyState = ConversationContextState.fromJson({});
+  check('上下文状态: 旧存档缺字段时默认无检查点与锚点',
+    emptyState.checkpoint === null && emptyState.usage === null);
+
+  const projection = ContextCheckpointLogic.project(messages, stateRound);
+  check('检查点投影: 命中后只从被覆盖消息之后继续',
+    projection.checkpointUsed && projection.suffixStartIndex === 2 &&
+    projection.checkpoint !== null && projection.checkpoint.id === 'cp-1');
+  const extendedMessages = makeMessages();
+  extendedMessages.push(Message.ofAssistant('m4', '后续新增回复'));
+  extendedMessages[3].timestamp = 1003;
+  const extendedProjection = ContextCheckpointLogic.project(extendedMessages, stateRound);
+  check('检查点投影: 检查点后追加的新消息进入 suffix',
+    extendedProjection.checkpointUsed && extendedProjection.suffixStartIndex === 2);
+  const endCheckpoint = ContextCheckpointLogic.createCheckpoint(
+    'cp-end', ContextCheckpointLogic.TRIGGER_AUTO, '覆盖全部消息', [],
+    extendedMessages, 'm4', 200, 40, 'deepseek-chat', 'deepseek');
+  const endState = new ConversationContextState();
+  endState.checkpoint = endCheckpoint;
+  const endProjection = ContextCheckpointLogic.project(extendedMessages, endState);
+  check('检查点投影: 覆盖最后一条消息时 suffix 为空',
+    endProjection.checkpointUsed && endProjection.suffixStartIndex === extendedMessages.length);
+  const emptyProjection =
+    ContextCheckpointLogic.project(messages, new ConversationContextState());
+  check('检查点投影: 无检查点时回退完整历史',
+    !emptyProjection.checkpointUsed && emptyProjection.suffixStartIndex === 0 &&
+    emptyProjection.checkpoint === null);
+
+  const sanitizedForSave = makeMessages();
+  sanitizedForSave[0].reasoning = '…末尾思考';
+  sanitizedForSave[0].toolCalls[0].argsJson =
+    '{"_note":"早期调用参数体积过大, 已在存档中省略"}';
+  sanitizedForSave[0].attachments[0].thumbnail = '';
+  sanitizedForSave[0].attachments[0].dataUrl = '';
+  const afterSanitizeProjection =
+    ContextCheckpointLogic.project(sanitizedForSave, stateRound);
+  check('检查点投影: 落盘裁剪思考/参数/内联媒体后仍可复用',
+    afterSanitizeProjection.checkpointUsed &&
+    afterSanitizeProjection.suffixStartIndex === 2);
+
+  const changedPrefix = makeMessages();
+  changedPrefix[0].content += ' 被改写';
+  const changedPrefixProjection =
+    ContextCheckpointLogic.project(changedPrefix, stateRound);
+  check('检查点投影: 已覆盖前缀被改写时回退完整历史',
+    !changedPrefixProjection.checkpointUsed &&
+    changedPrefixProjection.suffixStartIndex === 0 &&
+    changedPrefixProjection.checkpoint === null);
+
+  const invalidCases = [
+    ['版本不支持', (item) => { item.version = 99; }],
+    ['摘要为空', (item) => { item.summary = '   '; }],
+    ['目标 ID 缺失', (item) => { item.coveredThroughMessageId = 'missing'; }],
+    ['目标 ID 为空', (item) => { item.coveredThroughMessageId = ''; }],
+    ['覆盖数量不一致', (item) => { item.coveredMessageCount += 1; }],
+    ['前缀指纹为空', (item) => { item.prefixFingerprint = ''; }]
+  ];
+  for (const [label, mutate] of invalidCases) {
+    const broken = ContextCheckpoint.fromJson(
+      JSON.parse(JSON.stringify(checkpoint.toJson())));
+    mutate(broken);
+    const brokenState = new ConversationContextState();
+    brokenState.checkpoint = broken;
+    const brokenProjection = ContextCheckpointLogic.project(messages, brokenState);
+    check('检查点失效: ' + label + '时回退完整历史',
+      !brokenProjection.checkpointUsed && brokenProjection.suffixStartIndex === 0 &&
+      brokenProjection.checkpoint === null);
+  }
+  check('检查点创建: 空摘要、空目标或不存在的目标不生成检查点',
+    ContextCheckpointLogic.createCheckpoint('bad-1', 'auto', ' ', [], messages, 'm2',
+      1, 1, '', '') === null &&
+    ContextCheckpointLogic.createCheckpoint('bad-2', 'auto', '摘要', [], messages, '',
+      1, 1, '', '') === null &&
+    ContextCheckpointLogic.createCheckpoint('bad-3', 'auto', '摘要', [], messages, 'missing',
+      1, 1, '', '') === null);
+
+  const conversation = new Conversation();
+  conversation.id = 'conv-ctx';
+  conversation.agentId = 'agent-1';
+  conversation.title = '上下文持久化';
+  conversation.mode = 'work';
+  conversation.createdAt = 1000;
+  conversation.messages = extendedMessages;
+  conversation.contextState = stateRound;
+  const conversationRound = Conversation.fromJson(
+    JSON.parse(JSON.stringify(conversation.toJson())));
+  check('会话持久化: context 与消息一并往返',
+    conversationRound.id === 'conv-ctx' && conversationRound.messages.length === 4 &&
+    conversationRound.contextState.checkpoint !== null &&
+    conversationRound.contextState.checkpoint.summary === '状态摘要' &&
+    conversationRound.contextState.usage !== null &&
+    conversationRound.contextState.usage.promptChars === 4567);
+  const conversationProjection =
+    ContextCheckpointLogic.project(conversationRound.messages, conversationRound.contextState);
+  check('会话持久化: 重启恢复后检查点仍可投影',
+    conversationProjection.checkpointUsed &&
+    conversationProjection.suffixStartIndex === 2);
+
+  const legacyConversation = Conversation.fromJson({
+    'id': 'legacy-1',
+    'agentId': 'agent-1',
+    'title': '旧存档',
+    'mode': 'work',
+    'createdAt': 123,
+    'messages': [messages[0].toJson()]
+  });
+  check('会话持久化: 旧存档缺少 context 时保持完整消息并给空状态',
+    legacyConversation.messages.length === 1 &&
+    legacyConversation.messages[0].content === messages[0].content &&
+    legacyConversation.contextState.checkpoint === null &&
+    legacyConversation.contextState.usage === null);
+  const legacyDefaultConversation = Conversation.fromJson({
+    'id': 'legacy-2',
+    'messages': []
+  });
+  check('会话持久化: 旧存档缺 mode/context 时兼容默认值',
+    legacyDefaultConversation.mode === 'chat' &&
+    legacyDefaultConversation.contextState.checkpoint === null);
+
+  // 思考协议状态绑定请求前缀；源码级断言钉住两条会改写前缀的入口，
+  // 防止以后仅保留字段搬运却漏掉签名 / reasoning item 的失效处理。
+  const sourceRoot = new URL('../..', import.meta.url).pathname
+    .replace(/^\/([A-Za-z]:)/, '$1');
+  const chatVmSource = readFileSync(
+    sourceRoot + '/entry/src/main/ets/viewmodel/ChatViewModel.ets', 'utf8');
+  const loopSource = readFileSync(
+    sourceRoot + '/entry/src/main/ets/service/AgentLoopService.ts', 'utf8');
+  check('思考协议状态: UI 历史重建与压缩安装都会清空前缀绑定的协议状态',
+    /loopMsg\.discardBoundReasoningState\(\);/.test(chatVmSource) &&
+    /private dropThinkingSignatures[\s\S]{0,240}LoopMessage\.discardBoundReasoningStates\(messages\);/
+      .test(chatVmSource));
+  check('思考协议状态: 摘要溢出丢弃早期消息后清空剩余签名与 reasoning item',
+    /history\.splice\(1, 1\);[\s\S]{0,260}LoopMessage\.discardBoundReasoningStates\(history\);/
+      .test(loopSource));
+  check('保留要求: 只从带稳定消息 ID 的真实用户消息中提取原话',
+    /oldMsg\.sourceMessageId !== ''/.test(chatVmSource));
+}
+
+// ===== ContextUsageBudget =====
+console.log('[ContextUsageBudget]');
+
+{
+  check('预算估算: 空内容为 0',
+    ContextCheckpointLogic.estimateTokens(100, 400, 0) === 0);
+  check('预算估算: 无锚点按每两字符约一 token 向上取整',
+    ContextCheckpointLogic.estimateTokens(0, 0, 1) === 1 &&
+    ContextCheckpointLogic.estimateTokens(0, 0, 2) === 1 &&
+    ContextCheckpointLogic.estimateTokens(0, 0, 3) === 2);
+  check('预算估算: 有锚点增长时按实测比例外推',
+    ContextCheckpointLogic.estimateTokens(100, 400, 800) === 200 &&
+    ContextCheckpointLogic.estimateTokens(100, 400, 401) === 101);
+  check('预算估算: 有锚点缩短时按同一比例估算',
+    ContextCheckpointLogic.estimateTokens(100, 400, 200) === 50);
+  check('预算估算: 锚点字段不完整时回退字符估算',
+    ContextCheckpointLogic.estimateTokens(100, 0, 5) === 3 &&
+    ContextCheckpointLogic.estimateTokens(0, 100, 5) === 3);
+
+  const anchored = ContextCheckpointLogic.budgetDecision(500, 100, 1000, 101, 1000);
+  check('预算决策: 使用锚点比例并返回估算详情',
+    anchored.estimatedTokens === 50 && anchored.tokenRatio === 0.1 &&
+    anchored.chars === 500 && !anchored.overBudget);
+  const tokenHit = ContextCheckpointLogic.budgetDecision(100, 100, 200, 50, 101);
+  check('预算决策: 达到 token 阈值即触发',
+    tokenHit.estimatedTokens === 50 && tokenHit.overBudget);
+  const tokenBelow = ContextCheckpointLogic.budgetDecision(100, 100, 200, 51, 101);
+  check('预算决策: 未达到 token 与字符阈值不触发',
+    !tokenBelow.overBudget);
+  const charHit = ContextCheckpointLogic.budgetDecision(100, 100, 200, 1000, 100);
+  check('预算决策: 达到字符上限即触发',
+    charHit.estimatedTokens === 50 && charHit.overBudget);
 }
 
 // ===== PersonalInstruction =====
@@ -3205,6 +3537,66 @@ console.log('[组件库与提示词]');
   check('@候选: 空查询按层级排序', MentionQueryParser.rank(paths, '', 2)[0] === 'readme.md');
   check('@候选: limit 生效', MentionQueryParser.rank(paths, '', 1).length === 1);
   check('@候选: 大小写不敏感', MentionQueryParser.rank(paths, 'REPORT', 4).length === 3);
+}
+
+// ===== 输入框斜杠命令：目录、输入识别与选中替换 =====
+console.log('[SlashCommand]');
+
+{
+  const commands = SlashCommandCatalog.all();
+  const compact = commands[0];
+  check('斜杠命令: 当前只注册 /compact',
+    commands.length === 1 && compact.name === '/compact');
+  check('斜杠命令: 弹窗展示中文标题与说明，不露出英文命令',
+    compact.title === '压缩上下文' &&
+    compact.description.indexOf('状态摘要') !== -1 &&
+    compact.description.indexOf('compact') < 0);
+
+  check('斜杠命令候选: 空查询返回目录项',
+    SlashCommandCatalog.rank('', 10).length === 1);
+  check('斜杠命令候选: 支持英文前缀及带斜杠前缀',
+    SlashCommandCatalog.rank('/c', 10)[0].name === '/compact' &&
+    SlashCommandCatalog.rank('COM', 10)[0].name === '/compact' &&
+    SlashCommandCatalog.rank('/compact', 10)[0].name === '/compact');
+  check('斜杠命令候选: 支持中文标题与说明检索',
+    SlashCommandCatalog.rank('压缩', 10)[0].name === '/compact' &&
+    SlashCommandCatalog.rank('状态摘要', 10)[0].name === '/compact');
+  check('斜杠命令候选: 无匹配或 limit 为 0 时返回空',
+    SlashCommandCatalog.rank('不存在', 10).length === 0 &&
+    SlashCommandCatalog.rank('', 0).length === 0);
+
+  const full = SlashCommandParser.detectAtEnd('/compact');
+  check('斜杠输入: 输入完整命令时在起点触发',
+    full !== null && full.start === 0 && full.caret === '/compact'.length &&
+    full.query === 'compact');
+  const justSlash = SlashCommandParser.detectAtEnd('/');
+  check('斜杠输入: 刚敲下 / 就能触发空查询',
+    justSlash !== null && justSlash.query === '' && justSlash.caret === 1);
+  const partial = SlashCommandParser.detectAtEnd('/co');
+  check('斜杠输入: 输入前缀时返回查询文本',
+    partial !== null && partial.query === 'co' && partial.caret === 3);
+  const chinese = SlashCommandParser.detectAtEnd('/压缩');
+  check('斜杠输入: 中文关键词可用于检索',
+    chinese !== null && chinese.query === '压缩');
+  check('斜杠输入: 非开头 /、普通文本和空白结束均不触发',
+    SlashCommandParser.detectAtEnd('说明 /c') === null &&
+    SlashCommandParser.detectAtEnd('/c 继续') === null &&
+    SlashCommandParser.detectAtEnd('/c\n继续') === null &&
+    SlashCommandParser.detectAtEnd('/c\t') === null &&
+    SlashCommandParser.detectAtEnd('') === null &&
+    SlashCommandParser.detectAtEnd('普通消息') === null);
+
+  check('斜杠输入: 选中后替换成完整命令',
+    SlashCommandParser.applyPick('/co', partial, compact) === '/compact' &&
+    SlashCommandParser.applyPick('/', justSlash, compact) === '/compact');
+  check('斜杠输入: 精确识别 /compact 并容忍首尾空白',
+    SlashCommandCatalog.isCompactCommand('/compact') &&
+    SlashCommandCatalog.isCompactCommand('  /compact\n'));
+  check('斜杠输入: 带参数、未输入完整或缺少前导 / 不识别',
+    !SlashCommandCatalog.isCompactCommand('/compact extra') &&
+    !SlashCommandCatalog.isCompactCommand('/com') &&
+    !SlashCommandCatalog.isCompactCommand('compact') &&
+    SlashCommandCatalog.resolveInvocation('/compact extra') === null);
 }
 
 // ===== 孤儿清理（OrphanSweep）：磁盘上有、会话列表里没有 =====

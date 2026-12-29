@@ -161,4 +161,73 @@ assert.equal(await selectedState.cleanStorageConversations(0, false, ['current',
 assert.deepEqual(selectedState.conversations.map((item) => item.id), ['current', 'running', 'other']);
 assert.deepEqual(retainedIds, ['picked'], 'detached history keeps its workspace marker');
 assert.deepEqual(closedLogs, ['picked']);
+
+const storageSource = readFileSync(root + 'data/StorageManager.ts', 'utf8')
+  .replaceAll('StorageManager', 'Subject');
+const Storage = compileClass(storageSource, [
+  'private static sanitizeConversations(',
+  'private static sanitizeMessage('
+], {});
+const persistedContext = {
+  checkpoint: {
+    version: 1,
+    id: 'cp-1',
+    trigger: 'manual',
+    summary: '状态摘要',
+    coveredThroughMessageId: 'm2',
+    coveredMessageCount: 2,
+    prefixFingerprint: 'deadbeef',
+    retained: [{ messageId: 'm1', content: '保留要求', originalChars: 4, truncated: false }],
+    createdAt: 10,
+    beforeChars: 200,
+    afterChars: 40,
+    model: 'deepseek-chat',
+    provider: 'deepseek'
+  },
+  usage: {
+    provider: 'deepseek',
+    model: 'deepseek-chat',
+    protocol: 'openai-completions',
+    promptTokens: 100,
+    promptChars: 400,
+    updatedAt: 11
+  }
+};
+const sanitizedStorage = Storage.sanitizeConversations([{
+  id: 'conv-context',
+  agentId: 'agent',
+  title: '上下文',
+  createdAt: 7,
+  mode: 'work',
+  context: persistedContext,
+  messages: [{
+    id: 'm1',
+    role: 'user',
+    content: '图片说明',
+    attachments: [{
+      name: 'photo.png',
+      parsedText: '解析文本',
+      type: 'image',
+      thumbnail: 'heavy-thumbnail',
+      dataUrl: 'heavy-data-url',
+      fileId: 'file-1',
+      fileUploadTried: true
+    }],
+    timestamp: 8
+  }]
+}]);
+assert.deepEqual(sanitizedStorage[0].context, persistedContext,
+  'attachment slimming must retain checkpoint and usage anchor');
+assert.equal(sanitizedStorage[0].messages[0].attachments[0].dataUrl, '',
+  'heavy inline media is still removed');
+assert.equal(sanitizedStorage[0].messages[0].attachments[0].thumbnail, '',
+  'heavy thumbnail is still removed');
+assert.equal(sanitizedStorage[0].messages[0].attachments[0].fileId, 'file-1',
+  'remote file reference survives slimming');
+const oldSanitized = Storage.sanitizeConversations([{
+  id: 'legacy',
+  messages: []
+}])[0];
+assert.equal('context' in oldSanitized, false,
+  'legacy conversations without context keep the old shape');
 console.log('storage review regression passed');

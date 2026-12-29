@@ -1,9 +1,17 @@
-// 消息输入区: 悬浮式输入容器(文本在上、操作按钮在下) + @文件引用候选
+// 消息输入区: 悬浮式输入容器(文本在上、操作按钮在下) + @文件引用与斜杠命令候选
 // 文件预览条与工具开关行由父组件 ChatPage 直接在外部渲染
 import { MentionQuery, MentionQueryParser } from '../common/MentionQuery';
+import {
+  SlashCommandCatalog,
+  SlashCommandDefinition,
+  SlashCommandParser,
+  SlashCommandQuery
+} from '../common/SlashCommand';
 
 // @文件引用候选弹层的最大条数(再多就盖住半个屏幕了)
 const MENTION_MAX_ROWS: number = 8;
+// 斜杠命令候选最大条数; 后续命令增多时仍在输入区附近完成选择
+const SLASH_COMMAND_MAX_ROWS: number = 6;
 
 // 输入框正文字号: 16fp。此前压到 15fp 是为了在两侧小圆按钮夹击下把占位文字塞进一行;
 // 现在文本行独占输入容器整行宽度, 不必再为宽度牺牲字号。
@@ -25,12 +33,16 @@ export struct MessageInputView {
   @Prop isListening: boolean = false;
   // 工作模式执行中允许插话(steering): 流式时同时提供 发送(插话) 与 停止 两个按钮
   @Prop allowSteer: boolean = false;
+  // 仅工作/交互模式空闲时开放斜杠命令; 忙碌时保留普通输入与插话, 不让命令抢占执行边界
+  @Prop @Watch('onSlashAvailabilityChange') allowSlashCommands: boolean = false;
   @Prop placeholder: string = '输入消息';
   // @文件引用候选的取数回调(工作区里的文件相对路径); 返回空数组表示当前形态没有工作区
   // (聊天模式), 此时输入框完全不认 @, 免得弹出一个永远选不中的空层。
   // 用回调而不是 @Prop 数组: 候选只在用户敲 @ 时才取一次, 不必跟着每次流式刷新深拷贝一遍。
   private getMentionPaths: () => string[] = (): string[] => [];
-  private onSend: (text: string) => void = (_t: string): void => {};
+  // 返回 true 才清空输入: 参数校验失败、忙碌拒绝或手动压缩失败时保留原文, 避免“字消失但没执行”。
+  private onSend: (text: string) => Promise<boolean> =
+    async (_text: string): Promise<boolean> => true;
   private onStop: () => void = (): void => {};
   private onFileUpload: () => void = (): void => {};
   private onVoiceInput: () => void = (): void => {};
@@ -41,6 +53,9 @@ export struct MessageInputView {
   // 正在输入的 @引用(null = 当前没有在敲引用)与它的候选列表
   @State private mention: MentionQuery | null = null;
   @State private mentionCandidates: string[] = [];
+  // 正在输入的斜杠命令与候选项和 @引用状态完全独立, 互不覆盖
+  @State private slashQuery: SlashCommandQuery | null = null;
+  @State private slashCandidates: SlashCommandDefinition[] = [];
   private textCtl: TextAreaController = new TextAreaController();
 
   aboutToAppear(): void {
@@ -76,6 +91,10 @@ export struct MessageInputView {
       this.angleTimer = -1;
     }
     this.parsingAngle = 0;
+  }
+
+  onSlashAvailabilityChange(): void {
+    this.refreshSlashCommands(this.inputText);
   }
 
   // ===== @文件引用 =====
@@ -123,8 +142,77 @@ export struct MessageInputView {
     this.textCtl.caretPosition(next.length);
   }
 
+  // ===== 斜杠命令 =====
+  // 与 @ 相同只认输入末尾尚未结束的片段; 可用条件由父页面按模式与全局忙碌状态计算。
+  private refreshSlashCommands(text: string): void {
+    if (!this.allowSlashCommands) {
+      this.closeSlashCommands();
+      return;
+    }
+    let query: SlashCommandQuery | null = SlashCommandParser.detectAtEnd(text);
+    if (query === null) {
+      this.closeSlashCommands();
+      return;
+    }
+    let candidates: SlashCommandDefinition[] =
+      SlashCommandCatalog.rank(query.query, SLASH_COMMAND_MAX_ROWS);
+    if (candidates.length === 0) {
+      this.closeSlashCommands();
+      return;
+    }
+    this.closeMention();
+    this.slashQuery = query;
+    this.slashCandidates = candidates;
+  }
+
+  private closeSlashCommands(): void {
+    if (this.slashQuery !== null || this.slashCandidates.length > 0) {
+      this.slashQuery = null;
+      this.slashCandidates = [];
+    }
+  }
+
+  private pickSlashCommand(command: SlashCommandDefinition): void {
+    let query: SlashCommandQuery | null = this.slashQuery;
+    if (query === null) {
+      return;
+    }
+    let next: string = SlashCommandParser.applyPick(this.inputText, query, command);
+    this.inputText = next;
+    this.closeSlashCommands();
+    // 只填入命令, 不自动执行; 光标停在末尾等待用户确认发送
+    this.textCtl.caretPosition(next.length);
+  }
+
+  private async submitInput(): Promise<void> {
+    if (this.isParsing || this.isListening) {
+      return;
+    }
+    let text: string = this.inputText;
+    if (text.trim() === '') {
+      return;
+    }
+    let accepted: boolean = false;
+    try {
+      accepted = await this.onSend(text);
+    } catch (e) {
+      accepted = false;
+    }
+    // 等待异步命令期间用户可能已经改写输入, 只清空这次提交的同一份文本。
+    if (!accepted || this.inputText !== text) {
+      return;
+    }
+    this.closeMention();
+    this.closeSlashCommands();
+    this.inputText = '';
+    this.textCtl.caretPosition(0);
+  }
+
   build() {
     Column() {
+      if (this.slashQuery !== null && this.slashCandidates.length > 0) {
+        this.buildSlashCommandPopup()
+      }
       // 候选层挂在输入容器正上方(而不是糊在整个屏幕上): 手指还在输入框附近, 选完继续打字
       if (this.mention !== null && this.mentionCandidates.length > 0) {
         this.buildMentionPopup()
@@ -154,6 +242,7 @@ export struct MessageInputView {
           .onChange((value: string) => {
             this.inputText = value;
             this.refreshMention(value);
+            this.refreshSlashCommands(value);
           })
 
         // 容器底栏: 左侧是输入方式(语音/拍照/附件), 右侧是发送或停止
@@ -185,6 +274,65 @@ export struct MessageInputView {
     .width('100%')
     // 与上方工具胶囊行使用同一组左右留白, 保证输入容器与胶囊左边对齐
     .padding({ left: 12, right: 12, top: 2, bottom: 10 })
+  }
+
+  @Builder
+  buildSlashCommandPopup() {
+    Column() {
+      Row() {
+        Text('可用命令')
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+          .layoutWeight(1)
+          .copyOption(CopyOptions.LocalDevice)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8, bottom: 4 })
+
+      Scroll() {
+        Column() {
+          ForEach(this.slashCandidates, (command: SlashCommandDefinition) => {
+            Row({ space: 10 }) {
+              SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
+                .fontSize(15)
+                .fontColor([$r('app.color.brand')])
+              Column({ space: 3 }) {
+                Text(command.title)
+                  .fontSize(13)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor($r('app.color.text_primary'))
+                  .copyOption(CopyOptions.LocalDevice)
+                Text(command.description)
+                  .fontSize(11)
+                  .fontColor($r('app.color.text_secondary'))
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .copyOption(CopyOptions.LocalDevice)
+              }
+              .alignItems(HorizontalAlign.Start)
+              .layoutWeight(1)
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 9, bottom: 9 })
+            .onClick(() => {
+              this.pickSlashCommand(command);
+            })
+          }, (command: SlashCommandDefinition) => command.name)
+        }
+        .width('100%')
+      }
+      .constraintSize({ maxHeight: 232 })
+      .scrollBar(BarState.Off)
+      .width('100%')
+      .padding({ bottom: 6 })
+    }
+    .width('100%')
+    .margin({ bottom: 8 })
+    .backgroundColor($r('app.color.raised_surface'))
+    .border({ width: 1, color: $r('app.color.border') })
+    .borderRadius(18)
+    .shadow({ radius: 18, color: '#1A000000', offsetX: 0, offsetY: 4 })
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
@@ -323,9 +471,7 @@ export struct MessageInputView {
             if (this.inputText.trim() === '') {
               return;
             }
-            this.closeMention();
-            this.onSend(this.inputText);
-            this.inputText = '';
+            this.submitInput();
           })
         }
         Button() {
@@ -363,9 +509,7 @@ export struct MessageInputView {
         if (this.inputText.trim() === '') {
           return;
         }
-        this.closeMention();
-        this.onSend(this.inputText);
-        this.inputText = '';
+        this.submitInput();
       })
     }
   }
