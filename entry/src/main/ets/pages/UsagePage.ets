@@ -518,7 +518,9 @@ struct UsagePage {
         }
       }
       let name: string = 'guncat-usage-' + UsageTime.todayKey() + '.csv';
-      let path: string = ctx.filesDir + '/' + name;
+      // 每次分享保留原文件名，但不复用其他导出的路径。
+      let dir: string = await fileIo.mkdtemp(ctx.cacheDir + '/usage_csv_XXXXXX');
+      let path: string = dir + '/' + name;
       let file: fileIo.File = await fileIo.open(path,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
       try {

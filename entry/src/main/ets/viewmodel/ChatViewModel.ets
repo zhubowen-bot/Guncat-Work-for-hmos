@@ -1572,6 +1572,13 @@ export class ChatViewModel {
     // 不改动工作区里的原始文件。Office/SVG 在生成时已写入标识。
     let shareAbs: string = await this.buildAigcShareCopy(rel, abs, stat.size);
     if (this.currentConversationId !== conv.id) {
+      if (shareAbs !== abs) {
+        try {
+          await fileIo.unlink(shareAbs);
+        } catch (e) {
+          // 清理临时文件失败不应中断会话切换。
+        }
+      }
       return;
     }
     let uri: string = fileUri.getUriFromPath(shareAbs);
@@ -1607,17 +1614,18 @@ export class ChatViewModel {
       return abs;
     }
     try {
-      let buf: ArrayBuffer = new ArrayBuffer(size);
+      // 多读一个字节，区分完整文件和刚好填满旧大小的截断副本。
+      let buf: ArrayBuffer = new ArrayBuffer(size + 1);
       let source: fileIo.File = await fileIo.open(abs, fileIo.OpenMode.READ_ONLY);
       try {
-        if (size > 0 && (await fileIo.read(source.fd, buf)) !== size) {
+        if ((await fileIo.read(source.fd, buf)) !== size) {
           return abs;
         }
       } finally {
         await fileIo.close(source);
       }
       let decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
-      let text: string = decoder.decodeToString(new Uint8Array(buf), { stream: false });
+      let text: string = decoder.decodeToString(new Uint8Array(buf, 0, size), { stream: false });
       let marked: string = text;
       if (lower.endsWith('.md')) {
         marked = AigcMark.stampMarkdown(text);
