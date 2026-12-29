@@ -5,6 +5,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import { systemShare } from '@kit.ShareKit';
+import { util } from '@kit.ArkTS';
 import { ApiProfile } from '../model/ApiProfile';
 import { StorageManager } from '../data/StorageManager';
 import {
@@ -70,6 +71,7 @@ struct UsagePage {
 
   private context: common.UIAbilityContext | null = null;
   private appeared: boolean = false;
+  private exportingCsv: boolean = false;
   private settingsLoaded: boolean = false;
   private saveTimer: number = -1;
   private rebuildTimer: number = -1;
@@ -493,9 +495,11 @@ struct UsagePage {
 
   private async exportCsv(): Promise<void> {
     let ctx: common.UIAbilityContext | null = this.context;
-    if (ctx === null) {
+    if (ctx === null || this.exportingCsv) {
       return;
     }
+    this.exportingCsv = true;
+    let cleanupDir: string | null = null;
     try {
       let lines: string[] = [
         'date,provider,model,calls,input_hit,input_miss,output,cost_cny,cost_usd,allowance_usd,list_cost_usd,missing_usage'
@@ -516,13 +520,23 @@ struct UsagePage {
         }
       }
       let name: string = 'guncat-usage-' + UsageTime.todayKey() + '.csv';
-      let path: string = ctx.filesDir + '/' + name;
-      let file: fileIo.File = fileIo.openSync(path,
+      let bytes: Uint8Array = new util.TextEncoder().encode(lines.join('\n'));
+      let buffer: ArrayBuffer = bytes.buffer as ArrayBuffer;
+      if (bytes.byteOffset !== 0 || bytes.byteLength !== buffer.byteLength) {
+        buffer = bytes.slice().buffer as ArrayBuffer;
+      }
+      // 每次分享保留原文件名，但不复用其他导出的路径。
+      let dir: string = await fileIo.mkdtemp(ctx.cacheDir + '/usage_csv_XXXXXX');
+      cleanupDir = dir;
+      let path: string = dir + '/' + name;
+      let file: fileIo.File = await fileIo.open(path,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
       try {
-        fileIo.writeSync(file.fd, lines.join('\n'));
+        if ((await fileIo.write(file.fd, buffer)) !== buffer.byteLength) {
+          throw new Error('CSV 写入不完整');
+        }
       } finally {
-        fileIo.closeSync(file.fd);
+        await fileIo.close(file);
       }
       let uri: string = fileUri.getUriFromPath(path);
       let utd: string = uniformTypeDescriptor.getUniformDataTypeByFilenameExtension('.csv');
@@ -532,9 +546,20 @@ struct UsagePage {
         title: name
       });
       let controller: systemShare.ShareController = new systemShare.ShareController(data);
+      // 交给分享面板后，接收方可能还会异步读取文件。
+      cleanupDir = null;
       await controller.show(ctx, { selectionMode: systemShare.SelectionMode.SINGLE });
     } catch (e) {
+      if (cleanupDir !== null) {
+        try {
+          await fileIo.rmdir(cleanupDir);
+        } catch (cleanupError) {
+          // 清理失败不影响原有的导出失败提示。
+        }
+      }
       promptAction.showToast({ message: '导出失败', duration: 2000 });
+    } finally {
+      this.exportingCsv = false;
     }
   }
 
