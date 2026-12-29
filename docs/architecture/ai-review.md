@@ -75,7 +75,10 @@ DeepSeek 以讨论参与者身份回应并决定后续动作
   `CONTRIBUTING.md`、`docs/agent-workflows/**` 等可执行或 CI 信任边界文件；这些阻塞问题需要
   维护者人工处理，底层代码
   还需要在本地改完、完成本地构建后重新推送，新一轮 CI 完成后会自动再次审核。
-- 外部贡献者与 fork PR 不进入自动审核与合并，仍由维护者人工处理。
+- 外部 fork PR 不自动进入审核。对目标为默认分支的开放、非草稿 PR，拥有仓库写权限的维护者
+  可在 GitHub PR 的 **Labels** 中添加 `ai-review`，让 AI 审查当时的 head，并在同一 PR 发总结。
+  标签入口不等待或认证 CI，不发批准评审、不自动改文件、不创建或关闭 issue、不自动合并；
+  审查意见由维护者复核。推送新提交不会自动复审；需要复审时移除并重新添加标签。
 
 ## CI Report 与 CodeQL 汇报
 
@@ -366,9 +369,11 @@ PR 合并或关闭后，自动合并流程已经完成，但讨论区里的新�
   修复在生成修复内容后、创建资源前会再复查一次 freshness；若创建 / 关闭 issue 等动作完成后、
   发布最终回复前状态或 head 发生变化，则仍不发布本轮总结评论。自动修复只接受 `new_pr` 模式
   并沿用原有维护类路径白名单与精确片段校验。
-- **同仓库限制**：只处理 `OWNER` / `MEMBER` / `COLLABORATOR` 且 head 仓库为本仓库的 PR，
-  以及 Guncat AI Review 自己创建、带 `<!-- guncat-ai-fix-pr:... -->` 标记的修复 PR；
-  恶意 fork PR 无法触发模型调用、评论或合并。
+- **自动处理的同仓库限制**：只有 `OWNER` / `MEMBER` / `COLLABORATOR` 发起的同仓库 PR，
+  以及 Guncat AI Review 自己创建、带 `<!-- guncat-ai-fix-pr:... -->` 标记的同仓库修复 PR
+  可以进入自动修复与合并流程。外部标签入口使用 `pull_request_target: labeled`，只检出默认
+  分支脚本、通过 API 读取 PR 内容，并校验真人打标签者的仓库写权限；模型调用和发布前复查
+  标签、状态及 head。该 job 的 token 仅有内容读取和 PR 写入权限，脚本只发布总结评论。
 - **幂等保护**：合并请求携带审核时的 head SHA，head 变了由 GitHub 拒绝；审核脚本在写评论与
   合并前都会重新读取 PR 确认 head 未变。
 
