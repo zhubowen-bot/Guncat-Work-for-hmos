@@ -6,4 +6,5 @@ export class ConversationListItem {
   title: string = '';
   agentId: string = '';
   mode: string = 'chat';
+  isDraft: boolean = false;
 }

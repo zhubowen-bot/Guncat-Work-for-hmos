@@ -47,11 +47,11 @@
 | 任务执行中删会话 | 目录删了，循环随后写入工具结果 → 目录重新出现，界面上再也看不到 | 删除前先 `stopStreaming()`；循环 `finally` 里再 `reapDeletedConversation()` 补删一次 |
 | 删除过程中进程被杀（闪退/OOM/强退） | 目录只删了一半，或列表已删、目录还在 | 启动清扫（见下）按会话列表补齐 |
 | 旧版本根本没有删工作区 | 升级上来的设备带着一批孤儿目录，永久占空间 | 启动清扫一次回收 |
-| 空对话被"自动清理" | `pruneEmptyConversationsForAgent` 只从列表移除，不留文件 | 移除时同样调 `deleteConversationData()`（空目录也清）；带工作区文件的空草稿不清理，启动清扫与新建时也遵守这条保护 |
+| 旧版多条空草稿 | 每个模式各有一条，切换时工作区不跟随 | `consolidateEmptyDrafts()` 保留最新一条为统一草稿，其余先由 `WorkFileService.mergeWorkspace()` 合并工作区、同名不覆盖，成功后才删除来源记录；失败则保留到下次启动重试 |
 
 ### 启动清扫（`ChatViewModel.sweepOrphanData()`）
 
-- 时机：`restoreState()` 读完会话列表之后、自动新建会话之前；
+- 时机：`restoreState()` 读完会话列表并合并旧版空草稿之后、打开已有统一草稿之前；
 - 判定：`common/OrphanSweep.ts`（纯逻辑）——**存活集合之外的一切**都是孤儿，
   存活集合由会话 ID 和已保留工作区标记按落盘命名规则换算而来（不是猜名字）；
 - 防护：只有 `StorageManager.conversationsLoadOk()` 为真（存档确实读到并解析成功）才执行。
