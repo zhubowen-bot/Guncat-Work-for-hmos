@@ -51,7 +51,7 @@
 
 两者共用同一套端侧执行环境：`shell`、原生 CPython、本地 Office 生成器，全部在机内完成，不依赖远程执行服务。
 
-交互模式把回答渲染成原生可操作界面——图表、表格、指标卡、选项卡与表单控件，控件的取值可以回传模型触发重算；工作模式则是 DeepSeek Harness（dsh）Agent Loop 的端侧移植。交互模式还支持能力调度，可在设置 →「能力」→「能力调度」中切换九档提示词（轻简、效率、专家、经典、论文转换、法律检索、深度研究、信息筛滤、LLM 评估）。档位如何适配交付形态见[提示词适配说明](docs/prompts/interactive-tier-adaptation.md)，九档完整的系统提示词见[能力调度档位导出](docs/prompts/interactive-tiers/README.md)。
+交互模式把回答渲染成原生可操作界面——图表、表格、指标卡、选项卡与表单控件，控件的取值可以回传模型触发重算；工作模式则是 Agent Loop 的鸿蒙端侧移植。交互模式还支持能力调度，可在设置 →「能力」→「能力调度」中切换九档提示词（轻简、效率、专家、经典、论文转换、法律检索、深度研究、信息筛滤、LLM 评估）。档位如何适配交付形态见[提示词适配说明](docs/prompts/interactive-tier-adaptation.md)，九档完整的系统提示词见[能力调度档位导出](docs/prompts/interactive-tiers/README.md)。
 
 对上游的研究材料也在仓库里：[open-intelligent-ui 规格](docs/reference/open-intelligent-ui-spec.md) · [openui-lang 规范](docs/reference/openui-lang-spec.md)。
 
