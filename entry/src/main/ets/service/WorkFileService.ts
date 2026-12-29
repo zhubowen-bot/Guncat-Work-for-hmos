@@ -2953,7 +2953,7 @@ export class WorkFileService {
   }
 
   private static deleteRecursive(abs: string): void {
-    let stat: fileIo.Stat = fileIo.statSync(abs);
+    let stat: fileIo.Stat = fileIo.lstatSync(abs);
     if (stat.isDirectory()) {
       let names: string[] = fileIo.listFileSync(abs);
       for (let i: number = 0; i < names.length; i++) {

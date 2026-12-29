@@ -7,6 +7,12 @@
 > 关于 QEMU / Alpine / `npy` / `tooling/linux-vm` 的描述仅代表当时状态；当前实现见
 > [docs/architecture/iec-runtime.md](docs/architecture/iec-runtime.md)。
 
+## 未发布
+
+### 设置
+
+- **存储空间**：查看应用占用、手机存储占比和数据明细，手动选择清理对话、工作区文件与缓存；可选自动清理旧对话，工作区文件默认保留。
+
 ## 8.0.0（2026-12-25）
 
 ### 设置

@@ -2,6 +2,16 @@
 // 运行: node setup.mjs && node test-core.mjs (Node ≥ 22.6 原生 TS strip)
 import { PathMatcher } from './gen/PathMatcher.ts';
 import { Constants } from './gen/Constants.ts';
+import { StorageCleanupPolicy } from './gen/StorageCleanupPolicy.ts';
+import assert from 'node:assert/strict';
+
+assert.equal(StorageCleanupPolicy.eligible('a', 'a', '', 1, [2], 10), false);
+assert.equal(StorageCleanupPolicy.eligible('a', '', 'a', 1, [2], 10), false);
+assert.equal(StorageCleanupPolicy.eligible('a', '', '', 1, [9, 11], 10), false);
+assert.equal(StorageCleanupPolicy.eligible('a', '', '', 1, [0], 10), false);
+assert.equal(StorageCleanupPolicy.eligible('a', '', '', 1, [9], 10), true);
+assert.equal(StorageCleanupPolicy.eligible('a', '', '', 0, [], 10), false);
+assert.equal(StorageCleanupPolicy.eligible('a', '', '', 0, [], 0), true);
 import { RELEASE_NOTES } from './gen/ReleaseNotes.ts';
 import { normalizeReleaseNoteMarkdown } from './gen/ReleaseNoteMarkdown.ts';
 import { DiffUtil, FileDiff } from './gen/DiffUtil.ts';

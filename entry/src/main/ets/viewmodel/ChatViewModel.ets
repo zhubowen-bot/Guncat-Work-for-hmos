@@ -54,6 +54,9 @@ import { FileService, PickedFile } from '../service/FileService';
 import { MultimodalService } from '../service/MultimodalService';
 import { HarnessTools, WEB_FETCH_TOOL_NAME } from '../service/HarnessTools';
 import { StorageManager } from '../data/StorageManager';
+import { RetainedWorkspaces } from '../service/RetainedWorkspaces';
+import { StorageCleanupSettings } from '../service/StorageCleanupSettings';
+import { StorageCleanupPolicy } from '../common/StorageCleanupPolicy';
 import { Constants } from '../common/Constants';
 import { AigcMark } from '../common/AigcMark';
 import { generateMessageId } from '../common/Utils';
@@ -444,6 +447,7 @@ export class ChatViewModel {
     // 每次启动都按当前智能体重置深度思考开关（效率模式关、专家模式开）
     await this.applyAgentThinkingDefault();
     this.ready = true;
+    setTimeout((): void => { this.runAutomaticStorageCleanup(); }, 2000);
   }
 
   private findLatestConversationForAgent(agentId: string): Conversation | null {
@@ -747,6 +751,14 @@ export class ChatViewModel {
         return;
       }
     }
+    if (this.context !== null) {
+      try {
+        if (RetainedWorkspaces.protectedIds(this.context).indexOf(WorkFileService.workspaceDirName(convId)) >= 0) {
+          SessionLogService.close(this.context, convId, true);
+          return;
+        }
+      } catch (e) { return; }
+    }
     this.deleteConversationData(convId);
   }
 
@@ -763,11 +775,87 @@ export class ChatViewModel {
     for (let i: number = 0; i < this.conversations.length; i++) {
       live.push(this.conversations[i].id);
     }
-    let ws: number = WorkFileService.gcOrphanWorkspaces(this.context, live);
+    let protectedIds: string[] = [];
+    try { protectedIds = RetainedWorkspaces.protectedIds(this.context); } catch (e) { return; }
+    let ws: number = WorkFileService.gcOrphanWorkspaces(this.context, live.concat(protectedIds));
     let logs: number = SessionLogService.gcOrphans(this.context, live);
     if (ws > 0 || logs > 0) {
       console.info('orphan sweep: workspaces=' + ws.toString() + ', sessions=' + logs.toString());
     }
+  }
+
+  // 仅在用户启用时于启动后执行；最近消息时间不明的会话不自动删除。
+  async runAutomaticStorageCleanup(): Promise<void> {
+    if (this.context === null || this.isStreaming || this.isParsing || !StorageManager.conversationsLoadOk()) { return; }
+    try {
+      if (!await StorageManager.loadBoolean(this.context, StorageCleanupSettings.ENABLED, false)) { return; }
+      let days: number = await StorageCleanupSettings.days(this.context);
+      let withFiles: boolean = await StorageManager.loadBoolean(this.context, StorageCleanupSettings.WORKSPACES, false);
+      await this.cleanStorageConversations(Date.now() - days * 86400000, withFiles);
+    } catch (e) { console.error('automatic storage cleanup failed: ' + JSON.stringify(e)); }
+  }
+
+  // cutoff=0 表示全部历史；当前会话和运行中的会话始终保护。
+  async cleanStorageConversations(cutoff: number, withFiles: boolean): Promise<number> {
+    if (this.context === null || !StorageManager.conversationsLoadOk()) { return 0; }
+    let keep: Conversation[] = [];
+    let removed: number = 0;
+    let failed: boolean = false;
+    for (let i: number = 0; i < this.conversations.length; i++) {
+      let conv: Conversation = this.conversations[i];
+      let timestamps: number[] = [];
+      for (let j: number = 0; j < conv.messages.length; j++) {
+        timestamps.push(conv.messages[j].timestamp);
+      }
+      if (!StorageCleanupPolicy.eligible(conv.id, this.currentConversationId, this.runningConvId,
+        conv.createdAt, timestamps, cutoff)) { keep.push(conv); continue; }
+      if (!withFiles && !RetainedWorkspaces.retain(this.context, conv)) { failed = true; keep.push(conv); continue; }
+      if (withFiles) {
+        WorkFileService.deleteWorkspace(this.context, conv.id);
+        try {
+          if (fileIo.accessSync(WorkFileService.workspaceRoot(this.context, conv.id))) {
+            failed = true; keep.push(conv); continue;
+          }
+        } catch (e) { failed = true; keep.push(conv); continue; }
+        RetainedWorkspaces.forget(this.context, conv.id);
+      }
+      SessionLogService.close(this.context, conv.id, true);
+      removed++;
+    }
+    if (removed > 0) {
+      this.conversations = keep;
+      await this.persistConversations();
+      await this.flushConversations();
+      // 再次提交使备份也不再保存已清理的历史。
+      await this.flushConversations();
+      this.notifyUIChange();
+    }
+    if (failed) { throw new Error('some conversations could not be cleaned'); }
+    return removed;
+  }
+
+  async cleanStorageWorkspaces(): Promise<number> {
+    if (this.context === null || this.isStreaming || this.isParsing) { return 0; }
+    if (!StorageManager.conversationsLoadOk()) { throw new Error('conversation archive unavailable'); }
+    let items: Conversation[] = this.conversations.concat(RetainedWorkspaces.list(this.context));
+    let seen: Set<string> = new Set<string>();
+    let removed: number = 0;
+    for (let i: number = 0; i < items.length; i++) {
+      let id: string = items[i].id;
+      if (id === '' || seen.has(id)) { continue; }
+      seen.add(id);
+      if (WorkFileService.workspaceRootHasEntries(this.context, id)) {
+        WorkFileService.deleteWorkspace(this.context, id);
+        if (!fileIo.accessSync(WorkFileService.workspaceRoot(this.context, id))) {
+          RetainedWorkspaces.forget(this.context, id);
+          removed++;
+        } else {
+          throw new Error('workspace deletion failed');
+        }
+      }
+    }
+    await this.refreshWorkspace();
+    return removed;
   }
 
   // 删除对话

@@ -520,6 +520,14 @@ struct SettingsPage {
 
           this.buildSectionLabel('系统')
           Column() {
+            this.buildOptionRow($r('sys.symbol.folder'), '存储空间',
+              '查看占用与管理清理', (): void => {
+                router.pushUrl({ url: 'pages/StorageSpacePage' }).catch((): void => {});
+              })
+            Divider()
+              .strokeWidth(0.5)
+              .color($r('app.color.divider'))
+              .margin({ left: 56 })
             this.buildOptionRow($r('sys.symbol.code'), '终端',
               '原生 Shell 与 Python 运行环境', (): void => {
                 this.view = 'terminal';
