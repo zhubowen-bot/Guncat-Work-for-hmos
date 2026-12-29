@@ -732,11 +732,13 @@ export class WorkFileService {
     let target: string = root + '/' + name;
     let sourceFile: fileIo.File | null = null;
     let targetFile: fileIo.File | null = null;
+    let touchedTarget: boolean = false;
     let copied: boolean = false;
     try {
       sourceFile = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       targetFile = fileIo.openSync(target,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      touchedTarget = true;
       await fileIo.copyFile(sourceFile.fd, targetFile.fd);
       copied = true;
     } catch (e) {
@@ -759,7 +761,7 @@ export class WorkFileService {
         }
       }
     }
-    if (!copied) {
+    if (!copied && touchedTarget) {
       try {
         if (fileIo.accessSync(target)) {
           fileIo.unlinkSync(target);
