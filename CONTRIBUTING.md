@@ -313,9 +313,9 @@ AI 终审流程（[`.github/workflows/ai-review.yml`](.github/workflows/ai-revie
   证明：在 PR 描述或提交信息里注明已运行 `pwsh -File tools/build-check.ps1` 且
   `BUILD SUCCESSFUL`（或在 PR 勾选模板里的「真实 ArkTS 编译」、加 `hap-built` 标签）。纯文档、
   工作流、测试、脚本、图片 / 图标、颜色 / 样式 / 文案等非应用底层改动，AI 不会要求 HAP 构建。
-- **范围**：外部 fork PR 不自动进入审核；有仓库写权限的维护者可以给目标为默认分支的开放、非草稿
-  fork PR 添加 `ai-review` 标签，触发一次只读审核，结果发回原 PR，不自动修复或合并。需要复审时
-  移除并重新添加标签。对审核脚本或工作流的改动合入 `main` 后才生效。
+- **范围**：目标为默认分支的开放、非草稿 fork PR 在 GitHub CI 跑完后自动获得只读 AI 审核，
+  不需要额外加标签。若 GitHub 要求批准贡献者的 CI，沿用该批准。结果发回原 PR，不自动修复或合并。
+  对审核脚本或工作流的改动合入 `main` 后才生效。
 
 安全边界、HAP 构建证明规则、触发重试与本地验证方式详见
 [AI 审核与自动合并](docs/architecture/ai-review.md)。
