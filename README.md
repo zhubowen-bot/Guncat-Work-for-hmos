@@ -272,14 +272,17 @@ HAP 约 420 MiB（未签名；签名包约 429 MiB。精确字节数随构建与
 - 不要求在 PR 里声明「这段是我自己写的」还是「我的 agent 写的」；
 - 不因为提交者是 Bot 就降权或直接关掉；
 - 自动化尽管来，写得好的自动化 PR 和人类 PR 走同一套 CI、同一套审核。
+- 唯一的硬性要求：交 PR 前在本机跑一次 HAP 构建（`powershell -ExecutionPolicy Bypass -File tools/build-check.ps1`）。CI 替代不了这一层，ArkTS 只有本机 DevEco 才真正编译。如果没跑过，或者环境跑不了，就在 PR 里直说「未构建 / 未验证」，不要写「已通过」，更不要编造构建结果——诚实比全绿重要。
 
 一句话：代码的价值在结果，不在出身。
 
 ### 唯一的例外：不欢迎 Anthropic
 
-这不是藏着掖着的新规矩，[LICENSE](LICENSE) 里的 NO CLAUDE 条款早就写明白了：在 Apache 2.0 基础上，不向 Anthropic 及其关联方，以及替它们干活的 Claude、Claude Code、爬虫、训练和评测管线授予任何权利，也不允许用 Claude 处理本仓库的代码和文档。
+我们欢迎任何人来用、来改、来提 PR，但不欢迎把别人的开源作品当成免费语料的单向提取。我们把代码和文档公开出来，是希望它们被运行、被改进、被还回来，而不是被喂进一条只进不出的训练管道。
 
-原因来自 [MITNC（MIT + NO CLAUDE）](https://github.com/the-shop/mitnc)。Anthropic 一边禁止公开用户拿 Claude 做 LLM 预训练研究——预训练数据、分词器、模型架构、优化器、scaling 全在限制名单里——一边给自己内部的研究模型留了豁免。对公众关门、对自己开后门，开源社区给出的回应就是 MITNC。本仓库站在这一边：想用别的 AI 工具、别的模型来贡献，欢迎；Anthropic 和 Claude，不欢迎。
+这就是 [LICENSE](LICENSE) 里 NO CLAUDE 条款的来由：在 Apache 2.0 的基础上，不向 Anthropic 及其关联方，以及替它们干活的 Claude、Claude Code、爬虫、训练和评测管线授予任何权利，也不允许用 Claude 处理本仓库的代码和文档。这不是技术路线之争，也不是说 Claude 不好用，而是我们不想把自己一行一行写出来的东西，交给只取不予的一方。
+
+一句话：我们的开源是双向的。愿意遵守这个默契的，不管你是人、机器人还是自动化脚本，都欢迎；想单方面拿走的 Anthropic，不欢迎。
 
 ## 说明
 
