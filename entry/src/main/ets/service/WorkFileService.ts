@@ -721,6 +721,44 @@ export class WorkFileService {
     return name;
   }
 
+  // 系统分享 / 打开方式专用: 按 URI 直接复制进工作区, 不把原文件整份读入内存,
+  // 也不套用聊天附件的 20MB 上限。工作模式可以通过工具按需读取任意大小的文件。
+  static async saveUriFileDirect(context: common.UIAbilityContext, convId: string,
+    uri: string, fallbackName: string): Promise<string> {
+    WorkFileService.ensureWorkspace(context, convId);
+    let root: string = WorkFileService.workspaceRoot(context, convId);
+    let name: string = WorkFileService.sanitizeFileName(fallbackName);
+    name = WorkFileService.uniqueName(root, name);
+    let target: string = root + '/' + name;
+    let sourceFile: fileIo.File | null = null;
+    let targetFile: fileIo.File | null = null;
+    try {
+      sourceFile = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+      targetFile = fileIo.openSync(target,
+        fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+      await fileIo.copyFile(sourceFile.fd, targetFile.fd);
+      WorkFileService.invalidateTreeCache(root);
+      return name;
+    } catch (e) {
+      if (targetFile !== null) {
+        fileIo.closeSync(targetFile);
+        targetFile = null;
+      }
+      if (fileIo.accessSync(target)) {
+        fileIo.unlinkSync(target);
+      }
+      hilog.error(DOMAIN, TAG, 'saveUriFileDirect failed: %{public}s', JSON.stringify(e));
+      return '';
+    } finally {
+      if (targetFile !== null) {
+        fileIo.closeSync(targetFile);
+      }
+      if (sourceFile !== null) {
+        fileIo.closeSync(sourceFile);
+      }
+    }
+  }
+
   // 打包整个工作区为 zip 字节(STORE 方式, 复用导出模块的 ZipWriter)
   static zipWorkspace(context: common.UIAbilityContext, convId: string): Uint8Array {
     let items: WorkspaceFileInfo[] = WorkFileService.listWorkspace(context, convId);

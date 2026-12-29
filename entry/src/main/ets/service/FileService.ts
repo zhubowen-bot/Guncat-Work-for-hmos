@@ -17,6 +17,13 @@ export interface PickedFile {
   buffer: ArrayBuffer;
 }
 
+export interface SharedFileMeta {
+  name: string;
+  uri: string;
+  fileType: string;
+  size: number;
+}
+
 export class FileService {
   // 文件选择器返回的 URI 对中文等字符做了百分号编码, 截出的文件名需解码还原;
   // 文件名本身可能含字面 '%', 解码失败时回退原始名
@@ -35,6 +42,31 @@ export class FileService {
       let picked: PickedFile | null = await FileService.readUri(uris[i], 'shared-file-' + (i + 1).toString());
       if (picked !== null) {
         files.push(picked);
+      }
+    }
+    return files;
+  }
+
+  // 分享入口先只取元数据, 不把整个文件读进内存。工作/交互模式可直接按 URI 写入工作区,
+  // 不再让附件区的 20MB 限制或二进制预解析挡住任意文件。
+  static inspectSharedFiles(uris: string[]): SharedFileMeta[] {
+    let files: SharedFileMeta[] = [];
+    let count: number = Math.min(5, uris.length);
+    for (let i: number = 0; i < count; i++) {
+      try {
+        let stat: fileIo.Stat = fileIo.statSync(uris[i]);
+        if (!stat.isFile()) {
+          continue;
+        }
+        let name: string = FileService.nameFromUri(uris[i], 'shared-file-' + (i + 1).toString());
+        files.push({
+          name: name,
+          uri: uris[i],
+          fileType: FileService.guessTypeByName(name),
+          size: stat.size
+        });
+      } catch (error) {
+        hilog.error(DOMAIN, TAG, 'inspect shared uri failed: %{public}s', JSON.stringify(error));
       }
     }
     return files;
@@ -69,12 +101,7 @@ export class FileService {
       } finally {
         fileIo.closeSync(file.fd);
       }
-      let cleanUri: string = uri.split('?')[0];
-      let name: string = cleanUri.substring(cleanUri.lastIndexOf('/') + 1);
-      if (name === '') {
-        name = fallbackName;
-      }
-      name = FileService.decodeUriName(name);
+      let name: string = FileService.nameFromUri(uri, fallbackName);
       return {
         name: name,
         uri: uri,
@@ -86,6 +113,15 @@ export class FileService {
       hilog.error(DOMAIN, TAG, 'read uri failed: %{public}s', JSON.stringify(error));
       return null;
     }
+  }
+
+  private static nameFromUri(uri: string, fallbackName: string): string {
+    let cleanUri: string = uri.split('?')[0];
+    let name: string = cleanUri.substring(cleanUri.lastIndexOf('/') + 1);
+    if (name === '') {
+      name = fallbackName;
+    }
+    return FileService.decodeUriName(name);
   }
 
   static async pickFiles(): Promise<PickedFile[]> {
