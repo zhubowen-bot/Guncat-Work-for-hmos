@@ -2,9 +2,29 @@
 // 对齐 Codex 压缩后保留 user message 的语义: 模型摘要之外再留一份用户原话, 防止
 // 摘要遗漏约束。程序注入的运行时快照/摘要不参与保留, 历史中重复的原话只留最新一条。
 export class RetainedUserRequirement {
+  // 对应压缩前原始用户消息的稳定 ID；旧调用点不传 ID 时保持空串。
+  messageId: string = '';
   content: string = '';
   originalChars: number = 0;
   truncated: boolean = false;
+
+  static fromJson(json: Record<string, Object>): RetainedUserRequirement {
+    let item: RetainedUserRequirement = new RetainedUserRequirement();
+    item.messageId = (json['messageId'] as string) ?? '';
+    item.content = (json['content'] as string) ?? '';
+    item.originalChars = (json['originalChars'] as number) ?? 0;
+    item.truncated = (json['truncated'] as boolean) ?? false;
+    return item;
+  }
+
+  toJson(): Record<string, Object> {
+    return {
+      'messageId': this.messageId,
+      'content': this.content,
+      'originalChars': this.originalChars,
+      'truncated': this.truncated
+    };
+  }
 }
 
 export class CompactionRetention {
@@ -20,7 +40,7 @@ export class CompactionRetention {
 
   // 从旧到新传入用户消息正文; 预算不足时优先保留最新要求, 返回值仍按时间正序。
   static select(contents: string[], maxChars: number,
-    perMessageChars: number): RetainedUserRequirement[] {
+    perMessageChars: number, messageIds: string[] = []): RetainedUserRequirement[] {
     if (maxChars <= 0 || perMessageChars <= 0) {
       return [];
     }
@@ -35,6 +55,7 @@ export class CompactionRetention {
       seen.add(raw);
       let allowance: number = Math.min(perMessageChars, remaining);
       let item: RetainedUserRequirement = new RetainedUserRequirement();
+      item.messageId = i < messageIds.length ? messageIds[i] : '';
       item.originalChars = raw.length;
       item.truncated = raw.length > allowance;
       item.content = item.truncated ? CompactionRetention.cutMiddle(raw, allowance) : raw;

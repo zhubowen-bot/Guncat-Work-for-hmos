@@ -8,6 +8,7 @@
 > **维护文档地图**（改哪块看哪份）：
 >
 > - 本文档——架构、工具/技能/PPT 三套系统的设计与扩展步骤；
+> - [Agent 上下文压缩与持久化](context-compaction.md)——检查点模型、模型窗口投影、自动/手动压缩、失效回退与 `/compact` 命令；
 > - `docs/ITERATION_LOG.md`——Agent Loop 核心层逐轮改动与验证记录（R1–R79）；
 > - `docs/BACKLOG.md`——当前待办与已完成的审计维度；
 > - `docs/PORT_NOTES.md`——dsh 移植对照与后续核心层迭代说明；
@@ -21,7 +22,7 @@
 - **会话绑定**：已开始对话的 `Conversation.mode` 固定为 `'chat' | 'work' | 'interactive'`，工作会话 `agentId` 为 `'work'`。空消息会话是全应用唯一的统一草稿：工作模式入口只把草稿待定归属改成 `work`，首次发送后才固化，不另建会话、不搬工作区。删除工作会话会同步清理沙箱工作区目录。
 - **开关差异**：进入工作模式强制开启深度思考（工具行不显示该开关）；联网搜索保留（服务端搜索工具与客户端函数工具并存下发）；上传/拍照直接进入工作区而非聊天附件。
 - **文件入口**（与交互模式同一条口径，门禁是 `agentLoopMode`）：上传 / 拍照 → 只落工作区；系统分享或打开方式 → 任意文件按 URI 直接写入工作区，不经过附件大小上限或二进制预解析，图片另暂存一份附件供切回聊天模式使用。非图片文件进入未发送的统一草稿时会自动把待定模式设为工作模式，重启后保留。详见[交互模式架构 · 文件入口](interactive-mode.md#11-文件入口工作区是唯一去处与工作模式同一条口径)。
-- **持久化**：会话 JSON 新增 `mode` 与 `Message.toolCalls`（`ToolCallRecord[]`，含调用参数/结果/耗时，重启后据此还原时间线与 LLM 历史）。会话存档（`filesDir/guncat_conversations.json`）与工作区文件本体都存沙箱 `filesDir`，不进 Preferences；存档每 800ms 合并写，采用「主文件 + `.bak` + `.tmp`」三段式，切后台 / 停止生成 / 退出前强制刷盘。
+- **持久化**：会话 JSON 保存 `mode`、`Message.toolCalls`（`ToolCallRecord[]`，含调用参数/结果/耗时，重启后据此还原时间线与完整历史）与 `context`（模型上下文检查点、usage 锚点）。压缩只重写发送给模型的窗口，不删除 `Conversation.messages`；检查点投影与失效规则见[Agent 上下文压缩与持久化](context-compaction.md)。会话存档（`filesDir/guncat_conversations.json`）与工作区文件本体都存沙箱 `filesDir`，不进 Preferences；存档每 800ms 合并写，采用「主文件 + `.bak` + `.tmp`」三段式，切后台 / 停止生成 / 退出前强制刷盘。
 - **文件管理入口**：窄屏抽屉在「新建对话」与「表格提取」之间、宽屏侧栏在「新建会话」下方（折叠后为文件夹图标）提供「文件管理」，按历史对话列出非空工作区（根目录无条目时不在主列表显示，只过滤这一层）并进入目录浏览；支持页内文本（前 128 KB）/ 常用图片预览、系统预览与打开方式兜底、重命名、删除（二次确认）、单文件 / 文件夹 / 整工作区 ZIP 导出、分享、上传和新建文件夹。所有写操作直接作用于对应的 `filesDir/workspaces/<convId>/` 目录；改名/删除会清理旧路径的 `FileObservation` 登记并作废 `listWorkspaceTree` 的 800ms 文件树快照，`ChatPage.onPageShow()` 与页面内的改动都会触发 `ChatViewModel.refreshWorkspace(true)`，因此历史对话与文件管理页始终看到同一份文件与索引。
 
 ## 2. Agent Loop（`ChatViewModel.executeWorkLoop`）
@@ -30,7 +31,7 @@
 for step in 1..WORK_MAX_STEPS(200, 防失控保险):
   1. 新建一条 assistant 消息（本轮的思考/工具/文本都挂在它上面）
   2. 预算检查: 超 85 万 token(1M×0.85, usage 锚定)时先无模型修剪早期工具结果,
-     再把早期历史压缩为状态摘要（仅当修剪不够时才调模型）
+     仍超预算再生成状态摘要与持久化检查点（仅成功摘要才安装模型窗口）
   3. 追加「运行时上下文」快照(日期+文件树+任务清单)到历史末尾(内容未变则不追加)
   4. AgentLoopService.runTurnWithRetry(三协议流式请求, 含工具定义;
      429/5xx/网络传输/空响应自动指数退避重试)
@@ -43,8 +44,8 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 
 - **循环驱动引擎（默认启用）**：`WORK_USE_DRIVER_LOOP=true`，`executeWorkLoop` 先分派到 `executeWorkLoopDriver`，由 `WorkLoopDriverBridge.runWithStep` + `runDriverStep` 驱动循环级状态机/计划器；旧 `executeWorkLoop` 保留可回退（改回 `false` 即可）。
 - **每轮一条消息**是时间线 UI 的数据基础：消息列表天然按「思考→工具→正文」时序排列，不再复用单条大消息。
-- **上下文自动压缩（缓存感知，对齐 DeepSeek Harness；约束保留对齐 Codex）**：预算优先用上一请求真实 prompt tokens（usage 锚定）对比 `WORK_CONTEXT_WINDOW_TOKENS`×0.85（1M×0.85=85 万 token），无 usage 数据时按会话实测字符→token 比例估算。超预算时两级处理：先无模型修剪早期过长工具结果（头尾节选 + 精确省略提示），不够再把早期历史交给模型压缩成「状态摘要」（≤2400 字，保留最近 12 条原样）。摘要之外，`CompactionRetention` 再按时间顺序保留真实用户消息原话（总计 16000 字符、单条 6000 字符，优先最新；超长时保留头尾），运行时快照/旧摘要/工具图片/系统项目指令不进入保留集，避免模型摘要漏掉关键约束。摘要请求自带完整前缀（静态系统提示词+工具定义+历史），对模型侧 KV 缓存是上一请求的延续而非冷启动，前缀按缓存命中计价；摘要请求自身遇到上下文超限时，对齐 Codex 逐条丢掉最旧的 1 条非 system 消息后重试（最多 8 条）。摘要失败或仍超预算才回退为从最旧历史整条丢弃；已有摘要时先从保留的最近历史中丢，避免把刚生成的摘要第一个删掉。若请求直接报上下文超限，强制压缩后自动重试一次。任务清单与工作区文件不参与压缩，始终可被模型 `read_file` 找回——这是长任务跨上下文存续状态的关键。时间线上会标注「已自动压缩早期历史」。
-- **前缀缓存设计**：系统提示词全静态（构建一次不再变）；日期/文件树/任务清单以「运行时上下文」快照 user 消息追加到历史末尾、且仅在内容变化时追加；历史严格追加式增长（压缩是唯一改写历史的操作）——相邻两轮请求共享逐字节相同前缀，模型侧 KV 缓存可跨轮命中，写文件后也只有末尾一小段需要重算。图片输入按 `file_id` / URL / base64 三态在首次进入请求前一次定型，同一 `LoopMessage` 后续工具轮不重复上传；旧会话历史附件只在本轮活跃窗口内一次性补传并回写/持久化 `fileId` 与 `fileUploadTried`，之后不再改写前缀。DeepSeek 官方端点的 Anthropic 兼容请求从首轮起固定携带 `anthropic-beta: files-api-2025-04-14`，避免纯文本轮切到首次带图轮时请求头从无到有变化。
+- **上下文压缩与续接**：保持现有 `1M × 0.85` token 与 2M 字符预算，不按模型名分档。超预算或请求直接报上下文超限时，先确定性修剪早期工具结果，仍不足再复用主请求前缀生成状态摘要；摘要与 `CompactionRetention` 保留的用户原话、最近消息后缀共同构成下一次模型请求，完整 UI 历史不删除。成功后安装并持久化检查点与边界指纹；重启、继续任务或切换模型时先验证检查点，损坏或前缀已改写则回退完整历史。已知 usage 随匹配的模型/服务商持久化为预算锚点，不匹配时退回保守估算。空闲时发送输入框 `/compact` 走同一套手动压缩与检查点流程，执行中不会转为插话；手动压缩失败时不修改历史。完整流程、字段和容错约束统一维护在[Agent 上下文压缩与持久化](context-compaction.md)。
+- **前缀缓存设计**：系统提示词全静态（构建一次不再变）；日期/文件树/任务清单以「运行时上下文」快照 user 消息追加到历史末尾、且仅在内容变化时追加；检查点有效时只投影“摘要 + 保留原话 + 后缀”，校验失败才回退完整历史，因此上下文压缩是受控的窗口重建，不会把不匹配的旧摘要直接拼到新前缀后。相邻两轮请求尽量共享逐字节相同前缀，模型侧 KV 缓存可跨轮命中，写文件后也只有末尾一小段需要重算。图片输入按 `file_id` / URL / base64 三态在首次进入请求前一次定型，同一 `LoopMessage` 后续工具轮不重复上传；旧会话历史附件只在本轮活跃窗口内一次性补传并回写/持久化 `fileId` 与 `fileUploadTried`，之后不再改写前缀。DeepSeek 官方端点的 Anthropic 兼容请求从首轮起固定携带 `anthropic-beta: files-api-2025-04-14`，避免纯文本轮切到首次带图轮时请求头从无到有变化。
 - **项目指令自动载入（对齐 Codex 的 AGENTS.md 发现/预算语义）**：每个模型轮次前，`WorkFileService.loadProjectInstructions()` 按 `AGENTS.md → CLAUDE.md → GUNCAT.md` 选工作区根目录第一个非空文本文件，最多读取 96KB，`ProjectInstructions` 统一换行、去 BOM、按 24000 字符裁剪，再作为独立的【项目指令】user 消息追加；只有正文/来源变化才追加，不随文件树快照重复复制。它不修改静态系统提示词，所以仍保持 KV 缓存前缀稳定。渲染块明确写出「最新取代旧指令」、来源与「项目约定不是权限」，并保留 `read_file` 续读截断部分的入口。
 - **中断**：`stopStreaming()` 同时调用 `ChatService.abort()` 与 `AgentLoopService.abort()`；中断轮若无产出则移除消息，否则追加「⏹ 任务已手动停止」。
 - **步数保险**：`WORK_MAX_STEPS(200)` 仅作为失控保护（防止工具调用死循环持续消耗），正常长任务触不到；触发后在最后一条消息标注「发送“继续”可接着执行」。
@@ -57,12 +58,12 @@ for step in 1..WORK_MAX_STEPS(200, 防失控保险):
 
 6.1 之后对 Agent Loop 核心层做了系统性迭代，把“可决策、可测试”的部分抽成 `common/` 纯逻辑模块，运行期只做 IO 注入。改循环逻辑先看这批文件：
 
-- **决策/编排层**：`ToolScheduler`（调度分组 + `SchedulerSummary` 统计）、`ShellCommandPolicy`（只读 shell 命令静态判定，对齐 Codex 只读/写入分类：白名单命令 + 管道逐段判定，重定向/命令替换/变量展开/分号/`&&`/`||`/子 shell/写选项一律按写入串行）、`RepeatDetector`（重复防护）、`LoopDecisions`（快照去重/溢出压缩/max_tokens/无效步判定）、`ProjectInstructions`（项目指令优先级/预算/安全边界）、`CompactionRetention`（压缩时用户原话保留）、`WorkLoopPlanner`（单轮 TOOL/FINISH/ABORT/COMPACT/STEER + `describe` 可读描述）、`WorkLoopSimulator`（全循环回归）、`WorkLoopDriver`（循环主体纯驱动：状态机+计划器+重试/压缩回调）、`SteerQueue` + `SendRoute`（插话队列 + 执行中发送路由，只在轮边界注入）、`WorkLoopDriverBridge` + `LoopTurnInfoMapper` + `WorkLoopStepInfoBuilder`（真实循环接入桥梁/单步信息纯构造）、`WorkLoopStateMachine`（idle/running/paused/awaiting_user/aborting）。
+- **决策/编排层**：`ToolScheduler`（调度分组 + `SchedulerSummary` 统计）、`ShellCommandPolicy`（只读 shell 命令静态判定，对齐 Codex 只读/写入分类：白名单命令 + 管道逐段判定，重定向/命令替换/变量展开/分号/`&&`/`||`/子 shell/写选项一律按写入串行）、`RepeatDetector`（重复防护）、`LoopDecisions`（快照去重/溢出压缩/max_tokens/无效步判定）、`ProjectInstructions`（项目指令优先级/预算/安全边界）、`CompactionRetention`（压缩时用户原话保留）、`ContextCheckpoint`（检查点、usage 锚点、投影校验与预算估算）、`SlashCommand`（命令目录、筛选与精确调用解析）、`WorkLoopPlanner`（单轮 TOOL/FINISH/ABORT/COMPACT/STEER + `describe` 可读描述）、`WorkLoopSimulator`（全循环回归）、`WorkLoopDriver`（循环主体纯驱动：状态机+计划器+重试/压缩回调）、`SteerQueue` + `SendRoute`（插话队列 + 执行中发送路由，只在轮边界注入）、`WorkLoopDriverBridge` + `LoopTurnInfoMapper` + `WorkLoopStepInfoBuilder`（真实循环接入桥梁/单步信息纯构造）、`WorkLoopStateMachine`（idle/running/paused/awaiting_user/aborting）。
 - **协议层**：`LLMProtocol`（协议/端点单一事实源）、`ToolDefAdapter`（三协议工具形态）、`SSEProtocolAdapter` + `SSEAdapterFactory`（SSE 解析统一流水线，工作/聊天共用）。
 - **错误/重试**：`RetryPolicy`（指数退避+jitter+retry-after 独立封顶 60s+可重试 kind）、`RetryAfterParser`（Retry-After 头解析）、`ToolRetryPolicy`（工具级重试）、`HttpErrorClassifier`（状态码 → 分类/文案，408/425→transport、409→server）、`HttpTimeouts`（按请求体放大 connectTimeout + 传输错误人话化）、`LoopError`（显式 `retryable`/`userMessage`，纯层可单测）。
 - **插件/技能**：`ToolRegistry`（工具+技能元数据单一事实源）、`PluginManifestLoader`（manifest 解析/apply/unload）、`PluginHotLoader`（rawfile 热加载/reloadAll）、`PluginToolExecutor`（插件工具声明式实现注册）、`SkillDirectoryFormatter`（技能目录 full_index/trigger_only A/B）。
 - **可观测**：`LoopMetrics`（重试/压缩/max_tokens 计数）、`SessionLogAggregator`（协议维度 + 工具延迟 p50/p90/p99 + 跨会话聚合）、`PromptBudget`（token 预算估算）。
-- **测试**：`test/guncat-harness` 纯逻辑用例 **882 项全绿**；改 `common/` 后跑 `node setup.mjs && node test-core.mjs`，再 `node check-setup.mjs && tsc -p check/tsconfig.json`，最后 `assembleHap` 真机构建。
+- **测试**：`test/guncat-harness` 的纯逻辑用例覆盖上述模块；改 `common/` 后跑 `node setup.mjs && node test-core.mjs`，再 `node check-setup.mjs && tsc -p check/tsconfig.json`，最后 `assembleHap` 真机构建。
 
 ## 2.2 网络中断与自动重试（对齐安卓版，2026-10）
 

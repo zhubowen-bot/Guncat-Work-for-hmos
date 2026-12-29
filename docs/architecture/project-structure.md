@@ -29,7 +29,7 @@ entry/src/main/ets/
 │   ├── AskUserCard.ets             # ask_user_question 的单选/多选/补充卡片
 │   ├── PlayGuidePanel.ets          # 「玩转应用」页
 │   ├── RichTextView.ets
-│   ├── MessageInputView.ets
+│   ├── MessageInputView.ets        # 输入框：@ 工作区引用、/ 斜杠命令候选、选择填入与草稿
 │   ├── AgentDrawerView.ets
 │   ├── AboutPanel.ets
 │   ├── FlyInLaunchView.ets
@@ -37,7 +37,7 @@ entry/src/main/ets/
 │   ├── FilePreviewBar.ets
 │   └── ImageLightbox.ets
 ├── viewmodel/
-│   └── ChatViewModel.ets           # 聊天状态 + Agent Loop 驱动（工作/交互模式共用，注意是 .ets）
+│   └── ChatViewModel.ets           # 聊天状态 + Agent Loop 驱动（工作/交互共用；检查点投影、自动/手动压缩与 usage 锚点）
 ├── service/
 │   ├── ChatService.ts              # 三协议 SSE 流式（解析函数已导出供 AgentLoopService 复用）
 │   ├── AgentLoopService.ts         # Agent Loop：三协议 tool-calling 单轮请求 + 按模式的系统提示词（静态, 缓存红线）
@@ -99,6 +99,9 @@ entry/src/main/ets/
     ├── GuncatUiPrompt.ts            # 交互模式系统提示词（语法/组件选择优先级与丰富度/交互/流式顺序/示例/反例/模式职责）
     ├── GuncatUiRuntime.ts           # 交互模式运行时：$绑定状态 / Action 执行 / 状态尾标记与回传文案
     ├── GuncatUiPaint.ts             # 交互模式图表几何与数值格式化（纯逻辑，可单测）
+    ├── CompactionRetention.ts       # 压缩时选择并保留用户原话
+    ├── ContextCheckpoint.ts         # 上下文检查点、usage 锚点、前缀指纹与投影校验
+    ├── SlashCommand.ts              # 斜杠命令目录、中文展示元数据、筛选与精确调用解析
     └── GuncatUiParts.ts             # 消息体切分：Markdown 文本片段 + guncat-ui 界面程序片段
 
 entry/src/main/resources/rawfile/
@@ -154,7 +157,7 @@ ChatService (SSE)
       → DocxExporter / XlsxExporter（生成）
       → PptxBuilder / PptxImporter / PptxImage / DeckOps（PPT 写/读/编辑, 见「3.1」）
       → WorkSkillService（list_skills / load_skill, 见「3.3」）
-  → 工具结果回填 ToolCallRecord → 注入下一轮请求历史
+  → 工具结果回填 ToolCallRecord → 按检查点投影下一轮模型窗口（摘要 + 保留原话 + 后缀）
   → 每轮一条 @Observed Message（思考/工具/文本）
   → ChatPage.buildWorkTimeline → WorkTurnView
 ```
@@ -166,7 +169,7 @@ ChatService (SSE)
    - 管理对话列表、智能体选择、API 配置和输入状态。
    - 处理消息发送、流式响应、附件解析与重新生成。
    - 负责持久化存储和状态恢复。
-   - 工作模式：`executeWorkLoop` 驱动 Agent 循环（每轮一条消息、工具执行、图片注入、上下文自动压缩；循环主体默认由 `WorkLoopDriver` 驱动，见「2.1」）。
+   - 工作模式：`executeWorkLoop` 驱动 Agent 循环（每轮一条消息、工具执行、图片注入、上下文自动/手动压缩、检查点投影与 usage 锚点；循环主体默认由 `WorkLoopDriver` 驱动，见「2.1」）。
 
 2. **ChatService**
 
@@ -194,10 +197,15 @@ ChatService (SSE)
 
 6. **StorageManager**
 
-   - 封装本地持久化：对话历史存沙箱文件（`filesDir/guncat_conversations.json`，800ms 合并写，主文件 + `.bak` + `.tmp` 三段式恢复），配置/开关/朗读偏好存 Preferences，用量账本存 `filesDir/guncat_usage.json`。
+   - 封装本地持久化：对话历史与 `Conversation.context`（上下文检查点、usage 锚点）同存沙箱文件 `filesDir/guncat_conversations.json`，800ms 合并写，主文件 + `.bak` + `.tmp` 三段式恢复；附件瘦身时保留顶层 `context`。配置/开关/朗读偏好存 Preferences，用量账本存 `filesDir/guncat_usage.json`。
    - 管理对话、配置、开关和朗读偏好。
 
-7. **TextReaderService / BackgroundReaderService**
+7. **ContextCheckpoint / SlashCommand（上下文基础设施）**
+
+   - `ContextCheckpointLogic` 负责前缀指纹、边界定位、检查点投影和基于服务端 usage 的预算估算；检查点损坏或前缀被改写时，`ChatViewModel` 回退完整历史。
+   - `SlashCommandCatalog` / `SlashCommandParser` 分离 `/compact` 命令值与中文标题、说明，并处理输入匹配和选择填入；详细流程见[Agent 上下文压缩与持久化](context-compaction.md)。
+
+8. **TextReaderService / BackgroundReaderService**
 
    - 查询和管理 CoreSpeechKit 音色。
    - 管理朗读、暂停、进度跳转与语速。

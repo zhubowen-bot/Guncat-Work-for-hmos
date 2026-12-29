@@ -80,6 +80,9 @@ export class LoopMessage {
   reasoningItems: string = '';
   // 是否由会话历史(Message)重建: 只影响 Anthropic 的签名兜底(官方端点拒绝无签名历史块)
   reasoningFromHistory: boolean = false;
+  // 对应完整 UI 历史的稳定消息 ID；运行时快照/工具图片等合成消息为空。
+  // 压缩检查点据此记录已覆盖边界，后续重建时只恢复边界之后的真实消息。
+  sourceMessageId: string = '';
 
   static system(content: string): LoopMessage {
     let m: LoopMessage = new LoopMessage();
@@ -130,13 +133,31 @@ export class LoopMessage {
 
   // 由单轮结果构造 assistant 循环消息: 同时携带思考文本与签名,
   // 供 Anthropic 协议在下一轮请求中回传 thinking 块(思考模式下必传)
-  static fromTurn(turn: LoopTurnResult): LoopMessage {
+  static fromTurn(turn: LoopTurnResult, sourceMessageId: string = ''): LoopMessage {
     let m: LoopMessage = LoopMessage.assistant(turn.content, turn.toolCalls);
     m.reasoning = turn.reasoning;
     m.thinkingSignature = turn.thinkingSignature;
     m.redactedThinking = turn.redactedThinking;
     m.reasoningItems = turn.reasoningItems;
+    m.sourceMessageId = sourceMessageId;
     return m;
+  }
+
+  // Anthropic 思考签名与 Responses reasoning item 都绑定生成时的完整请求前缀。
+  // 前缀被重建、裁剪或丢弃早期消息后，只保留可展示的思考正文，不再回传旧协议状态。
+  discardBoundReasoningState(): void {
+    this.thinkingSignature = '';
+    this.redactedThinking = '';
+    this.reasoningItems = '';
+    this.reasoningFromHistory = true;
+  }
+
+  static discardBoundReasoningStates(messages: LoopMessage[]): void {
+    for (let i: number = 0; i < messages.length; i++) {
+      if (messages[i].role === 'assistant') {
+        messages[i].discardBoundReasoningState();
+      }
+    }
   }
 }
 
@@ -1010,12 +1031,16 @@ export class AgentLoopService {
 
   // 上下文压缩指令(固定文本, 不含任何时间戳等易变内容, 保证请求前缀可复用)
   private static readonly COMPACTION_INSTRUCTION: string =
-    '【上下文压缩指令】以上是本任务的完整执行历史(系统提示词与工具定义保持不变)。' +
-    '请把本条指令之前的全部执行历史压缩成一份「状态摘要」, 供后续轮次继续任务时使用:\n' +
-    '1. 必须保留: 任务目标与用户要求; 已完成/进行中/未完成的步骤及先后顺序; 关键发现与重要数据; ' +
-    '已产出或修改的文件路径; 重要决策、失败尝试与原因(避免重蹈覆辙); 待用户补充的事项。\n' +
-    '2. 应删除: 工具原始输出的冗余细节、重复内容、与后续执行无关的过程性信息。\n' +
-    '3. 用紧凑的要点列表输出, 总长不超过 1500 字; 直接输出摘要正文, 不要任何前后缀或解释, 也不要调用任何工具。';
+    '【上下文压缩指令】以上是本次待压缩的执行历史(系统提示词与工具定义保持不变)。' +
+    '请生成一份可供另一个模型无缝接手的「状态摘要」，摘要会与近期原文和系统另行保留的原始用户要求并列使用：\n' +
+    '1. 当前目标与硬约束：用户要完成什么、明确禁止什么、交付边界是什么。\n' +
+    '2. 进度：已完成、正在进行、尚未开始的步骤，保持真实先后顺序。\n' +
+    '3. 关键决策与理由：已经选定的方案、放弃的方案及原因。\n' +
+    '4. 发现与证据：重要数据、结论、失败尝试与规避方式；分别标明「已验证」「推断」或「未验证」，不要把猜测写成事实。\n' +
+    '5. 关键引用：已读取/修改/产出的文件路径、符号名、命令与定位信息；只在确有后续价值时保留。\n' +
+    '6. 下一步：继续执行时最先做什么，以及还有哪些待确认或待验证事项。\n' +
+    '规则：删除重复内容、工具原始日志噪音与不再影响决策的中间过程；从完整历史提炼近期原文之外的信息，避免大段复述；' +
+    '总长不超过 2000 字；只输出分节摘要正文，不要前言、结语、代码块围栏，也不要调用任何工具。';
 
   // 上下文压缩: 让模型把早期执行历史汇总为状态摘要。
   // 关键设计(对齐 DeepSeek Harness 的 buildSummarizationInput): 摘要请求复用真实请求的
@@ -1037,7 +1062,11 @@ export class AgentLoopService {
         let turn: LoopTurnResult = await AgentLoopService.runTurnWithRetry(
           config, input, thinkingEnabled, reasoningEffort, webSearchEnabled, callbacks, abortSignal,
           true, 2, toolOverrides);
-        return turn.content.trim();
+        let summary: string = turn.content.trim();
+        if (summary === '' && turn.toolCalls.length > 0) {
+          throw new Error('压缩模型返回了工具调用但没有文字摘要');
+        }
+        return summary;
       } catch (e) {
         let err: Error = e as Error;
         let overflow: boolean = err instanceof LoopError && (err as LoopError).isContextOverflow();
@@ -1048,6 +1077,8 @@ export class AgentLoopService {
           throw err;
         }
         history.splice(1, 1);
+        // 丢掉了早期消息，后续思考块的前缀已改变，不能继续携带旧签名或 reasoning item。
+        LoopMessage.discardBoundReasoningStates(history);
         drops++;
       }
     }

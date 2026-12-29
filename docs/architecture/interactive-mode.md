@@ -31,6 +31,10 @@ Agent Loop 模式（`work` 与 `interactive`）里**模型的文件入口是沙�
 4. **唯一草稿与旧数据合并**：只有 `messages.length === 0` 的会话是草稿。启动时 `consolidateEmptyDrafts()` 把旧版按智能体/模式留下的多条草稿合并到最新一条：`WorkFileService.mergeWorkspace()` 将各来源工作区条目搬入统一草稿，同名整体追加序号、不覆盖；合并失败的来源记录保留，下次启动继续。首次发送后消息数大于 0，模式随即固化，后续换挡不会修改历史会话。
 5. **非图片自动采用工作模式**：系统分享或“打开方式”送入尚未发送的草稿时，只要文件中有任意非图片文件，就把草稿的待定归属改为 `work`；仍是同一个会话 ID 与工作区。待定归属在重启后保留；图片和已有消息的历史会话不触发自动切换。
 
+### 1.2 输入命令：`/compact`
+
+工作模式与交互模式共用输入框的斜杠命令面板；只有输入框最前面正处在 `/…` 命令片段且当前空闲时触发，与 `@` 工作区文件引用并存。候选由 `common/SlashCommand.ts` 统一登记，当前只有 `/compact` 一项：面板只显示中文标题「压缩上下文」与中文说明，不显示英文命令标签；协议值和选择后填入输入框的文本仍是 `/compact`。点选只填入、不立即执行，用户发送后由 Agent Loop 路径按精确命令调用手动压缩；命令不写成普通用户消息，也不进入执行中的 steer 插话队列。任务执行中直接发送会提示稍后再试，输入解析或语音监听期间发送会被忽略且不提示。聊天模式不支持该命令。手动压缩成功才替换下一条模型请求使用的检查点，失败不改历史。完整约束见[Agent 上下文压缩与持久化](context-compaction.md)。
+
 ## 2. 提示词分叉
 
 ```text
@@ -159,7 +163,7 @@ ChatViewModel.executeWorkLoop(conv)
 
 维护这条边界要注意三件事：
 
-1. **三个消费点必须取同一个返回值**。工具定义是请求前缀的一部分，`ChatViewModel.runStepWithOverflowRetry()`（主循环 + 溢出重试）与上下文压缩 `compactWorkHistoryIfNeeded()` → `summarizeHistory(..., toolOverrides)` 都传 `AgentLoopService.toolDefsForMode(conv.mode, webSearchEnabled)`；其中压缩请求刻意复用上一请求的完整前缀以命中 KV 缓存，工具面一旦不一致，整段前缀的缓存全部作废。`interactiveToolDefs()` 内部做了按 (联网开关, 档位) 分档的缓存，避免热路径上每轮重复过滤；`toolDefsForMode(mode, webSearchEnabled, tier)` 的第三个参数即档位 id（工作模式忽略）。
+1. **三个消费点必须取同一个返回值**。工具定义是请求前缀的一部分，`ChatViewModel.runStepWithOverflowRetry()`（主循环 + 溢出重试）与上下文压缩 `compactWorkHistoryIfNeeded()` → `summarizeHistory(..., toolOverrides)` 都传 `AgentLoopService.toolDefsForMode(loopMode, webSearchEnabled, interactiveTier)`；其中压缩请求刻意复用上一请求的完整前缀以命中 KV 缓存，工具面一旦不一致，整段前缀的缓存全部作废。`interactiveToolDefs()` 内部做了按 (联网开关, 档位) 分档的缓存，避免热路径上每轮重复过滤；第三个参数即档位 id（工作模式忽略）。
 2. **新增工具默认不进交互模式**。白名单是**正表**：新工具想出现在交互模式，必须显式加进 `INTERACTIVE_TOOL_WHITELIST`（并同步这里的表格），否则默认只有工作模式看得到。这是有意的默认方向——交互模式的价值是快，不是能力全集。
    - **例外是能力调度档位**：`InteractiveTiers.extraTools` 允许在基础白名单之上按档追加（检索/多阶段档位的 `record_search` / `todo_write`），实现仍是"白名单 + 追加表"两处显式声明，不是放开全量。轻简档与论文转换档没有追加项。
 3. **顺序不能变**。`filterInteractive()` 保持定义原有的物理顺序（只做过滤、不重排），否则相邻轮次的请求前缀会抖动。
@@ -191,7 +195,7 @@ ChatViewModel.executeWorkLoop(conv)
 
 配套改动：`STREAMING` 里原来的"不要 6 个元素写成 20 个元素"改成"组件数量不是越少越好，8~14 个分层清晰是目标"；`ANTI_PATTERNS` 增加三条（偷懒的文字+表格组合、把结构化指标塞进正文、为丰富而重复数据）；`INTERACTIVE_DUTY` 增加"默认往丰富那一侧靠"；`REPAIR_SYSTEM`/`REPAIR_INSTRUCTION`（主回答没产出程序时的补救）也从"3~5 个元素"改为要求分层与图表。**共 17 条提示词断言**在 `test/guncat-harness/test-core.mjs` 里守住这些内容，避免以后改提示词时被无声删掉。
 
-上下文压缩（`compactWorkHistoryIfNeeded`）在重建历史时会用**同一个 `loopMode`** 重新取系统提示词，因此压缩后不会串模式。
+上下文压缩（`compactWorkHistoryIfNeeded`）在生成摘要与投影模型窗口时都会用**同一个 `loopMode`** 取系统提示词，并沿用该模式的工具面和档位，因此压缩/重启恢复后不会串模式。压缩成功后持久化的是检查点，完整界面历史仍保留在 `Conversation.messages`；后续请求由“摘要 + 保留的用户原话 + 边界后消息”投影，失效则回退完整历史，详见[Agent 上下文压缩与持久化](context-compaction.md)。
 
 ## 3. 语言：guncat-ui lang（模型看到的契约 = 我们解析的契约）
 

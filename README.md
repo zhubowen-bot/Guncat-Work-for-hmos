@@ -38,7 +38,7 @@
 
 - ⚡ **原生 shell，不是"模拟一个 shell"**：`shell` 工具的命令都是 HarmonyOS 原生 `.so`（mksh、toybox、libarchive、git、dropbear、node），由 IEC 执行核 fork 后直接跑——**没有虚拟机、没有指令翻译、不需要 JIT 权限**；管道 / 重定向 / 通配符 / `sed` / `awk` / `find` / `tar` / `git` / `ssh` 全是真的，单条命令 0.2~1.5 秒。工作目录与本会话工作区是**同一份文件系统**：`cat data/a.csv` 与 `read_file("data/a.csv")` 读的是同一份内容，不是副本。
 - 🐍 **原生 CPython 3.12，不是仿真**：解释器编成 HarmonyOS 原生 `.so`，在应用进程内直接跑（不经指令翻译，比早期的虚拟机解释执行快 2~3 个数量级）；numpy / pandas / **scipy** / matplotlib / python-docx / python-pptx / reportlab / sympy 等随包离线可用，中文开箱能画。
-- 🧠 **端侧 AgentLoop**：49 个内置工具 + 47 个技能，多轮工具循环、子代理并行派发、定时提醒 / 自主目标 / 会话事件检索、自动载入项目约定、压缩时保留用户原话——长程任务在手机上自己跑完，产物落在沙箱工作区。
+- 🧠 **端侧 AgentLoop**：49 个内置工具 + 47 个技能，多轮工具循环、子代理并行派发、定时提醒 / 自主目标 / 会话事件检索、自动载入项目约定、持久化上下文压缩与续接——长程任务在手机上自己跑完，产物落在沙箱工作区。
 - 📊 **端侧直出交付物**：PPT / Word / Excel 走随包的 Office Studio——用 `run_python` / `shell` 跑构建脚本，生成原生可编辑的设计级文档（PPT 支持原生动画、Morph 与程序化动态素材），并输出预览与自检报告；旧版 JSON 中间层仍可读回/编辑。PDF 与 Office 全部本地解析，**不消耗多模态配额**。
 - ✦ **Intelligent UI**：一句话进来，一张能拖、能点、改参数即时重算的原生界面出去——图表、表格、指标卡、选项卡、表单控件全部原生渲染。
 
@@ -60,6 +60,7 @@
 ## 能力概览
 
 - **两种当红 Agent 形态**：**交互模式**对标 GPT 的 Intelligent UI —— 一句话进来，一张能操作的界面出去，默认零工具调用、一轮直出，界面里的滑块、开关、下拉即时重算；**工作模式**是 DeepSeek Harness 的端侧移植 —— 多轮工具循环 + 沙箱工作区 + 长程交付（产物卡片附行级 diff）。
+- **上下文压缩与续接**：工作/交互模式按现有预算自动压缩，空闲时可通过中文命令面板选择并发送 `/compact` 手动整理；完整对话历史仍可回看，重启应用或发起下一任务后都能继续当前上下文。
 - **原生 shell（无虚拟机）**：`shell` 工具里的命令都是 HarmonyOS 原生 `.so`（mksh、toybox、libarchive 的 tar/unzip/zip/cpio、git、ssh/scp、node），由 IEC 执行核 fork 后直接跑，管道 / 重定向 / 通配符 / `sed` / `awk` / `find` / `tar` / `git` 全部是真的；工作目录与本会话工作区是同一份文件系统（`cat data/a.csv` 与 `read_file("data/a.csv")` 是同一份文件）。无冷启动，单条命令 0.2~1.5 秒。
 - **原生 CPython，不是仿真**：`run_python` 把 CPython 3.12 编成 HarmonyOS 原生 `.so`，在应用进程内直接跑；numpy / pandas / scipy / matplotlib / Pillow / lxml / sympy / python-docx / python-pptx / reportlab 等随包离线可用，中文开箱能画；shell 里的 `python3` 也指向同一个解释器（新进程，`PYTHONHOME` 已接好）。
 - **端侧直出 Office**：Office Studio 随包提供 `guncat_office` 设计引擎，模型写 Python 构建脚本即可生成高端 PPT / Word / Excel：自由构图与主题、原生矢量图表、封面/目录域/三线表/统计卡、KPI 看板与财务公式，附逐页预览与 QA 报告。Word 提供 7 种封面骨架与可关装饰、表格配色/正文排版参数、奇偶页眉与文字水印，以及可清除引擎署名的白标输出。PPT 还支持原生入场/强调/退场动画、Morph 平滑切换、自动播放与程序化动态 GIF；旧版 JSON 中间层工具保留用于简单草稿和兼容。详细用法见 [Office Studio 架构](docs/architecture/office-studio.md)。
@@ -207,6 +208,7 @@ HAP 约 420 MiB（未签名；签名包约 429 MiB。精确字节数随构建与
 | -------------------------------------------------------------------- | ------------------------------------------------------------- |
 | [主要功能](docs/features.md)                                             | 全部客户端功能与工程约定                                                  |
 | [工作模式架构与维护指南](docs/architecture/work-mode.md)                        | Agent Loop、49 个工具、PPT / Word 生成链路、技能系统、`run_js` 沙箱、ArkTS 落地约束 |
+| [Agent 上下文压缩与持久化](docs/architecture/context-compaction.md)       | 检查点模型、模型窗口投影、自动与手动压缩、失效回退、`/compact` 命令           |
 | [Office Studio 架构](docs/architecture/office-studio.md)                 | 随包 `guncat_office` 设计引擎、PPT 原生动画/Morph/GIF、Word/Excel 排版与预览、打包与验证 |
 | [Shell 工具：IEC 原生执行核](docs/architecture/iec-runtime.md)               | 命令 so 的 fork 执行、exec 会话 API、工作区一致性、并发与生命周期、构建链                |
 | [原生 Python 与跨域桥（历史）](docs/architecture/native-python.md)             | CPython 交叉编译、`run_python` 执行模型、`npy` 桥协议与性能数据（虚拟机方案已删除）       |

@@ -3,6 +3,15 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
+import { Message } from './gen/Message.ts';
+import { ToolCallRecord } from './gen/ToolCallRecord.ts';
+import {
+  ContextCheckpoint,
+  ContextCheckpointLogic,
+  ContextUsageAnchor,
+  ConversationContextState
+} from './gen/ContextCheckpoint.ts';
+import { SlashCommandExecutionResult } from './gen/SlashCommand.ts';
 
 const root = fileURLToPath(new URL('../../entry/src/main/ets/', import.meta.url));
 function method(source, signature) {
@@ -161,4 +170,436 @@ assert.equal(await selectedState.cleanStorageConversations(0, false, ['current',
 assert.deepEqual(selectedState.conversations.map((item) => item.id), ['current', 'running', 'other']);
 assert.deepEqual(retainedIds, ['picked'], 'detached history keeps its workspace marker');
 assert.deepEqual(closedLogs, ['picked']);
+
+const storageSource = readFileSync(root + 'data/StorageManager.ts', 'utf8')
+  .replaceAll('StorageManager', 'Subject');
+const Storage = compileClass(storageSource, [
+  'private static sanitizeConversations(',
+  'private static sanitizeMessage('
+], {});
+const persistedContext = {
+  checkpoint: {
+    version: 1,
+    id: 'cp-1',
+    trigger: 'manual',
+    summary: '状态摘要',
+    coveredThroughMessageId: 'm2',
+    coveredMessageCount: 2,
+    prefixFingerprint: 'deadbeef',
+    retained: [{ messageId: 'm1', content: '保留要求', originalChars: 4, truncated: false }],
+    createdAt: 10,
+    beforeChars: 200,
+    afterChars: 40,
+    model: 'deepseek-chat',
+    provider: 'deepseek'
+  },
+  usage: {
+    provider: 'deepseek',
+    model: 'deepseek-chat',
+    protocol: 'openai-completions',
+    promptTokens: 100,
+    promptChars: 400,
+    updatedAt: 11
+  }
+};
+const sanitizedStorage = Storage.sanitizeConversations([{
+  id: 'conv-context',
+  agentId: 'agent',
+  title: '上下文',
+  createdAt: 7,
+  mode: 'work',
+  context: persistedContext,
+  messages: [{
+    id: 'm1',
+    role: 'user',
+    content: '图片说明',
+    attachments: [{
+      name: 'photo.png',
+      parsedText: '解析文本',
+      type: 'image',
+      thumbnail: 'heavy-thumbnail',
+      dataUrl: 'heavy-data-url',
+      fileId: 'file-1',
+      fileUploadTried: true
+    }],
+    timestamp: 8
+  }]
+}]);
+assert.deepEqual(sanitizedStorage[0].context, persistedContext,
+  'attachment slimming must retain checkpoint and usage anchor');
+assert.equal(sanitizedStorage[0].messages[0].attachments[0].dataUrl, '',
+  'heavy inline media is still removed');
+assert.equal(sanitizedStorage[0].messages[0].attachments[0].thumbnail, '',
+  'heavy thumbnail is still removed');
+assert.equal(sanitizedStorage[0].messages[0].attachments[0].fileId, 'file-1',
+  'remote file reference survives slimming');
+const oldSanitized = Storage.sanitizeConversations([{
+  id: 'legacy',
+  messages: []
+}])[0];
+assert.equal('context' in oldSanitized, false,
+  'legacy conversations without context keep the old shape');
+
+class LoopMessageStub {
+  constructor(role, content, toolCalls = []) {
+    this.role = role;
+    this.content = content;
+    this.toolCalls = toolCalls;
+    this.sourceMessageId = '';
+    this.reasoning = '';
+    this.thinkingSignature = '';
+    this.redactedThinking = '';
+    this.reasoningItems = [];
+  }
+  static system(content) { return new LoopMessageStub('system', content); }
+  static user(content) { return new LoopMessageStub('user', content); }
+  static assistant(content, toolCalls = []) {
+    return new LoopMessageStub('assistant', content, toolCalls);
+  }
+  hasImage() { return false; }
+  discardBoundReasoningState() {
+    this.thinkingSignature = '';
+    this.redactedThinking = '';
+    this.reasoningItems = [];
+  }
+}
+
+class AbortSignalStub {
+  constructor() { this.aborted = false; }
+}
+
+const BuildVm = compileClass(vmSource, [
+  'private cloneToolCallsForLoop(',
+  'private markToolCallInterrupted(',
+  'private buildWorkLoopMessages('
+], {
+  ContextCheckpointLogic,
+  CompactionRetention: { PREAMBLE: '保留要求' },
+  LoopMessage: LoopMessageStub,
+  ToolCallRecord
+});
+BuildVm.prototype.modeSystemPrompt = () => 'system';
+BuildVm.prototype.pushUserImageMessages = () => {};
+BuildVm.prototype.assistantLoopContent = (message) => message.content;
+
+const makeReadOnlyFixture = () => {
+  const user = Message.ofUser('u1', '请继续', '请继续', []);
+  user.timestamp = 1;
+  const assistant = Message.ofAssistant('a1', '正在处理');
+  assistant.timestamp = 2;
+  const call = ToolCallRecord.of('call-1', 'shell', '{"command":"true"}');
+  call.result = '';
+  assistant.toolCalls = [call];
+  const checkpoint = new ContextCheckpoint();
+  checkpoint.version = 99;
+  checkpoint.summary = '旧摘要';
+  const usage = new ContextUsageAnchor();
+  usage.promptTokens = 10;
+  usage.promptChars = 100;
+  const state = new ConversationContextState();
+  state.checkpoint = checkpoint;
+  state.usage = usage;
+  return {
+    conversation: { id: 'conv-readonly', mode: 'work', messages: [user, assistant], contextState: state },
+    call,
+    checkpoint,
+    usage
+  };
+};
+
+const readOnlyFixture = makeReadOnlyFixture();
+let readOnlyPersists = 0;
+const readOnlyVm = new BuildVm();
+readOnlyVm.persistConversations = () => { readOnlyPersists++; };
+const readOnlyMessages = readOnlyVm.buildWorkLoopMessages(readOnlyFixture.conversation, true);
+const readOnlyAssistant = readOnlyMessages.find((item) => item.sourceMessageId === 'a1');
+assert.equal(readOnlyAssistant.toolCalls[0].result, '(执行被中断, 无结果)');
+assert.equal(readOnlyFixture.call.result, '', 'manual preparation must not repair source tool results');
+assert.equal(readOnlyFixture.conversation.contextState.checkpoint, readOnlyFixture.checkpoint,
+  'manual preparation must not clear an invalid checkpoint');
+assert.equal(readOnlyFixture.conversation.contextState.usage, readOnlyFixture.usage,
+  'manual preparation must not clear the usage anchor');
+assert.equal(readOnlyPersists, 0, 'manual preparation must not persist state');
+
+const mutableFixture = makeReadOnlyFixture();
+let mutablePersists = 0;
+const mutableVm = new BuildVm();
+mutableVm.persistConversations = () => { mutablePersists++; };
+mutableVm.buildWorkLoopMessages(mutableFixture.conversation, false);
+assert.equal(mutableFixture.call.result, '(执行被中断, 无结果)',
+  'normal task preparation still repairs stored interrupted tool results');
+assert.equal(mutableFixture.conversation.contextState.checkpoint, null);
+assert.equal(mutableFixture.conversation.contextState.usage, null);
+assert.equal(mutablePersists, 1, 'normal task preparation still persists checkpoint invalidation');
+
+const CoordinatorVm = compileClass(vmSource, ['async compactCurrentConversation('], {
+  AbortSignal: AbortSignalStub,
+  Constants: { MODE_WORK: 'work', MODE_INTERACTIVE: 'interactive' },
+  ContextCheckpointLogic,
+  SlashCommandExecutionResult
+});
+const newCompactVm = () => {
+  const vm = new CoordinatorVm();
+  Object.assign(vm, {
+    currentConversation: { id: 'conv-a', mode: 'work', messages: [{}], contextState: new ConversationContextState() },
+    isStreaming: false,
+    isParsing: false,
+    runningConvId: '',
+    context: {},
+    apiConfig: { apiKey: 'test' },
+    abortSignal: new AbortSignalStub(),
+    streamTimer: -1,
+    streamTarget: null
+  });
+  const started = { count: 0 };
+  const ended = { count: 0 };
+  vm.markStreamStart = () => { started.count++; vm.isStreaming = true; };
+  vm.markStreamEnd = () => { ended.count++; vm.isStreaming = false; vm.runningConvId = ''; };
+  vm.notifyUIChange = () => {};
+  vm.buildWorkLoopMessages = () => [];
+  return { vm, started, ended };
+};
+
+{
+  const { vm, ended } = newCompactVm();
+  let resolveCompaction;
+  let capturedSignal = null;
+  vm.compactWorkHistoryIfNeeded = async (...args) => {
+    capturedSignal = args[5];
+    return await new Promise((resolve) => { resolveCompaction = resolve; });
+  };
+  const pending = vm.compactCurrentConversation();
+  assert.notEqual(capturedSignal, null, 'manual compaction captures its operation signal');
+  const replacementSignal = new AbortSignalStub();
+  const replacementTarget = {};
+  vm.abortSignal = replacementSignal;
+  vm.runningConvId = 'conv-new';
+  vm.isStreaming = true;
+  vm.streamTimer = 77;
+  vm.streamTarget = replacementTarget;
+  capturedSignal.aborted = true;
+  resolveCompaction({ persisted: true, beforeChars: 10, afterChars: 5, error: '' });
+  await pending;
+  assert.equal(vm.abortSignal, replacementSignal);
+  assert.equal(vm.runningConvId, 'conv-new', 'old compaction must not clear replacement ownership');
+  assert.equal(vm.isStreaming, true, 'old compaction must not end the replacement stream');
+  assert.equal(vm.streamTimer, 77, 'old compaction must not clear replacement timer');
+  assert.equal(vm.streamTarget, replacementTarget);
+  assert.equal(ended.count, 0, 'old compaction must not call markStreamEnd after losing ownership');
+}
+
+{
+  const { vm, ended } = newCompactVm();
+  vm.compactWorkHistoryIfNeeded = async () => ({ persisted: true, beforeChars: 10, afterChars: 5, error: '' });
+  await vm.compactCurrentConversation();
+  assert.equal(ended.count, 1, 'owning compaction still performs normal runtime cleanup');
+  assert.equal(vm.isStreaming, false);
+  assert.equal(vm.runningConvId, '');
+}
+
+class OutcomeStub {
+  constructor() {
+    this.compacted = false;
+    this.persisted = false;
+    this.error = '';
+    this.beforeChars = 0;
+    this.afterChars = 0;
+  }
+}
+class RepairSnapshotStub {
+  constructor() {
+    this.messageIndex = 0;
+    this.callIndex = 0;
+    this.result = '';
+    this.isError = false;
+    this.cancelled = false;
+    this.durationMs = 0;
+  }
+}
+const agentLoopStub = { summarizeHistory: null, toolDefsForMode: () => [] };
+const sessionLogStub = { entries: [], append: (...args) => { sessionLogStub.entries.push(args); } };
+const CompactVm = compileClass(vmSource, [
+  'private markToolCallInterrupted(',
+  'private repairInterruptedToolCalls(',
+  'private restoreInterruptedToolCalls(',
+  'private async compactWorkHistoryIfNeeded('
+], {
+  AbortSignal: AbortSignalStub,
+  Constants: {
+    WORK_COMPACT_KEEP_MESSAGES: 12,
+    WORK_SUMMARY_MAX_CHARS: 50000,
+    WORK_COMPACT_RETAIN_USER_MAX_CHARS: 16000,
+    WORK_COMPACT_RETAIN_PER_MESSAGE_CHARS: 6000,
+    WORK_CONTEXT_WINDOW_TOKENS: 1000000,
+    WORK_COMPACT_TOKEN_RATIO: 0.85,
+    WORK_CONTEXT_MAX_CHARS: 2000000
+  },
+  ContextCheckpointLogic,
+  CompactionRetention: { PREAMBLE: '保留要求', select: () => [] },
+  LoopMessage: LoopMessageStub,
+  AgentLoopService: agentLoopStub,
+  SessionLogService: sessionLogStub,
+  generateMessageId: () => 'cp-test',
+  WorkCompactionOutcome: OutcomeStub,
+  ToolCallRepairSnapshot: RepairSnapshotStub,
+  loopMsgChars: (items) => items.reduce((sum, item) => sum + item.content.length, 0),
+  msgChars: (item) => item.content.length,
+  pruneOldToolResults: () => false
+});
+CompactVm.prototype.modeSystemPrompt = () => 'system';
+CompactVm.prototype.dropThinkingSignatures = () => {};
+CompactVm.prototype.workHistoryOverBudget = () => true;
+CompactVm.prototype.estimateWorkTokens = () => 0;
+CompactVm.prototype.clearWorkUsageAnchor = () => {};
+
+const makeCompactionFixture = () => {
+  const user = Message.ofUser('u1', '请整理', '请整理', []);
+  user.timestamp = 1;
+  const assistant = Message.ofAssistant('a1', '已完成');
+  assistant.timestamp = 2;
+  const state = new ConversationContextState();
+  const usage = new ContextUsageAnchor();
+  usage.provider = 'p';
+  usage.model = 'm';
+  usage.promptTokens = 20;
+  usage.promptChars = 200;
+  state.usage = usage;
+  const conv = { id: 'conv-compact', mode: 'work', messages: [user, assistant], contextState: state };
+  const system = LoopMessageStub.system('system');
+  const userLoop = LoopMessageStub.user('请整理');
+  userLoop.sourceMessageId = 'u1';
+  const assistantLoop = LoopMessageStub.assistant('已完成', []);
+  assistantLoop.sourceMessageId = 'a1';
+  return { conv, state, usage, messages: [system, userLoop, assistantLoop] };
+};
+
+{
+  const fixture = makeCompactionFixture();
+  const vm = new CompactVm();
+  const oldSignal = new AbortSignalStub();
+  const newSignal = new AbortSignalStub();
+  Object.assign(vm, {
+    apiConfig: { model: 'm', provider: 'p' },
+    loopThinkingEnabled: false,
+    loopEffortForRequest: '',
+    webSearchEnabled: false,
+    interactiveTier: '',
+    abortSignal: oldSignal,
+    runningConvId: fixture.conv.id,
+    lastWorkPromptTokens: 0,
+    lastWorkPromptChars: 0
+  });
+  let resolveSummary;
+  let summarySignal = null;
+  agentLoopStub.summarizeHistory = async (...args) => {
+    summarySignal = args[5];
+    return await new Promise((resolve) => { resolveSummary = resolve; });
+  };
+  const pending = vm.compactWorkHistoryIfNeeded(
+    fixture.messages, true, 'work', fixture.conv, true, oldSignal);
+  assert.equal(summarySignal, oldSignal, 'summary request must use the captured operation signal');
+  oldSignal.aborted = true;
+  vm.abortSignal = newSignal;
+  vm.runningConvId = 'conv-new';
+  resolveSummary('取消后的部分摘要');
+  const outcome = await pending;
+  assert.equal(outcome.persisted, false);
+  assert.equal(fixture.state.usage, fixture.usage, 'cancelled summary must preserve usage anchor');
+  assert.equal(fixture.state.checkpoint, null, 'cancelled summary must not install a checkpoint');
+  assert.match(outcome.error, /取消/);
+}
+
+{
+  const fixture = makeCompactionFixture();
+  const vm = new CompactVm();
+  const signal = new AbortSignalStub();
+  Object.assign(vm, {
+    apiConfig: { model: 'm', provider: 'p' },
+    loopThinkingEnabled: false,
+    loopEffortForRequest: '',
+    webSearchEnabled: false,
+    interactiveTier: '',
+    abortSignal: signal,
+    runningConvId: fixture.conv.id,
+    lastWorkPromptTokens: 123,
+    lastWorkPromptChars: 456
+  });
+  agentLoopStub.summarizeHistory = async () => '有效摘要';
+  let persistCalls = 0;
+  let flushCalls = 0;
+  vm.persistConversations = async () => { persistCalls++; return true; };
+  vm.flushConversations = async () => {
+    flushCalls++;
+    return flushCalls !== 1;
+  };
+  const outcome = await vm.compactWorkHistoryIfNeeded(
+    fixture.messages, true, 'work', fixture.conv, true, signal);
+  assert.equal(outcome.persisted, false, 'unconfirmed write must not mark compaction persisted');
+  assert.match(outcome.error, /无法保存/);
+  assert.equal(fixture.state.checkpoint, null, 'failed write must roll back new checkpoint');
+  assert.equal(fixture.state.usage, fixture.usage, 'failed write must restore usage anchor');
+  assert.equal(vm.lastWorkPromptTokens, 123);
+  assert.equal(vm.lastWorkPromptChars, 456);
+  assert.equal(persistCalls, 2);
+  assert.equal(flushCalls, 2, 'rollback attempts to write the restored state');
+}
+
+const quietConsole = { error: () => {}, log: () => {} };
+const PendingStore = compileClass(storageSource, ['private static writePending('], { console: quietConsole });
+Object.assign(PendingStore, {
+  writeInFlight: false,
+  writeAgain: false,
+  pendingContext: {},
+  pendingConversations: [{}]
+});
+PendingStore.writeStore = () => false;
+assert.equal(PendingStore.writePending(), false, 'writePending propagates write failure');
+PendingStore.pendingContext = {};
+PendingStore.pendingConversations = [{}];
+PendingStore.writeStore = () => true;
+assert.equal(PendingStore.writePending(), true, 'writePending returns confirmed success');
+PendingStore.writeInFlight = true;
+PendingStore.writeAgain = false;
+assert.equal(PendingStore.writePending(), false, 'in-flight write is not falsely confirmed');
+PendingStore.writeInFlight = false;
+PendingStore.writeAgain = false;
+
+const Store = compileClass(storageSource, ['private static writeStore('], {
+  console: quietConsole,
+  fileIo: {
+    OpenMode: { READ_WRITE: 1, CREATE: 2, TRUNC: 4 },
+    openSync: () => ({ fd: 1 }),
+    closeSync: () => {}
+  }
+});
+Store.conversationsFilePath = () => '/tmp/conversations.json';
+Store.hasHeavyAttachments = () => false;
+Store.writeTextToFd = () => true;
+Store.sanitizeConversations = (items) => items;
+Store.capReasoning = () => {};
+Store.commitTempFile = () => false;
+assert.equal(Store.writeStore({}, [{ toJson: () => ({ id: 'c1' }) }]), false,
+  'writeStore reports failed commit');
+Store.commitTempFile = () => true;
+assert.equal(Store.writeStore({}, [{ toJson: () => ({ id: 'c1' }) }]), true,
+  'writeStore reports committed write');
+Store.writeConversationsFile = () => false;
+assert.equal(Store.writeStore({}, []), false, 'empty store also propagates failure');
+Store.writeConversationsFile = () => true;
+assert.equal(Store.writeStore({}, []), true, 'empty store reports confirmed success');
+
+const FlushStore = compileClass(storageSource, ['static async flushConversations('], { console: quietConsole });
+Object.assign(FlushStore, {
+  saveTimer: -1,
+  pendingContext: {},
+  latestContext: {},
+  pendingConversations: [],
+  latestConversations: []
+});
+FlushStore.writePending = () => false;
+assert.equal(await FlushStore.flushConversations({}), false,
+  'StorageManager.flushConversations propagates failure');
+FlushStore.writePending = () => true;
+assert.equal(await FlushStore.flushConversations({}), true,
+  'StorageManager.flushConversations propagates confirmed success');
 console.log('storage review regression passed');

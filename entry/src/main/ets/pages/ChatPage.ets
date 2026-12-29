@@ -19,6 +19,7 @@ import { Constants } from '../common/Constants';
 import { GuncatUiEvent } from '../common/GuncatUiRuntime';
 import { GuncatUiParts } from '../common/GuncatUiParts';
 import { SendRoute } from '../common/SteerQueue';
+import { SlashCommandCatalog, SlashCommandExecutionResult } from '../common/SlashCommand';
 import { Message } from '../model/Message';
 import { ToolCallRecord } from '../model/ToolCallRecord';
 import { Agent } from '../model/Agent';
@@ -66,6 +67,8 @@ struct ChatPage {
   @StorageLink('appForeground') @Watch('onAppForegroundChanged')
   private appForeground: boolean = true;
   @State private inputText: string = '';
+  // 手动压缩借用流式忙碌态时, 不再把输入当成普通任务的插话送入队列。
+  @State private compactCommandRunning: boolean = false;
   @State private drawerOpen: boolean = false;
   @State private playGuideOpen: boolean = false;
   // ===== 桌面宽屏三栏布局(对齐 dsh AppFrame): 侧栏 | 会话 | 详情 =====
@@ -805,12 +808,14 @@ struct ChatPage {
               isStreaming: this.vm.streamingHere,
               isParsing: this.vm.isParsing,
               isListening: this.isListening,
-              allowSteer: this.vm.agentLoopMode,
+              allowSteer: this.vm.agentLoopMode && !this.compactCommandRunning,
+              allowSlashCommands: this.vm.agentLoopMode && !this.vm.isStreaming &&
+                !this.vm.isParsing && !this.isListening && !this.compactCommandRunning,
               getMentionPaths: (): string[] => this.mentionCandidatePaths(),
               // 聊天模式的输入框也要保持一行: 占位文案不带省略号, 避免被挤成两行
               placeholder: this.vm.agentLoopMode ? this.vm.loopInputPlaceholder : '输入消息',
-              onSend: (text: string) => {
-                this.handleSend(text);
+              onSend: (text: string): Promise<boolean> => {
+                return this.handleSend(text);
               },
               onStop: () => {
                 this.handleStop();
@@ -2018,33 +2023,66 @@ struct ChatPage {
     return out;
   }
 
-  private handleSend(text: string): void {
+  private async handleSend(text: string): Promise<boolean> {
+    // 斜杠命令只在工作/交互模式成立, 不走普通消息、插话或发送路由。
+    if (this.vm.agentLoopMode && SlashCommandCatalog.isCompactCommand(text)) {
+      return await this.handleCompactCommand();
+    }
     // 执行中点击发送必须先落到"插话"上, 不能在这里被 isStreaming 直接吞掉:
     // 之前这里无条件 `if (isStreaming) return`, 而输入框在确认"已发送"后就把文本清空了,
     // 于是插话按钮点下去的实际效果是"字消失、任务无感"。
     // 路由判定收敛在 SendRoute(纯逻辑, 有断言守着): 空闲→发送; 执行中+Agent Loop→插话; 执行中+聊天→提示等待。
     let route: string = SendRoute.decide(text, this.vm.streamingHere, this.vm.agentLoopMode);
     if (route === SendRoute.IGNORE) {
-      return;
+      return false;
     }
     if (route === SendRoute.WAIT) {
       this.showToast('AI 正在回复中，请稍候');
-      return;
+      return false;
     }
     if (this.vm.apiConfig.apiKey === '') {
       this.showToast('请先配置 API Key');
       this.openSettings();
-      return;
+      return false;
     }
     if (this.vm.currentAgent === null) {
       this.showToast('请先选择一个智能体');
-      return;
+      return false;
     }
     // 注意: inputText 的清空由 MessageInputView 内部 onClick 在确认真正发送后才执行;
     // 插话(route=STEER)同样走 sendMessage, 由 VM 入队并在安全插话点注入(不打断任务)。
     this.vm.sendMessage(text);
     this.refreshTick++;
     this.scrollToBottomDelayed();
+    return true;
+  }
+
+  private async handleCompactCommand(): Promise<boolean> {
+    if (this.compactCommandRunning) {
+      this.showToast('正在压缩上下文，请稍候');
+      return false;
+    }
+    if (this.vm.isStreaming || this.vm.isParsing) {
+      this.showToast('当前任务尚未结束，请稍后再压缩上下文');
+      return false;
+    }
+    this.compactCommandRunning = true;
+    try {
+      let result: SlashCommandExecutionResult = await this.vm.compactCurrentConversation();
+      if (result.message !== '') {
+        this.showToast(result.message);
+      }
+      if (result.ok) {
+        this.refreshTick++;
+        this.scrollToBottomDelayed();
+      }
+      return result.ok;
+    } catch (e) {
+      this.showToast('上下文压缩失败: ' + (e as Error).message);
+      return false;
+    } finally {
+      this.compactCommandRunning = false;
+    }
   }
 
   @Builder

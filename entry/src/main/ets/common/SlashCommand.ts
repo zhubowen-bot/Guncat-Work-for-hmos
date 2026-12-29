@@ -1,0 +1,116 @@
+// 输入框斜杠命令的单一事实源：命令名保持英文，展示标题与说明统一中文。
+export class SlashCommandDefinition {
+  name: string = '';
+  title: string = '';
+  description: string = '';
+}
+
+export class SlashCommandQuery {
+  start: number = 0;
+  caret: number = 0;
+  query: string = '';
+}
+
+export class SlashCommandExecutionResult {
+  ok: boolean = false;
+  message: string = '';
+}
+
+export class SlashCommandCatalog {
+  static readonly COMPACT_NAME: string = '/compact';
+
+  static all(): SlashCommandDefinition[] {
+    let compact: SlashCommandDefinition = new SlashCommandDefinition();
+    compact.name = SlashCommandCatalog.COMPACT_NAME;
+    compact.title = '压缩上下文';
+    compact.description = '把当前会话整理成状态摘要，为后续任务腾出模型上下文。';
+    return [compact];
+  }
+
+  static rank(query: string, limit: number): SlashCommandDefinition[] {
+    if (limit <= 0) {
+      return [];
+    }
+    let q: string = query.trim().toLowerCase();
+    let commands: SlashCommandDefinition[] = SlashCommandCatalog.all();
+    if (q === '') {
+      return commands.slice(0, limit);
+    }
+    let exact: SlashCommandDefinition[] = [];
+    let prefix: SlashCommandDefinition[] = [];
+    let textMatch: SlashCommandDefinition[] = [];
+    for (let i: number = 0; i < commands.length; i++) {
+      let command: SlashCommandDefinition = commands[i];
+      let lowerName: string = command.name.toLowerCase();
+      let lowerTitle: string = command.title.toLowerCase();
+      let lowerDescription: string = command.description.toLowerCase();
+      if (lowerName === q || lowerName === '/' + q) {
+        exact.push(command);
+      } else if (lowerName.indexOf('/' + q) === 0 ||
+        lowerName.indexOf(q) === 0) {
+        prefix.push(command);
+      } else if (lowerTitle.indexOf(q) >= 0 || lowerDescription.indexOf(q) >= 0) {
+        textMatch.push(command);
+      }
+    }
+    let out: SlashCommandDefinition[] = [];
+    SlashCommandCatalog.appendLimited(out, exact, limit);
+    SlashCommandCatalog.appendLimited(out, prefix, limit);
+    SlashCommandCatalog.appendLimited(out, textMatch, limit);
+    return out;
+  }
+
+  // 当前只接受无参数命令；后续带参命令仍可沿用同一注册与解析入口。
+  static resolveInvocation(text: string): SlashCommandDefinition | null {
+    let value: string = text.trim();
+    let commands: SlashCommandDefinition[] = SlashCommandCatalog.all();
+    for (let i: number = 0; i < commands.length; i++) {
+      if (value === commands[i].name) {
+        return commands[i];
+      }
+    }
+    return null;
+  }
+
+  static isCompactCommand(text: string): boolean {
+    let command: SlashCommandDefinition | null = SlashCommandCatalog.resolveInvocation(text);
+    return command !== null && command.name === SlashCommandCatalog.COMPACT_NAME;
+  }
+
+  private static appendLimited(out: SlashCommandDefinition[],
+    values: SlashCommandDefinition[], limit: number): void {
+    for (let i: number = 0; i < values.length && out.length < limit; i++) {
+      if (out.indexOf(values[i]) < 0) {
+        out.push(values[i]);
+      }
+    }
+  }
+}
+
+export class SlashCommandParser {
+  // 与 @ 一致，只识别输入末尾仍在输入的命令；命令必须以 / 开头，出现空白即结束。
+  static detectAtEnd(text: string): SlashCommandQuery | null {
+    if (text === '' || text.charAt(0) !== '/') {
+      return null;
+    }
+    for (let i: number = 1; i < text.length; i++) {
+      let ch: string = text.charAt(i);
+      if (ch === ' ' || ch === '\n' || ch === '\r' || ch === '\t') {
+        return null;
+      }
+    }
+    let result: SlashCommandQuery = new SlashCommandQuery();
+    result.start = 0;
+    result.caret = text.length;
+    result.query = text.substring(1);
+    return result;
+  }
+
+  static applyPick(text: string, query: SlashCommandQuery,
+    command: SlashCommandDefinition): string {
+    if (query.start < 0 || query.start > text.length) {
+      return command.name;
+    }
+    return text.substring(0, query.start) + command.name;
+  }
+}

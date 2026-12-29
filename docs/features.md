@@ -26,7 +26,7 @@
   - Anthropic Messages：`thinking.type = enabled / disabled`，开启时另发 `output_config.effort = high`
   - OpenAI Responses：`reasoning.effort = high / none`（`none` 表示关闭思考）
 - 按钮状态优先于额外请求参数，避免界面状态与实际请求不一致。
-- **跨轮次思考记忆（7.1）**：三种协议都按各自规范回传历史思考——Completions 回传 `reasoning_content`（带 `tool_calls` 也回传）、Anthropic 回传 `thinking` 块与 `signature` / `redacted_thinking`、Responses 回传 reasoning output item。历史被修剪 / 压缩后失效的 Anthropic 签名会先清掉，避免 `Invalid signature` 400。
+- **跨轮次思考记忆（7.1）**：三种协议都按各自规范回传历史思考——Completions 回传 `reasoning_content`（带 `tool_calls` 也回传）、Anthropic 回传 `thinking` 块与 `signature` / `redacted_thinking`、Responses 回传 reasoning output item。历史被重建、修剪或压缩而改变前缀后会先清掉旧签名与 reasoning item，保留思考正文，避免 `Invalid signature` 或 reasoning item 校验失败。
 - OpenAI Completions / Anthropic Messages 也会按各自格式发送联网搜索工具（是否生效取决于服务商支持）。
 - 深度思考和联网搜索状态会持久化保存；新建或打开空对话时按智能体名称重置深度思考默认值：效率模式默认关闭、轻简模式默认关闭、专家模式默认开启。启动只打开已有的统一草稿，不会额外创建空草稿。
 
@@ -131,6 +131,13 @@
 - 设置修改自动防抖保存；对话存档采用「主文件 + `.bak` + `.tmp`」三段式，主文件损坏时自动回退；用量账本单独保存在 `filesDir/guncat_usage.json`。
 - 支持新建、切换和删除对话。
 - 跟随系统切换深色/浅色主题，并同步状态栏、导航栏和 Markdown 样式。
+
+## 上下文压缩与恢复
+
+- **自动压缩**：仅工作模式与交互模式运行 Agent Loop；上下文接近现有预算时，先修剪早期过长的工具结果，仍超预算再生成状态摘要，并保留最近消息与用户原始要求。模型直接报上下文超限时也会先压缩再重试。自动门槛保持现有 1M × 0.85 与 2M 字符，不按模型名称分档。
+- **持久化检查点**：压缩成功后会生成检查点并随会话保存。下一次模型请求、应用重启或同一会话发起下一任务时，模型窗口由状态摘要、保留的用户原话与检查点之后的消息组成；完整对话记录、工具步骤、工作区文件与会话事件日志不会被压缩删除。检查点损坏或已覆盖的前缀被改写时，安全回退完整历史；模型或服务商切换后，旧的 usage 校准锚点停止参与预算。
+- **`/compact` 手动压缩**：在工作模式或交互模式、且应用没有任务正在运行时，于输入框最前面输入 `/`，会弹出与 `@` 文件引用共存的命令面板；候选只显示中文标题「压缩上下文」和中文说明，不显示英文命令标签，选择后只把命令 `/compact` 填入输入框，由用户再次发送才执行。命令不会成为普通用户消息，也不会进入插话队列；任务执行中直接发送会提示稍后再试，输入解析或语音监听期间发送会被忽略且不提示，均不会提交压缩。手动压缩失败时只提示失败，不裁剪历史或覆盖已有检查点。
+- **边界与维护说明**：聊天模式不使用上述检查点与命令。详细数据模型、投影与失效规则见[Agent 上下文压缩与持久化](architecture/context-compaction.md)。
 
 ## 设置与用量（7.2）
 
