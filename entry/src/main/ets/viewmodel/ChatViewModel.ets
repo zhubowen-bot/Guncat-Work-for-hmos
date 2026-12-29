@@ -105,6 +105,15 @@ class WorkCompactionOutcome {
   afterChars: number = 0;
 }
 
+class ToolCallRepairSnapshot {
+  messageIndex: number = 0;
+  callIndex: number = 0;
+  result: string = '';
+  isError: boolean = false;
+  cancelled: boolean = false;
+  durationMs: number = 0;
+}
+
 // 「等待发送区 → 沙箱工作区」的一次同步结果。
 // savedNames 是本次对应到工作区的文件名(含此前已同步过的); failedIds 是没能落盘的 FileItem id,
 // 调用方据此决定"哪些还留在附件区", 避免写失败的文件被静默清掉(系统分享场景会丢用户的文件)。
@@ -2777,15 +2786,16 @@ export class ChatViewModel {
       return result;
     }
 
-    this.abortSignal = new AbortSignal();
+    let operationSignal: AbortSignal = new AbortSignal();
+    this.abortSignal = operationSignal;
     this.runningConvId = conv.id;
     this.streamTarget = null;
     this.streamTimer = -1;
     this.markStreamStart();
     try {
-      let messages: LoopMessage[] = this.buildWorkLoopMessages(conv);
+      let messages: LoopMessage[] = this.buildWorkLoopMessages(conv, true);
       let outcome: WorkCompactionOutcome =
-        await this.compactWorkHistoryIfNeeded(messages, true, conv.mode, conv, true);
+        await this.compactWorkHistoryIfNeeded(messages, true, conv.mode, conv, true, operationSignal);
       if (!outcome.persisted) {
         result.message = outcome.error !== '' ? outcome.error : '上下文压缩失败，历史保持不变';
         return result;
@@ -2802,13 +2812,16 @@ export class ChatViewModel {
       result.message = '上下文压缩失败，历史保持不变：' + detail;
       return result;
     } finally {
-      if (this.streamTimer !== -1) {
-        clearTimeout(this.streamTimer);
-        this.streamTimer = -1;
+      // 停止后用户可立即开始新任务；旧压缩只能清理自己仍在持有的运行态。
+      if (this.abortSignal === operationSignal) {
+        if (this.streamTimer !== -1) {
+          clearTimeout(this.streamTimer);
+          this.streamTimer = -1;
+        }
+        this.streamTarget = null;
+        this.markStreamEnd();
+        this.notifyUIChange();
       }
-      this.streamTarget = null;
-      this.markStreamEnd();
-      this.notifyUIChange();
     }
   }
 
@@ -3073,14 +3086,69 @@ export class ChatViewModel {
     return out;
   }
 
+  private markToolCallInterrupted(call: ToolCallRecord): void {
+    call.result = '(执行被中断, 无结果)';
+    call.isError = true;
+    call.cancelled = true;
+    if (call.durationMs < 0) {
+      call.durationMs = 0;
+    }
+  }
+
+  private repairInterruptedToolCalls(conv: Conversation,
+    start: number): ToolCallRepairSnapshot[] {
+    let snapshots: ToolCallRepairSnapshot[] = [];
+    for (let i: number = start; i < conv.messages.length; i++) {
+      let msg: Message = conv.messages[i];
+      if (msg.role !== 'assistant') {
+        continue;
+      }
+      for (let c: number = 0; c < msg.toolCalls.length; c++) {
+        let call: ToolCallRecord = msg.toolCalls[c];
+        if (call.result !== '') {
+          continue;
+        }
+        let snapshot: ToolCallRepairSnapshot = new ToolCallRepairSnapshot();
+        snapshot.messageIndex = i;
+        snapshot.callIndex = c;
+        snapshot.result = call.result;
+        snapshot.isError = call.isError;
+        snapshot.cancelled = call.cancelled;
+        snapshot.durationMs = call.durationMs;
+        snapshots.push(snapshot);
+        this.markToolCallInterrupted(call);
+      }
+    }
+    return snapshots;
+  }
+
+  private restoreInterruptedToolCalls(conv: Conversation,
+    snapshots: ToolCallRepairSnapshot[]): void {
+    for (let i: number = 0; i < snapshots.length; i++) {
+      let snapshot: ToolCallRepairSnapshot = snapshots[i];
+      if (snapshot.messageIndex < 0 || snapshot.messageIndex >= conv.messages.length) {
+        continue;
+      }
+      let calls: ToolCallRecord[] = conv.messages[snapshot.messageIndex].toolCalls;
+      if (snapshot.callIndex < 0 || snapshot.callIndex >= calls.length) {
+        continue;
+      }
+      let call: ToolCallRecord = calls[snapshot.callIndex];
+      call.result = snapshot.result;
+      call.isError = snapshot.isError;
+      call.cancelled = snapshot.cancelled;
+      call.durationMs = snapshot.durationMs;
+    }
+  }
+
   // 从完整 UI 历史构造模型窗口：若最新检查点仍与覆盖前缀匹配，只恢复
   // 「摘要 + 原始用户要求 + 边界之后的消息」；否则安全回退完整历史。
-  private buildWorkLoopMessages(conv: Conversation): LoopMessage[] {
+  private buildWorkLoopMessages(conv: Conversation, readOnly: boolean = false): LoopMessage[] {
     let messages: LoopMessage[] = [];
     messages.push(LoopMessage.system(this.modeSystemPrompt(conv.mode)));
     let projection: ContextProjection =
       ContextCheckpointLogic.project(conv.messages, conv.contextState);
-    if (conv.contextState.checkpoint !== null && !projection.checkpointUsed) {
+    if (!readOnly && conv.contextState.checkpoint !== null && !projection.checkpointUsed) {
       // 历史被编辑/重生成或检查点损坏：丢弃不可信窗口，避免摘要引用不存在的旧状态。
       conv.contextState.checkpoint = null;
       conv.contextState.usage = null;
@@ -3132,19 +3200,9 @@ export class ChatViewModel {
         let calls: ToolCallRecord[] = this.cloneToolCallsForLoop(sourceCalls);
         for (let c: number = 0; c < calls.length; c++) {
           if (calls[c].result === '') {
-            calls[c].result = '(执行被中断, 无结果)';
-            calls[c].isError = true;
-            calls[c].cancelled = true;
-            if (calls[c].durationMs < 0) {
-              calls[c].durationMs = 0;
-            }
-            if (c < sourceCalls.length) {
-              sourceCalls[c].result = calls[c].result;
-              sourceCalls[c].isError = true;
-              sourceCalls[c].cancelled = true;
-              if (sourceCalls[c].durationMs < 0) {
-                sourceCalls[c].durationMs = 0;
-              }
+            this.markToolCallInterrupted(calls[c]);
+            if (!readOnly && c < sourceCalls.length) {
+              this.markToolCallInterrupted(sourceCalls[c]);
             }
           }
         }
@@ -4357,8 +4415,11 @@ if (this.abortSignal.aborted) {
   // 3) 模型摘要成功后先写检查点并落盘，再把 live history 换成「摘要 + 原始要求 + 尾部」；
   // 4) 自动路径失败仍保留有限兜底裁剪；手动 /compact 失败时绝不裁剪或覆盖历史。
   private async compactWorkHistoryIfNeeded(messages: LoopMessage[], force: boolean,
-    loopMode: string, conv: Conversation, manual: boolean = false): Promise<WorkCompactionOutcome> {
+    loopMode: string, conv: Conversation, manual: boolean = false,
+    operationSignal?: AbortSignal | null): Promise<WorkCompactionOutcome> {
     let outcome: WorkCompactionOutcome = new WorkCompactionOutcome();
+    let signal: AbortSignal = operationSignal !== undefined && operationSignal !== null ?
+      operationSignal : this.abortSignal;
     outcome.beforeChars = loopMsgChars(messages);
     if (manual && messages.length <= 1) {
       outcome.error = '当前会话还没有可压缩的上下文';
@@ -4407,14 +4468,16 @@ if (this.abortSignal.aborted) {
         let summaryInput: LoopMessage[] = manual ? messages : messages.slice(0, oldEnd);
         summary = await AgentLoopService.summarizeHistory(
           this.apiConfig, summaryInput, this.loopThinkingEnabled, this.loopEffortForRequest,
-          this.webSearchEnabled, this.abortSignal,
+          this.webSearchEnabled, signal,
           AgentLoopService.toolDefsForMode(loopMode, this.webSearchEnabled, this.interactiveTier));
       } catch (e) {
         let err: Error = e as Error;
         errorMessage = err.message !== undefined && err.message !== '' ?
           err.message : '模型未返回可用摘要';
       }
-      if (!this.abortSignal.aborted && summary.trim() !== '') {
+      let ownsOperation: boolean = !signal.aborted && this.abortSignal === signal &&
+        this.runningConvId === conv.id;
+      if (ownsOperation && summary.trim() !== '') {
         if (summary.length > Constants.WORK_SUMMARY_MAX_CHARS) {
           summary = summary.substring(0, Constants.WORK_SUMMARY_MAX_CHARS) + '…';
         }
@@ -4462,10 +4525,25 @@ if (this.abortSignal.aborted) {
         let afterChars: number = loopMsgChars(rebuilt);
         let trigger: string = manual ? ContextCheckpointLogic.TRIGGER_MANUAL :
           (force ? ContextCheckpointLogic.TRIGGER_OVERFLOW : ContextCheckpointLogic.TRIGGER_AUTO);
+        let previousCheckpoint: ContextCheckpoint | null = conv.contextState.checkpoint;
+        let previousUsage: ContextUsageAnchor | null = conv.contextState.usage;
+        let previousPromptTokens: number = this.lastWorkPromptTokens;
+        let previousPromptChars: number = this.lastWorkPromptChars;
+        let repairSnapshots: ToolCallRepairSnapshot[] = [];
+        if (manual) {
+          let repairProjection: ContextProjection =
+            ContextCheckpointLogic.project(conv.messages, conv.contextState);
+          let repairStart: number = repairProjection.checkpointUsed ?
+            repairProjection.suffixStartIndex : 0;
+          repairSnapshots = this.repairInterruptedToolCalls(conv, repairStart);
+        }
         let checkpoint: ContextCheckpoint | null = ContextCheckpointLogic.createCheckpoint(
           generateMessageId(), trigger, summary, retained, conv.messages, boundaryId,
           outcome.beforeChars, afterChars, this.apiConfig.model, this.apiConfig.provider);
         if (checkpoint === null) {
+          if (manual) {
+            this.restoreInterruptedToolCalls(conv, repairSnapshots);
+          }
           errorMessage = '未能为当前历史建立有效边界';
         } else {
           fallbackTrimStart = rebuilt.length - kept.length;
@@ -4475,36 +4553,54 @@ if (this.abortSignal.aborted) {
           }
           this.dropThinkingSignatures(messages);
           outcome.compacted = true;
-          outcome.persisted = true;
           outcome.afterChars = afterChars;
           conv.contextState.checkpoint = checkpoint;
           conv.contextState.usage = null;
           this.lastWorkPromptTokens = 0;
           this.lastWorkPromptChars = 0;
-          if (this.context !== null) {
-            SessionLogService.append(this.context, conv.id, 'context_compaction', {
-              'status': 'succeeded',
-              'checkpointId': checkpoint.id,
-              'trigger': checkpoint.trigger,
-              'coveredThroughMessageId': checkpoint.coveredThroughMessageId,
-              'coveredMessageCount': checkpoint.coveredMessageCount,
-              'retainedUserRequirements': retained.length,
-              'summaryChars': summary.length,
-              'beforeChars': checkpoint.beforeChars,
-              'afterChars': checkpoint.afterChars,
-              'model': checkpoint.model
-            });
-          }
           // 检查点必须与完整 UI 历史一起写入同一份会话存档后再继续，
           // 否则进程中断时“摘要已替换 live history、检查点却未落盘”会造成窗口反复重建。
-          this.persistConversations();
-          await this.flushConversations();
+          let queued: boolean = await this.persistConversations();
+          let persisted: boolean = await this.flushConversations();
+          if (!queued) {
+            persisted = false;
+          }
+          if (persisted) {
+            outcome.persisted = true;
+            if (this.context !== null) {
+              SessionLogService.append(this.context, conv.id, 'context_compaction', {
+                'status': 'succeeded',
+                'checkpointId': checkpoint.id,
+                'trigger': checkpoint.trigger,
+                'coveredThroughMessageId': checkpoint.coveredThroughMessageId,
+                'coveredMessageCount': checkpoint.coveredMessageCount,
+                'retainedUserRequirements': retained.length,
+                'summaryChars': summary.length,
+                'beforeChars': checkpoint.beforeChars,
+                'afterChars': checkpoint.afterChars,
+                'model': checkpoint.model
+              });
+            }
+          } else {
+            // 写盘未确认时撤销候选状态，并再尝试把旧状态写回去，避免可恢复的 .tmp
+            // 把一次已报告失败的压缩带进下次启动。
+            conv.contextState.checkpoint = previousCheckpoint;
+            conv.contextState.usage = previousUsage;
+            this.lastWorkPromptTokens = previousPromptTokens;
+            this.lastWorkPromptChars = previousPromptChars;
+            if (manual) {
+              this.restoreInterruptedToolCalls(conv, repairSnapshots);
+            }
+            errorMessage = '无法保存上下文检查点，历史保持不变';
+            await this.persistConversations();
+            await this.flushConversations();
+          }
         }
       }
     }
 
     if (manual && !outcome.persisted) {
-      outcome.error = this.abortSignal.aborted ? '上下文压缩已取消' :
+      outcome.error = signal.aborted ? '上下文压缩已取消' :
         (errorMessage !== '' ? errorMessage : '模型未返回可用摘要，历史保持不变');
       outcome.afterChars = outcome.beforeChars;
       if (this.context !== null) {
@@ -5194,26 +5290,27 @@ if (this.abortSignal.aborted) {
   }
 
   // 持久化(合并写): 工具步骤边界会连续请求, StorageManager 会在 800ms 内合并成一次。
-  private async persistConversations(): Promise<void> {
+  private async persistConversations(): Promise<boolean> {
     if (this.context === null) {
-      return;
+      return false;
     }
     try {
       await StorageManager.saveConversations(this.context, this.conversations);
+      return true;
     } catch (e) {
-      // ignore
+      return false;
     }
   }
 
   /** 立即落盘(停止生成/切后台/退出前调用), 不等待合并窗口。 */
-  async flushConversations(): Promise<void> {
+  async flushConversations(): Promise<boolean> {
     if (this.context === null) {
-      return;
+      return false;
     }
     try {
-      await StorageManager.flushConversations(this.context);
+      return await StorageManager.flushConversations(this.context);
     } catch (e) {
-      // ignore
+      return false;
     }
   }
 }

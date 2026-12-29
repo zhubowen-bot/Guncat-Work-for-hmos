@@ -66,7 +66,7 @@ export class StorageManager {
   }
 
   /** 立刻把待写数据落盘(切后台/停止生成/退出前调用)。可安全重复调用。 */
-  static async flushConversations(context?: Context): Promise<void> {
+  static async flushConversations(context?: Context): Promise<boolean> {
     if (context !== undefined) {
       StorageManager.pendingContext = context;
       StorageManager.latestContext = context;
@@ -84,28 +84,33 @@ export class StorageManager {
       StorageManager.latestConversations !== undefined) {
       StorageManager.pendingConversations = StorageManager.latestConversations;
     }
-    StorageManager.writePending();
+    return StorageManager.writePending();
   }
 
-  private static writePending(): void {
+  private static writePending(): boolean {
     if (StorageManager.writeInFlight) {
       // 上一次写盘还没结束: 标记需要再写一轮, 不并发持有两份大对象。
       StorageManager.writeAgain = true;
-      return;
+      return false;
     }
     const context: Context | undefined = StorageManager.pendingContext;
     const convs: Conversation[] | undefined = StorageManager.pendingConversations;
     StorageManager.pendingContext = undefined;
     StorageManager.pendingConversations = undefined;
     if (context === undefined || convs === undefined) {
-      return;
+      return false;
     }
     StorageManager.writeInFlight = true;
+    let persisted: boolean = false;
     try {
-      StorageManager.writeStore(context, convs);
+      persisted = StorageManager.writeStore(context, convs);
+      if (!persisted) {
+        console.error('saveConversations failed: write was not committed');
+      }
     } catch (error) {
       // 保存失败不抛出, 避免反复重试放大内存压力
       console.error('saveConversations failed: ' + JSON.stringify(error));
+      persisted = false;
     } finally {
       StorageManager.writeInFlight = false;
       if (StorageManager.writeAgain || StorageManager.pendingConversations !== undefined) {
@@ -116,6 +121,7 @@ export class StorageManager {
         }, 0);
       }
     }
+    return persisted;
   }
 
   // 写完整字符串并校验实际写入字节数。fileIo.writeSync 返回写入长度,
@@ -143,14 +149,13 @@ export class StorageManager {
     }
   }
 
-  private static writeStore(context: Context, convs: Conversation[]): void {
+  private static writeStore(context: Context, convs: Conversation[]): boolean {
     // 逐会话序列化写入, 而不是先构造完整 Object[] + 再 JSON.stringify 成一个大字符串。
     // 旧写法在长历史下会同时持有 "全部会话对象图 + 完整 JSON 字符串",
     // 两份都能到几十 MB; 现在是"一个会话的对象 + 一个会话的 JSON", 峰值与
     // 最大单会话成正比, 而不是与全部历史之和成正比。
     if (convs.length === 0) {
-      StorageManager.writeConversationsFile(context, '[]');
-      return;
+      return StorageManager.writeConversationsFile(context, '[]');
     }
     const abs: string = StorageManager.conversationsFilePath(context);
     const tmpPath: string = abs + '.tmp';
@@ -196,12 +201,14 @@ export class StorageManager {
       // 不删除可能已存在的旧 .tmp: 打开失败时它可能还是上一轮完整存档;
       // 本次半截写入则会在下次启动解析失败后自动清理。
       console.error('writeStore: write failed, keep tmp for validation on next launch');
-      return;
+      return false;
     }
     if (!StorageManager.commitTempFile(context, tmpPath)) {
       // rename 失败时保留 .tmp: loadConversations 会把它当作最后一次可用存档恢复
       console.error('writeStore: commit failed, keep tmp for recovery');
+      return false;
     }
+    return true;
   }
 
   static async loadConversations(context: Context): Promise<Conversation[]> {

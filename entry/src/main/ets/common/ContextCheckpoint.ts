@@ -24,7 +24,10 @@ export class ContextCheckpoint {
     item.version = (json['version'] as number) ?? 0;
     item.id = (json['id'] as string) ?? '';
     item.trigger = (json['trigger'] as string) ?? '';
-    item.summary = (json['summary'] as string) ?? '';
+    let rawSummary: Object = json['summary'];
+    if (typeof rawSummary === 'string') {
+      item.summary = rawSummary as string;
+    }
     item.coveredThroughMessageId = (json['coveredThroughMessageId'] as string) ?? '';
     item.coveredMessageCount = (json['coveredMessageCount'] as number) ?? 0;
     item.prefixFingerprint = (json['prefixFingerprint'] as string) ?? '';
@@ -177,7 +180,8 @@ export class ContextCheckpointLogic {
 
   static locateCoveredIndex(messages: Message[], checkpoint: ContextCheckpoint): number {
     if (checkpoint.version !== ContextCheckpointLogic.VERSION ||
-      checkpoint.summary.trim() === '' || checkpoint.coveredThroughMessageId === '' ||
+      typeof checkpoint.summary !== 'string' || checkpoint.summary.trim() === '' ||
+      checkpoint.coveredThroughMessageId === '' ||
       checkpoint.prefixFingerprint === '') {
       return -1;
     }

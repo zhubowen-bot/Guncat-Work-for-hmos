@@ -1033,6 +1033,27 @@ console.log('[ContextCheckpoint]');
       !brokenProjection.checkpointUsed && brokenProjection.suffixStartIndex === 0 &&
       brokenProjection.checkpoint === null);
   }
+  const nonStringSummaryRaw = JSON.parse(JSON.stringify(checkpoint.toJson()));
+  nonStringSummaryRaw.summary = 42;
+  const nonStringSummary = ContextCheckpoint.fromJson(nonStringSummaryRaw);
+  const nonStringSummaryState = new ConversationContextState();
+  nonStringSummaryState.checkpoint = nonStringSummary;
+  const nonStringSummaryProjection =
+    ContextCheckpointLogic.project(messages, nonStringSummaryState);
+  check('检查点失效: 损坏存档中的非字符串摘要安全归一化并回退完整历史',
+    nonStringSummary.summary === '' &&
+    !nonStringSummaryProjection.checkpointUsed &&
+    nonStringSummaryProjection.suffixStartIndex === 0);
+  const directlyCorruptSummary = ContextCheckpoint.fromJson(
+    JSON.parse(JSON.stringify(checkpoint.toJson())));
+  directlyCorruptSummary.summary = 42;
+  const directlyCorruptState = new ConversationContextState();
+  directlyCorruptState.checkpoint = directlyCorruptSummary;
+  const directlyCorruptProjection =
+    ContextCheckpointLogic.project(messages, directlyCorruptState);
+  check('检查点失效: 运行时非字符串摘要调用 trim 前即被拒绝',
+    !directlyCorruptProjection.checkpointUsed &&
+    directlyCorruptProjection.suffixStartIndex === 0);
   check('检查点创建: 空摘要、空目标或不存在的目标不生成检查点',
     ContextCheckpointLogic.createCheckpoint('bad-1', 'auto', ' ', [], messages, 'm2',
       1, 1, '', '') === null &&

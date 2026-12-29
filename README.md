@@ -60,7 +60,7 @@
 ## 能力概览
 
 - **两种当红 Agent 形态**：**交互模式**对标 GPT 的 Intelligent UI —— 一句话进来，一张能操作的界面出去，默认零工具调用、一轮直出，界面里的滑块、开关、下拉即时重算；**工作模式**是 DeepSeek Harness 的端侧移植 —— 多轮工具循环 + 沙箱工作区 + 长程交付（产物卡片附行级 diff）。
-- **上下文压缩与续接**：工作/交互模式按现有预算自动压缩，空闲时输入 `/` 可从中文命令面板选择 `/compact` 手动整理；压缩后的模型窗口由状态摘要、保留的用户原话与后续消息投影，完整对话历史仍可回看。检查点随会话保存，重启或发起下一任务后继续生效；检查点失效时安全回退完整历史。
+- **上下文压缩与续接**：工作/交互模式按现有预算自动压缩，空闲时可通过中文命令面板选择并发送 `/compact` 手动整理；完整对话历史仍可回看，重启应用或发起下一任务后都能继续当前上下文。
 - **原生 shell（无虚拟机）**：`shell` 工具里的命令都是 HarmonyOS 原生 `.so`（mksh、toybox、libarchive 的 tar/unzip/zip/cpio、git、ssh/scp、node），由 IEC 执行核 fork 后直接跑，管道 / 重定向 / 通配符 / `sed` / `awk` / `find` / `tar` / `git` 全部是真的；工作目录与本会话工作区是同一份文件系统（`cat data/a.csv` 与 `read_file("data/a.csv")` 是同一份文件）。无冷启动，单条命令 0.2~1.5 秒。
 - **原生 CPython，不是仿真**：`run_python` 把 CPython 3.12 编成 HarmonyOS 原生 `.so`，在应用进程内直接跑；numpy / pandas / scipy / matplotlib / Pillow / lxml / sympy / python-docx / python-pptx / reportlab 等随包离线可用，中文开箱能画；shell 里的 `python3` 也指向同一个解释器（新进程，`PYTHONHOME` 已接好）。
 - **端侧直出 Office**：Office Studio 随包提供 `guncat_office` 设计引擎，模型写 Python 构建脚本即可生成高端 PPT / Word / Excel：自由构图与主题、原生矢量图表、封面/目录域/三线表/统计卡、KPI 看板与财务公式，附逐页预览与 QA 报告。Word 提供 7 种封面骨架与可关装饰、表格配色/正文排版参数、奇偶页眉与文字水印，以及可清除引擎署名的白标输出。PPT 还支持原生入场/强调/退场动画、Morph 平滑切换、自动播放与程序化动态 GIF；旧版 JSON 中间层工具保留用于简单草稿和兼容。详细用法见 [Office Studio 架构](docs/architecture/office-studio.md)。
