@@ -247,6 +247,8 @@ class FakeGitHub:
             return pr
         if method == "GET" and path == "/repos/%s" % REPO:
             return {"default_branch": "main"}
+        if method == "GET" and path.startswith(f"/repos/{REPO}/pulls?state=open&head="):
+            return getattr(self, "fork_candidates", [self.pr_versions[0]])
         if (
             method == "GET"
             and "/collaborators/" in path
@@ -961,17 +963,16 @@ class ReviewFlowTests(unittest.TestCase):
         fork = "contributor/guncat-fork"
         head = dict(make_pr()["head"], repo={"full_name": fork})
         pr = make_pr(
-            head=head, labels=[{"name": "ai-review"}],
+            head=head,
             author_association="FIRST_TIME_CONTRIBUTOR",
         )
         env = make_env(
-            RUN_EVENT="pull_request_target", RUN_ACTION="labeled", HEAD_REPO=fork,
-            BASE_BRANCH="main", TRIGGER_LABEL="ai-review", TRIGGER_ACTOR="maintainer",
-            TRIGGER_ACTOR_TYPE="User",
+            RUN_EVENT="external_ci", HEAD_REPO=fork, HEAD_BRANCH=head["ref"],
+            BASE_BRANCH="main", PR_NUMBER="",
         )
         return pr, env
 
-    def test_fork_label_reviews_without_ci_or_repository_writes(self):
+    def test_fork_ci_reviews_without_waiting_or_repository_writes(self):
         pr, env = self.external_review_fixture()
         for approved in (True, False):
             with self.subTest(approved=approved):
@@ -989,7 +990,10 @@ class ReviewFlowTests(unittest.TestCase):
                 with mock.patch.object(ai_review, "wait_for_ci_result") as wait_ci, mock.patch.object(
                     ai_review, "run_auto_fix"
                 ) as auto_fix:
-                    code, fake, model = self.run_flow(pr, DOC_FILES, (content, {}, "stop"), env=env)
+                    code, fake, model = self.run_flow(
+                        pr, DOC_FILES, (content, {}, "stop"),
+                        env=dict(env, RUN_CONCLUSION="success" if approved else "failure"),
+                    )
                 self.assertEqual(code, 0)
                 model.assert_called_once()
                 wait_ci.assert_not_called()
@@ -997,34 +1001,34 @@ class ReviewFlowTests(unittest.TestCase):
                 self.assertEqual(len(fake.issue_comments), 1)
                 self.assertIn("仅供人工复核", fake.issue_comments[0])
                 self.assertIn("文档问题", fake.issue_comments[0])
+                self.assertIn("GitHub CI：" + ("通过" if approved else "未通过"), fake.issue_comments[0])
+                self.assertIn("head=contributor%3Afeat%2Fdemo&base=main", fake.calls[0][1])
                 self.assertNotIn(ai_review.MANUAL_RERUN_ITEM, fake.issue_comments[0])
                 self.assertEqual(
                     [(method, path) for method, path, _ in fake.calls if method != "GET"],
                     [("POST", f"/repos/{REPO}/issues/42/comments")],
                 )
 
-    def test_fork_label_rejects_untrusted_or_outdated_requests(self):
+    def test_fork_ci_rejects_wrong_or_outdated_runs(self):
         pr, env = self.external_review_fixture()
         cases = [
-            (pr, {"RUN_EVENT": "pull_request"}, "write"),
-            (pr, {"RUN_EVENT": "workflow_dispatch"}, "write"),
-            (pr, {"TRIGGER_LABEL": "other"}, "write"),
-            (pr, {"RUN_ACTION": "unlabeled"}, "write"),
-            (pr, {"TRIGGER_ACTOR_TYPE": "Bot"}, "write"),
-            (pr, {}, "read"),
-            (pr, {}, "none"),
-            (pr, {"HEAD_SHA": ""}, "write"),
-            (pr, {"HEAD_SHA": "2" * 40}, "write"),
-            (dict(pr, labels=[]), {}, "write"),
-            (dict(pr, base={"ref": "release"}), {}, "write"),
-            (dict(pr, draft=True), {}, "write"),
-            (dict(pr, state="closed"), {}, "write"),
-            (dict(pr, head=make_pr()["head"]), {"HEAD_REPO": REPO}, "write"),
+            (pr, {"RUN_EVENT": "pull_request", "PR_NUMBER": "42"}),
+            (pr, {"RUN_EVENT": "workflow_dispatch", "PR_NUMBER": "42"}),
+            (pr, {"RUN_EVENT": "pull_request_target"}),
+            (pr, {"RUN_CONCLUSION": "action_required"}),
+            (pr, {"RUN_CONCLUSION": "cancelled"}),
+            (pr, {"HEAD_SHA": ""}),
+            (pr, {"HEAD_SHA": "2" * 40}),
+            (pr, {"HEAD_BRANCH": "other"}),
+            (pr, {"HEAD_REPO": "contributor/wrong-fork"}),
+            (dict(pr, base={"ref": "release"}), {}),
+            (dict(pr, draft=True), {}),
+            (dict(pr, state="closed"), {}),
+            (dict(pr, head=make_pr()["head"]), {"HEAD_REPO": REPO}),
         ]
-        for candidate, override, permission in cases:
-            with self.subTest(override=override, permission=permission, pr=candidate):
+        for candidate, override in cases:
+            with self.subTest(override=override, pr=candidate):
                 fake = FakeGitHub(candidate, DOC_FILES)
-                fake.collaborator_permissions = {"maintainer": permission}
                 code, fake, model = self.run_flow(
                     candidate, DOC_FILES, ("", {}, ""), env=dict(env, **override), fake=fake,
                 )
@@ -1032,9 +1036,9 @@ class ReviewFlowTests(unittest.TestCase):
                 model.assert_not_called()
                 self.assertEqual(fake.issue_comments, [])
 
-    def test_fork_label_discards_result_if_label_or_head_changes(self):
+    def test_fork_ci_discards_result_if_state_or_head_changes(self):
         pr, env = self.external_review_fixture()
-        for latest in (dict(pr, labels=[]), dict(pr, head=dict(pr["head"], sha="2" * 40))):
+        for latest in (dict(pr, state="closed"), dict(pr, head=dict(pr["head"], sha="2" * 40))):
             with self.subTest(latest=latest):
                 fake = FakeGitHub(pr, DOC_FILES)
                 fake.pr_versions = [pr, pr, latest]
@@ -1044,6 +1048,26 @@ class ReviewFlowTests(unittest.TestCase):
                 self.assertEqual(code, 0)
                 model.assert_called_once()
                 self.assertEqual(fake.issue_comments, [])
+
+    def test_fork_ci_does_not_guess_between_multiple_matching_prs(self):
+        pr, env = self.external_review_fixture()
+        fake = FakeGitHub(pr, DOC_FILES)
+        fake.fork_candidates = [pr, dict(pr, number=43)]
+        code, fake, model = self.run_flow(pr, DOC_FILES, ("", {}, ""), env=env, fake=fake)
+        self.assertEqual(code, 0)
+        model.assert_not_called()
+        self.assertEqual(fake.issue_comments, [])
+
+    def test_fork_ci_marks_hap_claim_as_unverified(self):
+        pr, env = self.external_review_fixture()
+        content = json.dumps(verdict_payload(requires_hap_build=True))
+        code, fake, model = self.run_flow(
+            dict(pr, body="BUILD SUCCESSFUL"), APP_FILES, (content, {}, "stop"), env=env,
+        )
+        self.assertEqual(code, 0)
+        model.assert_called_once()
+        self.assertIn("本轮未独立验证", fake.issue_comments[0])
+        self.assertNotIn("已提供本地 HAP 构建通过证据", fake.issue_comments[0])
 
     def run_flow(
         self,
@@ -3846,12 +3870,14 @@ def make_codeql_analysis(results_count=0, language="python"):
 
 
 class WorkflowConfigTests(unittest.TestCase):
-    def test_external_label_workflow_checks_out_only_default_branch(self):
+    def test_external_ci_workflow_checks_out_only_default_branch(self):
         text = (ROOT / ".github" / "workflows" / "ai-review.yml").read_text(encoding="utf-8")
         job = text.split("  external-review:\n", 1)[1].split("  # 先做来源预检", 1)[0]
-        self.assertRegex(text, r"pull_request_target:\s*\n\s*types:\s*\[labeled\]")
-        self.assertIn("github.event.label.name == 'ai-review'", job)
-        self.assertIn("github.event.sender.type == 'User'", job)
+        self.assertNotIn("pull_request_target", text)
+        self.assertIn("github.event_name == 'workflow_run'", job)
+        self.assertIn("github.event.workflow_run.event == 'pull_request'", job)
+        self.assertIn("github.event.workflow_run.head_repository.full_name != github.repository", job)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", text.split("  triage:", 1)[1])
         self.assertIn("ref: ${{ github.event.repository.default_branch }}", job)
         self.assertIn("persist-credentials: false", job)
         self.assertNotIn("contents: write", job)
