@@ -732,31 +732,46 @@ export class WorkFileService {
     let target: string = root + '/' + name;
     let sourceFile: fileIo.File | null = null;
     let targetFile: fileIo.File | null = null;
+    let copied: boolean = false;
     try {
       sourceFile = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
       targetFile = fileIo.openSync(target,
         fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
       await fileIo.copyFile(sourceFile.fd, targetFile.fd);
-      WorkFileService.invalidateTreeCache(root);
-      return name;
+      copied = true;
     } catch (e) {
-      if (targetFile !== null) {
-        fileIo.closeSync(targetFile);
-        targetFile = null;
-      }
-      if (fileIo.accessSync(target)) {
-        fileIo.unlinkSync(target);
-      }
       hilog.error(DOMAIN, TAG, 'saveUriFileDirect failed: %{public}s', JSON.stringify(e));
-      return '';
     } finally {
       if (targetFile !== null) {
-        fileIo.closeSync(targetFile);
+        try {
+          fileIo.closeSync(targetFile);
+        } catch (closeError) {
+          hilog.warn(DOMAIN, TAG, 'close target after share copy failed: %{public}s',
+            JSON.stringify(closeError));
+        }
       }
       if (sourceFile !== null) {
-        fileIo.closeSync(sourceFile);
+        try {
+          fileIo.closeSync(sourceFile);
+        } catch (closeError) {
+          hilog.warn(DOMAIN, TAG, 'close source after share copy failed: %{public}s',
+            JSON.stringify(closeError));
+        }
       }
     }
+    if (!copied) {
+      try {
+        if (fileIo.accessSync(target)) {
+          fileIo.unlinkSync(target);
+        }
+      } catch (cleanupError) {
+        hilog.warn(DOMAIN, TAG, 'cleanup failed share copy target: %{public}s',
+          JSON.stringify(cleanupError));
+      }
+      return '';
+    }
+    WorkFileService.invalidateTreeCache(root);
+    return name;
   }
 
   // 打包整个工作区为 zip 字节(STORE 方式, 复用导出模块的 ZipWriter)
