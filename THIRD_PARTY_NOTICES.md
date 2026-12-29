@@ -1,6 +1,6 @@
 # 第三方组件与许可声明
 
-> 本文档是本仓库（Guncat Work，Apache-2.0-NC）随附的第三方组件声明。
+> 本文档是本仓库（Guncat Work，Apache License 2.0 + NO CLAUDE）随附的第三方组件声明。
 > `shell` 工具（IEC 原生执行核）与 `run_python`（原生 CPython）涉及的组件最多，集中在第 1、2 节。
 > 完整许可原文见 [`LICENSES/`](LICENSES/)，同一份声明与原文也打包进 HAP 的 `resources/rawfile/licenses/`。
 
@@ -304,7 +304,7 @@ OpenSSL 以 Apache-2.0 分发；许可原文见
 
 ## 2.6 Office Studio v4（`guncat_office`）参考与许可
 
-`guncat_office` 为本项目原创实现的随包纯 Python 设计引擎（Apache-2.0-NC，见 `LICENSE`）。其中 PPT 原生动画 OOXML 编译器（`ppt_motion.py`）在实现上参考并改写了以下 MIT 许可项目的代码/结构；电影感动画与排版方法参考了第二项的公开文档（未直接复制代码）。原许可与版权声明如下：
+`guncat_office` 为本项目原创实现的随包纯 Python 设计引擎（Apache License 2.0 + NO CLAUDE，见 `LICENSE`）。其中 PPT 原生动画 OOXML 编译器（`ppt_motion.py`）在实现上参考并改写了以下 MIT 许可项目的代码/结构；电影感动画与排版方法参考了第二项的公开文档（未直接复制代码）。原许可与版权声明如下：
 
 ### player462/dsh-pptx-animation（MIT）
 
@@ -353,7 +353,7 @@ SOFTWARE.
 | `@cangjie-tpc/formula_hybrid` / `prism_hybrid` | 见 `oh_modules` 内 LICENSE | LaTeX / 代码高亮 |
 | HarmonyOS SDK / JSVM-API | 华为 HarmonyOS SDK 许可 | `run_js` 依赖 `libjsvm.so` |
 
-> 本项目自身代码为 Apache-2.0-NC，见 [`LICENSE`](LICENSE)。
+> 本项目自身代码为 Apache License 2.0 + NO CLAUDE，见 [`LICENSE`](LICENSE)。
 
 ---
 

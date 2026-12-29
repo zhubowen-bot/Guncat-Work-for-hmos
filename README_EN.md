@@ -15,7 +15,7 @@ Current app version: `8.0.0` · full change history in the [changelog](CHANGELOG
 ![python](https://img.shields.io/badge/CPython-3.12%20native-3776AB)
 ![tools](https://img.shields.io/badge/built--in%20tools-49-informational)
 ![skills](https://img.shields.io/badge/skills-47-informational)
-[![license](https://img.shields.io/badge/license-Apache--2.0--NC-red)](LICENSE)
+[![license](https://img.shields.io/badge/license-Apache%202.0%20%2B%20NO%20CLAUDE-red)](LICENSE)
 [![CI](https://github.com/zhubowen-bot/Guncat-Work-for-hmos/actions/workflows/ci.yml/badge.svg)](https://github.com/zhubowen-bot/Guncat-Work-for-hmos/actions/workflows/ci.yml)
 
 <p align="center">
@@ -234,7 +234,7 @@ Maintainer pull requests from this repository are reviewed by AI after CI comple
 
 This version does not include the local TTS model approaches that were evaluated or trialled and ultimately withdrawn; this README only describes what is actually retained in the current code.
 
-This project is licensed under the [Apache-2.0-NC License (Apache License 2.0 + NO CLAUDE exclusion)](LICENSE).
-The license changed from Apache License 2.0 to Apache-2.0-NC in commit [`6e3b5c2`](https://github.com/zhubowen-bot/Guncat-Work-for-hmos/commit/6e3b5c28fec52a48da0926475865660111e620a3) (2026-12-21); `v7.3.0` and earlier versions remain licensed under Apache License 2.0.
+This project is licensed under the [Apache License 2.0 with a NO CLAUDE exclusion](LICENSE).
+The NO CLAUDE exclusion was added to the Apache License 2.0 terms in commit [`6e3b5c2`](https://github.com/zhubowen-bot/Guncat-Work-for-hmos/commit/6e3b5c28fec52a48da0926475865660111e620a3) (2026-12-21); `v7.3.0` and earlier versions remain licensed under Apache License 2.0.
 
 **Third-party components**: the `shell` tool ships the IEC runtime (MIT, from [BetterSH](https://github.com/panedioic/iec)'s `iec`), mksh (MirOS), toybox (0BSD), libarchive (BSD-2-Clause), git (GPL-2.0), dropbear (MIT) and Node.js (MIT) as separate `.so` files. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [`LICENSES/`](LICENSES/).
