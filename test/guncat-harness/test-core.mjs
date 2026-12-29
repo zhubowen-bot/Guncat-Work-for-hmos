@@ -67,7 +67,7 @@ import { WorkLoopSimulator } from './gen/WorkLoopSimulator.ts';
 import { RetryAfterParser } from './gen/RetryAfterParser.ts';
 import { LoopTurnInfoMapper } from './gen/LoopTurnInfoMapper.ts';
 import { WorkLoopStepInfoBuilder } from './gen/WorkLoopStepInfoBuilder.ts';
-import { SteerQueue, SendRoute } from './gen/SteerQueue.ts';
+import { SteerAction, SteerQueue, SendRoute } from './gen/SteerQueue.ts';
 import { WorkLoopDriver, WorkLoopDriverConfig } from './gen/WorkLoopDriver.ts';
 import { PluginToolExecutor, PluginToolResult } from './gen/PluginToolExecutor.ts';
 import { LoopError } from './gen/LoopError.ts';
@@ -2244,21 +2244,30 @@ console.log('[SteerQueue]');
 {
   const q = new SteerQueue();
   check('空插话不入队', q.push('   \n  ') === false && q.hasPending() === false && q.size() === 0);
-  check('插话入队并去首尾空白', q.push('  把标题换成小写  ') === true &&
+  check('插话入队并去首尾空白', q.push('  把标题换成小写  ', 'msg-a') === true &&
     q.size() === 1 && q.hasPending() === true);
-  q.push('再加一列日期');
-  check('多条插话按入队顺序保存', q.size() === 2);
+  check('压缩命令入队', q.pushCompact() === true && q.hasPendingCompact() === true &&
+    q.hasPendingText() === true && q.size() === 2);
+  check('同一边界重复压缩合并', q.pushCompact() === false && q.size() === 2);
+  q.push('再加一列日期', 'msg-b');
+  check('文本与命令共用 FIFO', q.size() === 3);
 
-  const drained = q.drain();
-  check('安全点整体取走且保持顺序',
-    drained.length === 2 && drained[0] === '把标题换成小写' && drained[1] === '再加一列日期');
+  const drained = q.drainActions();
+  check('安全点整体取走且保持命令位置',
+    drained.length === 3 &&
+    drained[0].kind === SteerAction.TEXT && drained[0].text === '把标题换成小写' &&
+    drained[0].sourceMessageId === 'msg-a' &&
+    drained[1].kind === SteerAction.COMPACT &&
+    drained[2].kind === SteerAction.TEXT && drained[2].text === '再加一列日期' &&
+    drained[2].sourceMessageId === 'msg-b');
   check('取走后队列清空', q.hasPending() === false && q.size() === 0);
-  check('重复 drain 为空(不会重复注入)', q.drain().length === 0);
+  check('重复取走为空(不会重复注入)', q.drainActions().length === 0);
 
   q.push('A');
-  const first = q.drain();
+  const first = q.drainActions();
   q.push('B');
-  check('取走后新插话仍能入队', first[0] === 'A' && q.drain()[0] === 'B');
+  check('取走后新插话仍能入队',
+    first[0].text === 'A' && q.drainActions()[0].text === 'B');
 
   q.push('中止后不该留');
   q.clear();
@@ -3587,9 +3596,8 @@ console.log('[SlashCommand]');
     SlashCommandCatalog.rank('', 0).length === 0);
 
   const full = SlashCommandParser.detectAtEnd('/compact');
-  check('斜杠输入: 输入完整命令时在起点触发',
-    full !== null && full.start === 0 && full.caret === '/compact'.length &&
-    full.query === 'compact');
+  check('斜杠输入: 完整命令不再触发候选面板',
+    full === null);
   const justSlash = SlashCommandParser.detectAtEnd('/');
   check('斜杠输入: 刚敲下 / 就能触发空查询',
     justSlash !== null && justSlash.query === '' && justSlash.caret === 1);
@@ -3618,6 +3626,35 @@ console.log('[SlashCommand]');
     !SlashCommandCatalog.isCompactCommand('/com') &&
     !SlashCommandCatalog.isCompactCommand('compact') &&
     SlashCommandCatalog.resolveInvocation('/compact extra') === null);
+
+  const page = readFileSync(new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') +
+    '/entry/src/main/ets/pages/ChatPage.ets', 'utf8');
+  const needle = 'allowSlashCommands:';
+  const allowStart = page.indexOf(needle);
+  const allowEnd = page.indexOf('getMentionPaths:', allowStart);
+  const allowBlock = page.substring(allowStart, allowEnd);
+  check('斜杠命令面板: 任务生成中仍允许展示候选且不绕过硬禁用态',
+    allowStart >= 0 && allowEnd > allowStart &&
+    allowBlock.indexOf('this.vm.agentLoopMode') >= 0 &&
+    allowBlock.indexOf('isStreaming') < 0 &&
+    allowBlock.indexOf('!this.vm.isParsing') >= 0 &&
+    allowBlock.indexOf('!this.isListening') >= 0 &&
+    allowBlock.indexOf('!this.compactCommandRunning') >= 0);
+  check('斜杠命令面板: 生成中发送 /compact 进入当前会话安全边界队列',
+    page.indexOf('this.vm.queueCompactAtSafeBoundary()') >= 0 &&
+    page.indexOf('当前任务尚未结束，请稍后再压缩上下文') < 0);
+  const vmSource = readFileSync(
+    new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') +
+    '/entry/src/main/ets/viewmodel/ChatViewModel.ets', 'utf8');
+  check('安全边界按 FIFO 消费压缩命令且复用活动循环信号',
+    vmSource.indexOf('drainActions()') >= 0 &&
+    vmSource.indexOf('action.kind === SteerAction.COMPACT') >= 0 &&
+    vmSource.indexOf('let boundarySignal: AbortSignal = this.abortSignal') >= 0 &&
+    vmSource.indexOf('compactWorkHistoryIfNeeded(') >= 0 &&
+    vmSource.indexOf('true, conv.mode, conv, true, boundarySignal') >= 0 &&
+    vmSource.indexOf('await this.consumePendingSteerActions(messages, conv, metrics)') >= 0);
+  check('普通插话路由未受影响',
+    vmSource.indexOf('this.workSteerQueue.push(queued, msg.id)') >= 0);
 }
 
 // ===== 孤儿清理（OrphanSweep）：磁盘上有、会话列表里没有 =====

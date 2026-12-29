@@ -99,6 +99,10 @@ export class SlashCommandParser {
         return null;
       }
     }
+    // 完整命令已无需补全；选中回填后 TextArea 的程序性 onChange 也不能把面板重新打开。
+    if (SlashCommandCatalog.resolveInvocation(text) !== null) {
+      return null;
+    }
     let result: SlashCommandQuery = new SlashCommandQuery();
     result.start = 0;
     result.caret = text.length;
