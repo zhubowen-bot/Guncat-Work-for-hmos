@@ -4546,14 +4546,6 @@ if (this.abortSignal.aborted) {
           }
           errorMessage = '未能为当前历史建立有效边界';
         } else {
-          fallbackTrimStart = rebuilt.length - kept.length;
-          messages.splice(0, messages.length);
-          for (let k: number = 0; k < rebuilt.length; k++) {
-            messages.push(rebuilt[k]);
-          }
-          this.dropThinkingSignatures(messages);
-          outcome.compacted = true;
-          outcome.afterChars = afterChars;
           conv.contextState.checkpoint = checkpoint;
           conv.contextState.usage = null;
           this.lastWorkPromptTokens = 0;
@@ -4567,6 +4559,16 @@ if (this.abortSignal.aborted) {
           }
           if (persisted) {
             outcome.persisted = true;
+            // 活跃循环窗口只能在检查点确认落盘后替换；写盘失败时本轮与下次运行
+            // 都必须继续使用同一份未压缩历史，不能让临时摘要窗口泄漏到失败分支。
+            fallbackTrimStart = rebuilt.length - kept.length;
+            messages.splice(0, messages.length);
+            for (let k: number = 0; k < rebuilt.length; k++) {
+              messages.push(rebuilt[k]);
+            }
+            this.dropThinkingSignatures(messages);
+            outcome.compacted = true;
+            outcome.afterChars = afterChars;
             if (this.context !== null) {
               SessionLogService.append(this.context, conv.id, 'context_compaction', {
                 'status': 'succeeded',
