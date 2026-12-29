@@ -4,7 +4,11 @@
 
 这个仓库对"改动是否可靠"的要求比较高——它做的事情（Agent 循环、文档生成、界面渲染）出错时很难靠肉眼发现，所以下面这套验证流程不是形式主义，**每一层都在拦真实发生过的事故**。
 
-欢迎提交 Issue 和 Pull Request。
+欢迎提交 Issue 和 Pull Request——人、AI 编程助手、GitHub Bot、CI 机器人、自动化脚本、定时任务都欢迎。不要求在 PR 里声明自己是人还是 agent，不因提交者是 Bot 就降权或直接关掉；看的是改动对不对、验证做没做、说得清不清楚。写得好的自动化 PR 和人类 PR 走同一套 CI、同一套审核。
+
+唯一的硬性要求：交 PR 前在本机跑一次 HAP 构建（`pwsh -File tools/build-check.ps1`）；如果没跑过或环境跑不了，就在 PR 里直说「未构建 / 未验证」，不要写「已通过」，更不要编造构建结果——诚实比全绿重要。改动范围不同，审核对 HAP 构建证明的强制程度见下方「自动化 AI 审核与合并」中的本地 HAP 构建规则。
+
+本项目采用 [Apache 2.0 + NO CLAUDE 排除条款](LICENSE)：不授权 Anthropic 及其关联方使用本仓库，也不允许用 Claude 处理本仓库的代码和文档；完整缘由见 [README · 为什么有 NO CLAUDE 条款](README.md#为什么有-no-claude-条款)。其他 AI 工具与模型不受此限，欢迎使用。
 
 ---
 
@@ -113,6 +117,8 @@ pwsh -File tools/build-check.ps1      # 调用 DevEco 自带的 hvigor，需本�
 harness 只覆盖 `common/**` 与 `service/**` 的纯 TS，**不解析 `.ets`**。历史上这一层一次就拦下过 8 个编译错误。
 
 > CI 能覆盖第 1、2 层和下面的 Office 验证；**第 3 层必须本地跑**——GitHub 托管 runner 上装不了 DevEco Studio + SDK + 签名。
+
+如果本机没有 DevEco 环境、没跑成这一层，不要沉默也不要编：在 PR 里如实写「未构建 / 未验证」，让审核者和维护者知道缺口。诚实的「没跑」远好过伪造的「全绿」。
 
 ### Office 生成器离线验证（改 `entry/src/main/ets/export/` 下任何文件必跑）
 
@@ -230,7 +236,7 @@ ArkTS 不是 TypeScript 的超集，它砍掉了大量动态特性。**最容易
 
 1. Fork 仓库，从 `main` 创建功能分支。开工前先查重：`python3 tooling/pr-overlap.py --repo zhubowen-bot/Guncat-Work-for-hmos --query "<问题关键词>" --path <预计改动的文件>` 会搜索上游仓库的开放 PR 与 issue（加 `--all-open` 列出全部开放项），发现相同或相似的修复时先在已有 PR 里协作，不要重复开分支。同步与 rebase 以指向原仓库的 `upstream` 远端为准（如 `git fetch upstream --prune && git merge --ff-only upstream/main`、`git rebase upstream/main`）。
 2. 使用 AI 代理时先读 [`AGENTS.md`](AGENTS.md)，任务描述可以直接套用[任务请求模板](docs/templates/task-request.md)。
-3. 完成修改，跑通上面对应的验证层（PR 模板里有勾选项，**别勾没跑过的**）。
+3. 完成修改，跑通上面对应的验证层（PR 模板里有勾选项，**别勾没跑过的**）。改到应用底层代码时，按下方本地 HAP 构建规则在 PR 描述或提交信息里注明本机运行 `pwsh -File tools/build-check.ps1` 的结果；没跑过或环境跑不了就直说「未构建 / 未验证」，不要写「已通过」，更不能编造构建结果。
 4. 提交，遵循下面的提交信息约定。
 5. 发起 Pull Request，说明**改了什么、为什么、怎么验证的**；有 UI 改动请附前后截图。
 6. 维护者明确要求“审批 PR #n 并合并”时，AI 代理按 [GitHub 提交与 PR · 手动 PR 审批模式](docs/agent-workflows/github-pr.md#手动-pr-审批模式)执行：每轮由全新的子代理独立审核，修复后换新子代理复审，直到子代理批准后直接合并，不再等待或处理云端 Bot 意见。
