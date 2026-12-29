@@ -2,6 +2,7 @@
   "src": [
     "pages/ChatPage",
     "pages/SettingsPage",
+    "pages/StorageSpacePage",
     "pages/DeepSeekGuidePage",
     "pages/TableOcrPage",
     "pages/UsagePage",

@@ -13,6 +13,7 @@ import { WorkFileService, WorkspaceFileInfo } from '../service/WorkFileService';
 import { WorkspaceFileIcons } from '../views/WorkspaceBar';
 import { FileService, PickedFile } from '../service/FileService';
 import { StorageManager } from '../data/StorageManager';
+import { RetainedWorkspaces } from '../service/RetainedWorkspaces';
 import { SettingsSession } from '../viewmodel/SettingsSession';
 import { ChatViewModel } from '../viewmodel/ChatViewModel';
 import { Conversation } from '../model/Conversation';
@@ -780,6 +781,15 @@ struct WorkspaceManagerPage {
         convs = [];
       }
     }
+    let retained: Conversation[] = [];
+    try { retained = RetainedWorkspaces.list(ctx); } catch (e) {
+      promptAction.showToast({ message: '无法读取保留的工作区，请稍后刷新' });
+    }
+    for (let i: number = 0; i < retained.length; i++) {
+      if (!convs.some((conv: Conversation): boolean => conv.id === retained[i].id)) {
+        convs = convs.concat([retained[i]]);
+      }
+    }
     let dirNames: string[] = WorkFileService.listWorkspaceDirNames(ctx);
     let dirSet: Set<string> = new Set<string>();
     for (let i: number = 0; i < dirNames.length; i++) {
@@ -801,7 +811,10 @@ struct WorkspaceManagerPage {
       }
       let item: WorkspaceSpaceItem = new WorkspaceSpaceItem();
       item.convId = conv.id;
-      item.title = this.conversationTitle(conv);
+      item.title = this.conversationTitle(conv) +
+        (retained.some((saved: Conversation): boolean => saved.id === conv.id) &&
+          !(this.vm !== null && this.vm.conversations.some((live: Conversation): boolean => live.id === conv.id)) ?
+          '（对话已清理）' : '');
       item.mode = conv.mode;
       item.createdAt = conv.createdAt;
       item.mtime = WorkFileService.workspaceRootMtime(ctx, conv.id);

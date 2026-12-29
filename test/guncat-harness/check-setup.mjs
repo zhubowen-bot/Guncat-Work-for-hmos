@@ -227,7 +227,7 @@ writeFileSync(join(stubsDir, '@kit.CoreFileKit.ts'),
   `  interface Stat { size: number; mtime: number; isDirectory(): boolean; isFile(): boolean; }\n` +
   `  interface File { fd: number; }\n` +
   `  enum OpenMode { READ_ONLY = 0, READ_WRITE = 1, CREATE = 2, TRUNC = 4, APPEND = 8 }\n` +
-  `  function accessSync(path: string): boolean;\n  function statSync(path: string): Stat;\n` +
+  `  function accessSync(path: string): boolean;\n  function statSync(path: string): Stat;\n  function lstatSync(path: string): Stat;\n` +
   `  function mkdirSync(path: string, recursion?: boolean): void;\n  function listFileSync(path: string): string[];\n` +
   `  function open(path: string, mode?: number): Promise<File>;\n` +
   `  function openSync(path: string, mode: number): File;\n` +
