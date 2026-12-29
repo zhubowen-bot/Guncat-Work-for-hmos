@@ -2914,6 +2914,7 @@ def build_summary_comment(
     failed_closed_issues: list[dict[str, Any]] | None = None,
     auto_fix_result: dict[str, Any] | None = None,
     covered: dict[str, int] | None = None,
+    external_review: bool = False,
 ) -> str:
     approved = bool(final.get("approved"))
     merge_ok = bool(merge_result.get("ok"))
@@ -2923,7 +2924,9 @@ def build_summary_comment(
         and auto_fix_result.get("ok")
         and auto_fix_result.get("mode") == "same_pr"
     )
-    if auto_fix_ok_same:
+    if external_review:
+        title = "外部 PR AI 审核（仅供人工复核）"
+    elif auto_fix_ok_same:
         title = "AI 已自动修复维护类问题并推送，等待新一轮审核"
     elif merge_ok:
         title = "AI 审核通过，已自动合并"
@@ -2948,13 +2951,17 @@ def build_summary_comment(
     subtitle = [
         "审核提交 <code>%s</code>" % short_sha,
         "模型 <code>%s</code>（%s）" % (MODEL, REASONING_EFFORT),
-        "CI <code>%s</code>" % (ci_conclusion or "unknown"),
     ]
+    if not external_review:
+        subtitle.append("CI <code>%s</code>" % (ci_conclusion or "unknown"))
     if run_url:
         subtitle.append('<a href="%s">查看审核运行</a>' % run_url)
     lines.append("<sub>" + " · ".join(subtitle) + "</sub>")
     lines.append("")
-    lines.append("- [ ] " + MANUAL_RERUN_ITEM)
+    if external_review:
+        lines.append("本轮不等待或认证 CI，不自动修复或合并。需要复审时，请由维护者移除并重新添加 `ai-review` 标签。")
+    else:
+        lines.append("- [ ] " + MANUAL_RERUN_ITEM)
     lines.append("")
     lines.append("**结论**：%s" % (final.get("summary") or "（无总结）"))
     lines.append("")
@@ -2973,16 +2980,21 @@ def build_summary_comment(
     else:
         build_text = "不需要"
     lines.append("- 本地 HAP 构建：%s" % build_text)
-    lines.append(
-        "- CI 结果：%s"
-        % ("全部通过" if ci_ok else "未通过（%s）" % (ci_conclusion or "unknown"))
-    )
+    if not external_review:
+        lines.append(
+            "- CI 结果：%s"
+            % ("全部通过" if ci_ok else "未通过（%s）" % (ci_conclusion or "unknown"))
+        )
     if review_turns > 1:
         lines.append(
             "- 讨论插话：审核期间收到新发言，已并入上下文重新评估（共 %d 轮）"
             % review_turns
         )
-    if merge_ok:
+    if external_review:
+        merge_text = "交由维护者人工处理"
+        if interrupt_exhausted or discussion_check_failed:
+            lines.append("- 讨论区未能完整复核，本轮意见可能不包含最新讨论。")
+    elif merge_ok:
         merge_text = "已合并（merge commit `%s`）" % (merge_result.get("sha") or "?")
     elif merge_result.get("attempted"):
         merge_text = "未合并（%s）" % (merge_result.get("error") or "未知原因")
@@ -3222,9 +3234,11 @@ def format_post_merge_failure_comment(
     )
 
 
+EXTERNAL_REVIEW_LABEL = "ai-review"
 ALLOWED_REVIEW_EVENTS = frozenset(
     {
         "pull_request",
+        "pull_request_target",
         "workflow_dispatch",
         "issue_comment",
         "pull_request_review",
@@ -3294,6 +3308,10 @@ def classify_trigger(
     event = str(env.get("RUN_EVENT") or "").strip()
     if event not in ALLOWED_REVIEW_EVENTS:
         return False, "非 PR 审核触发事件（event=%s）" % (event or "unknown"), "event"
+    if event == "pull_request_target":
+        if env.get("RUN_ACTION") != "labeled" or env.get("TRIGGER_LABEL") != EXTERNAL_REVIEW_LABEL:
+            return False, "外部 PR 只接受 ai-review 标签事件", "external_label"
+        return True, "维护者请求外部 PR 只读审核", "external_label"
     if event not in TRIGGER_COMMENT_EVENTS:
         return True, "事件 %s 进入审核" % event, "event"
     run_action = str(env.get("RUN_ACTION") or "").strip().lower()
@@ -3359,6 +3377,26 @@ def post_merge_pr_still_current(
     return head_sha == expected_sha
 
 
+def external_review_is_current(pr: Any, env: dict[str, str], repo: str) -> bool:
+    if not isinstance(pr, dict) or pr.get("state") != "open" or pr.get("draft") or pr.get("merged"):
+        return False
+    head = pr.get("head") or {}
+    head_repo = str((head.get("repo") or {}).get("full_name") or "").lower()
+    return bool(
+        env.get("HEAD_SHA")
+        and head.get("sha") == env.get("HEAD_SHA")
+        and head_repo
+        and head_repo != repo.lower()
+        and head_repo == str(env.get("HEAD_REPO") or "").lower()
+        and env.get("BASE_BRANCH")
+        and (pr.get("base") or {}).get("ref") == env.get("BASE_BRANCH")
+        and any(
+            isinstance(label, dict) and label.get("name") == EXTERNAL_REVIEW_LABEL
+            for label in (pr.get("labels") or [])
+        )
+    )
+
+
 def run_review(env: dict[str, str]) -> int:
     event = str(env.get("RUN_EVENT") or "").strip()
     if event not in ALLOWED_REVIEW_EVENTS:
@@ -3373,6 +3411,12 @@ def run_review(env: dict[str, str]) -> int:
     run_url = str(env.get("RUN_URL") or "").strip()
     expected_sha = str(env.get("HEAD_SHA") or "").strip()
     expected_repo = str(env.get("HEAD_REPO") or "").strip()
+    external_review = event == "pull_request_target"
+    if external_review:
+        allowed, reason, _ = classify_trigger(env)
+        if not allowed:
+            print("跳过：%s" % reason)
+            return 0
     client = GitHubClient(token, repo)
 
     pr_number, _ = resolve_pr_number(client, env)
@@ -3423,7 +3467,22 @@ def run_review(env: dict[str, str]) -> int:
         and AUTO_FIX_PR_MARKER_PREFIX in pr_body_text
     )
     trusted = same_repo and (association in TRUSTED_ASSOCIATIONS or ai_fix_pr)
-    if not trusted:
+    if external_review:
+        actor = str(env.get("TRIGGER_ACTOR") or "").strip()
+        if (
+            not external_review_is_current(pr, env, repo)
+            or env.get("TRIGGER_ACTOR_TYPE") != "User"
+            or not actor
+            or is_bot_login(actor)
+            or not user_has_write_access(client, actor)
+        ):
+            message = "跳过：外部 PR 的标签、提交或打标签者权限不满足审核条件"
+            print(message)
+            write_step_summary(message)
+            return 0
+        # 标签审核不继承 CI 状态，也不等待 fork CI。
+        run_conclusion = ""
+    elif not trusted:
         message = (
             "跳过 AI 自动审核与合并：只处理受信任作者（OWNER/MEMBER/COLLABORATOR）"
             "或 Guncat AI Review 自动创建的修复 PR；当前 author_association=%s, "
@@ -3482,17 +3541,18 @@ def run_review(env: dict[str, str]) -> int:
             "body": trigger_body,
         }
 
-    covered_by_previous, covered_reason = trigger_already_covered(
-        client,
-        env,
-        pr_number=pr_number,
-        head_sha=current_sha,
-        post_merge=post_merge,
-    )
-    if covered_by_previous:
-        print("跳过：%s" % covered_reason)
-        write_step_summary("跳过重复审核：%s" % covered_reason)
-        return 0
+    if not external_review:
+        covered_by_previous, covered_reason = trigger_already_covered(
+            client,
+            env,
+            pr_number=pr_number,
+            head_sha=current_sha,
+            post_merge=post_merge,
+        )
+        if covered_by_previous:
+            print("跳过：%s" % covered_reason)
+            write_step_summary("跳过重复审核：%s" % covered_reason)
+            return 0
 
     if not post_merge and (
         event == "workflow_dispatch"
@@ -3541,7 +3601,7 @@ def run_review(env: dict[str, str]) -> int:
         str(item.get("filename") or "") for item in raw_files if item.get("filename")
     }
     changed_files_total = int(pr.get("changed_files") or len(raw_files))
-    open_issues = fetch_open_issues(client)
+    open_issues = [] if external_review else fetch_open_issues(client)
     discussion = fetch_pr_discussion(client, pr_number)
     print("读取到 PR 讨论 %d 条（全部人类与机器人发言）" % len(discussion))
     context = {
@@ -3595,13 +3655,24 @@ def run_review(env: dict[str, str]) -> int:
     usage: dict[str, Any] = {}
     finish_reason = ""
     raw_answer = ""
+    pr_api = "/repos/%s/pulls/%s" % (repo, pr_number)
     while True:
+        if external_review and not external_review_is_current(client.request("GET", pr_api), env, repo):
+            print("跳过：外部 PR 的状态、标签或 head 已变化")
+            return 0
         try:
             verdict, raw_answer, usage, finish_reason = call_deepseek_verdict(
                 api_key, messages, changed_paths, post_merge=post_merge
             )
         except ReviewError as exc:
             message = redact(str(exc), api_key)
+            if external_review:
+                if external_review_is_current(client.request("GET", pr_api), env, repo):
+                    post_issue_comment(
+                        client, pr_number, "### 外部 PR AI 审核未完成\n\n"
+                        "本轮未发布审核意见，也未执行合并或自动修复。请查看 Actions 运行日志。"
+                    )
+                raise ReviewError(message)
             if post_merge and not post_merge_pr_still_current(
                 client, pr_number, current_sha
             ):
@@ -3694,7 +3765,31 @@ def run_review(env: dict[str, str]) -> int:
         )
     )
 
-    latest = client.request("GET", "/repos/%s/pulls/%s" % (repo, pr_number))
+    latest = client.request("GET", pr_api)
+    if external_review:
+        if not external_review_is_current(latest, env, repo):
+            print("跳过：审核期间外部 PR 的状态、标签或 head 已变化")
+            return 0
+        summary_body = build_summary_comment(
+            reviewed_sha=current_sha,
+            run_url=run_url,
+            final=final,
+            ci_conclusion="",
+            ci_ok=False,
+            hap_build_evidence=hap_build_evidence,
+            merge_result={},
+            inline_posted=0,
+            inline_failed=[],
+            usage=usage,
+            finish_reason=finish_reason,
+            review_turns=review_turns,
+            interrupt_exhausted=interrupt_exhausted,
+            discussion_check_failed=discussion_check_failed,
+            external_review=True,
+        )
+        post_issue_comment(client, pr_number, summary_body)
+        write_step_summary("PR #%s 的只读审核总结已发布（提交 %s）。" % (pr_number, current_sha[:7]))
+        return 0
     if not isinstance(latest, dict):
         raise ReviewError("合并前读取 PR #%s 失败" % pr_number)
     latest_sha = str((latest.get("head") or {}).get("sha") or "")

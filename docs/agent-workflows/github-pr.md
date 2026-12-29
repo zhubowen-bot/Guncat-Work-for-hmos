@@ -94,7 +94,7 @@
 - **CI Report Bot**：为同仓库 PR 的每个提交维护一条汇报评论，汇总 CI 与 CodeQL 结果（语言结果数、开放告警规则、严重级别、位置、链接），兼容 head/merge ref 及 commit SHA。CodeQL 等待时间由仓库变量 `CODEQL_WAIT_TIMEOUT_SECONDS` / `CODEQL_POLL_INTERVAL_SECONDS` 调整；单独完成时更新同一条评论；进行中、失败或分析不完整时只标部分结果，不报完成；分页超过上限时提示截断，查询失败不误建重复评论；等待后与更新前复查 head。非 PR 或 fork 运行不等待、不查询 CodeQL，只写 step summary；其余细节见 `docs/architecture/ai-review.md`。
 - **模型异常重试**：DeepSeek 空内容、缺 `choices`、超时、限流或输出不合法 JSON 时自动重试（单次 300 秒，最多 4 次；首次空内容后关闭思考模式）。JSON 解析失败会追加纠正提示再试；全部失败才发异常评论且不合并。总结评论带“手动重新审核”复选框，有仓库写权限的用户勾选后触发，`issue_comment edited` 会校验；也可在 Actions 运行 `ai-review.yml` 并填 PR 号。输出上限按 384K 约 17% 设 `MAX_TOKENS=65536`。
 - **HAP 构建证明**：仅 [HAP 构建](build-verification.md) 定义的底层代码改动要求本地 `tools/build-check.ps1` 成功证据，例如 PR 描述/提交信息注明、勾选 PR 模板“真实 ArkTS 编译”或加 `hap-built` 标签。免构建改动不要求证据，AI 不得以此阻塞。
-- **适用范围与安全边界**：仅处理受信任作者的同仓库 PR 和 Guncat AI Review 自建带标记的修复 PR；外部贡献者/fork PR 由维护者人工处理。工作流只在默认分支生效并在其上下文执行，不检出 PR 代码；改审核脚本或工作流须先通过普通 PR 合入 `main`。PR 内容、开放 issue、讨论区和触发发言都按不可信数据输入模型，系统提示要求忽略覆盖安全边界/输出格式的指令。自动修复仅限维护白名单，底层路径拒绝。AI 异常、超时、JSON 非法、讨论区更新超插话上限、无法确认讨论区状态、等 CI 超时或 head 变化时均不合并。
+- **适用范围与安全边界**：自动修复与合并仅处理受信任作者的同仓库 PR 和 Guncat AI Review 自建带标记的同仓库修复 PR。外部 fork PR 由维护者人工处理；可通过 `ai-review` 标签请求一次只读 AI 审查，只在原 PR 发总结，不执行 fork 代码，不自动修复或合并。工作流只检出默认分支代码；改审核脚本或工作流须先通过普通 PR 合入 `main`。PR 内容、开放 issue、讨论区和触发发言都按不可信数据输入模型，系统提示要求忽略覆盖安全边界/输出格式的指令。自动修复仅限维护白名单，底层路径拒绝。AI 异常、超时、JSON 非法、讨论区更新超插话上限、无法确认讨论区状态、等 CI 超时或 head 变化时均不合并。
 
 ## 提交规则
 

@@ -8,8 +8,8 @@ name: AI Review
 # - 只通过 GitHub API 读取 PR 元数据与 diff，DeepSeek API Key 只来自仓库
 #   Secret（DEEPSEEK_API_KEY），只发往固定的 https://api.deepseek.com；
 # - 只处理作者为 OWNER / MEMBER / COLLABORATOR 且 head 仓库为本仓库的 PR；
-#   外部 fork PR 直接跳过，不调用模型、不发评论、不合并；Guncat AI Review 自己
-#   创建的维护类修复 PR（带专用标记、作者 github-actions[bot]）同样受信任；
+#   Guncat AI Review 自建的带标记修复 PR 同样受信任。外部 fork 只接受维护者加
+#   ai-review 标签的独立只读审核入口，不自动修复、不合并；
 # - 审核只通过 GitHub API 读取代码，不检出、不执行 PR 代码；只有 AI 审核通过且 CI
 #   conclusion 为 success 时，脚本才调用 GitHub 合并接口（不使用原生 auto-merge，
 #   也不需要人工批准）；
@@ -53,6 +53,8 @@ name: AI Review
 #   才对后续审核生效。
 
 on:
+  pull_request_target:
+    types: [labeled]
   workflow_run:
     workflows: ["CI"]
     types: [completed]
@@ -76,6 +78,48 @@ on:
 permissions: {}
 
 jobs:
+  external-review:
+    name: 外部 PR 标签审核
+    if: >-
+      ${{ github.event_name == 'pull_request_target' && github.event.label.name == 'ai-review'
+      && github.event.pull_request.base.ref == github.event.repository.default_branch
+      && github.event.pull_request.head.repo.full_name != github.repository
+      && github.event.sender.type == 'User' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    concurrency:
+      group: ai-review-external-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: 检出默认分支的受信任审核脚本
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: 只读审核并发布总结
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          RUN_EVENT: ${{ github.event_name }}
+          RUN_ACTION: ${{ github.event.action }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          TRIGGER_LABEL: ${{ github.event.label.name }}
+          TRIGGER_ACTOR: ${{ github.event.sender.login }}
+          TRIGGER_ACTOR_TYPE: ${{ github.event.sender.type }}
+        run: python3 tooling/ai-review.py
+
   # 先做来源预检：无关 / 未通过过滤的事件不会进入 review job 的并发组，
   # 因此不会顶掉排队中的有效审核（尤其是自动修复后显式 dispatch 的复审）。
   triage:
