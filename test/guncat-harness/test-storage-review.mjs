@@ -473,6 +473,33 @@ const makeCompactionFixture = () => {
   return { conv, state, usage, messages: [system, userLoop, assistantLoop] };
 };
 
+const makeAutoCompactionFixture = () => {
+  const state = new ConversationContextState();
+  const usage = new ContextUsageAnchor();
+  usage.provider = 'p';
+  usage.model = 'm';
+  usage.promptTokens = 20;
+  usage.promptChars = 200;
+  state.usage = usage;
+  const conv = { id: 'conv-compact', mode: 'work', messages: [], contextState: state };
+  const loopMessages = [LoopMessageStub.system('system')];
+  for (let i = 0; i < 15; i++) {
+    const id = 'm' + i.toString();
+    const text = '历史消息' + i.toString();
+    const stored = i % 2 === 0 ?
+      Message.ofUser(id, text, text, []) :
+      Message.ofAssistant(id, text);
+    stored.timestamp = i + 1;
+    const loop = i % 2 === 0 ?
+      LoopMessageStub.user(text) :
+      LoopMessageStub.assistant(text, []);
+    loop.sourceMessageId = id;
+    conv.messages.push(stored);
+    loopMessages.push(loop);
+  }
+  return { conv, state, usage, messages: loopMessages };
+};
+
 {
   const fixture = makeCompactionFixture();
   const vm = new CompactVm();
@@ -511,6 +538,7 @@ const makeCompactionFixture = () => {
 
 {
   const fixture = makeCompactionFixture();
+  const originalMessages = fixture.messages.slice();
   const vm = new CompactVm();
   const signal = new AbortSignalStub();
   Object.assign(vm, {
@@ -538,10 +566,109 @@ const makeCompactionFixture = () => {
   assert.match(outcome.error, /无法保存/);
   assert.equal(fixture.state.checkpoint, null, 'failed write must roll back new checkpoint');
   assert.equal(fixture.state.usage, fixture.usage, 'failed write must restore usage anchor');
+  assert.deepEqual(fixture.messages, originalMessages,
+    'failed write must keep the manual active window unchanged');
+  assert.equal(outcome.compacted, false,
+    'unconfirmed write must not report a compacted model window');
+  assert.equal(outcome.afterChars, outcome.beforeChars);
   assert.equal(vm.lastWorkPromptTokens, 123);
   assert.equal(vm.lastWorkPromptChars, 456);
   assert.equal(persistCalls, 2);
   assert.equal(flushCalls, 2, 'rollback attempts to write the restored state');
+}
+
+{
+  const fixture = makeAutoCompactionFixture();
+  const originalMessages = fixture.messages.slice();
+  const vm = new CompactVm();
+  const signal = new AbortSignalStub();
+  Object.assign(vm, {
+    apiConfig: { model: 'm', provider: 'p' },
+    loopThinkingEnabled: false,
+    loopEffortForRequest: '',
+    webSearchEnabled: false,
+    interactiveTier: '',
+    abortSignal: signal,
+    runningConvId: fixture.conv.id,
+    lastWorkPromptTokens: 123,
+    lastWorkPromptChars: 456
+  });
+  agentLoopStub.summarizeHistory = async () => '自动摘要';
+  let persistCalls = 0;
+  let flushCalls = 0;
+  vm.persistConversations = async () => {
+    persistCalls++;
+    assert.deepEqual(fixture.messages, originalMessages,
+      'automatic compaction must keep the active window until write confirmation');
+    return true;
+  };
+  vm.flushConversations = async () => {
+    flushCalls++;
+    assert.deepEqual(fixture.messages, originalMessages,
+      'automatic compaction must not replace the window before flush confirmation');
+    return flushCalls !== 1;
+  };
+  const outcome = await vm.compactWorkHistoryIfNeeded(
+    fixture.messages, false, 'work', fixture.conv, false, signal);
+  assert.equal(outcome.persisted, false);
+  assert.equal(outcome.compacted, false, 'failed automatic write must not leave a temporary summary window');
+  assert.equal(outcome.afterChars, 0);
+  assert.deepEqual(fixture.messages, originalMessages,
+    'failed automatic write must keep the active loop history unchanged');
+  assert.equal(fixture.state.checkpoint, null);
+  assert.equal(fixture.state.usage, fixture.usage);
+  assert.equal(vm.lastWorkPromptTokens, 123);
+  assert.equal(vm.lastWorkPromptChars, 456);
+  assert.equal(persistCalls, 2);
+  assert.equal(flushCalls, 2);
+}
+
+{
+  const fixture = makeAutoCompactionFixture();
+  const originalMessages = fixture.messages.slice();
+  const vm = new CompactVm();
+  const signal = new AbortSignalStub();
+  Object.assign(vm, {
+    apiConfig: { model: 'm', provider: 'p' },
+    loopThinkingEnabled: false,
+    loopEffortForRequest: '',
+    webSearchEnabled: false,
+    interactiveTier: '',
+    abortSignal: signal,
+    runningConvId: fixture.conv.id,
+    lastWorkPromptTokens: 123,
+    lastWorkPromptChars: 456
+  });
+  agentLoopStub.summarizeHistory = async () => '自动摘要';
+  let persistCalls = 0;
+  let flushCalls = 0;
+  vm.persistConversations = async () => {
+    persistCalls++;
+    assert.deepEqual(fixture.messages, originalMessages,
+      'automatic compaction must keep the active window before persistence');
+    return true;
+  };
+  vm.flushConversations = async () => {
+    flushCalls++;
+    assert.deepEqual(fixture.messages, originalMessages,
+      'automatic compaction must keep the active window until confirmed persistence');
+    return true;
+  };
+  const outcome = await vm.compactWorkHistoryIfNeeded(
+    fixture.messages, false, 'work', fixture.conv, false, signal);
+  assert.equal(outcome.persisted, true);
+  assert.equal(outcome.compacted, true);
+  assert.equal(outcome.error, '');
+  assert.ok(outcome.afterChars > 0);
+  assert.equal(persistCalls, 1);
+  assert.equal(flushCalls, 1);
+  assert.equal(fixture.messages.length, 14,
+    'confirmed persistence replaces the active history with summary plus retained tail');
+  assert.ok(fixture.messages[1].content.includes('自动摘要'));
+  assert.equal(fixture.state.checkpoint.id, 'cp-test');
+  assert.equal(fixture.state.usage, null);
+  assert.equal(vm.lastWorkPromptTokens, 0);
+  assert.equal(vm.lastWorkPromptChars, 0);
 }
 
 const quietConsole = { error: () => {}, log: () => {} };
