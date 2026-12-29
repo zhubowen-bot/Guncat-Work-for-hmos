@@ -11,7 +11,10 @@ import { ChatViewModel } from '../viewmodel/ChatViewModel';
 struct StorageSpacePage {
   @State private view: string = 'overview';
   @State private snapshot: StorageSnapshot = new StorageSnapshot();
-  @State private loading: boolean = true;
+  @State private loading: boolean = false;
+  @State private detailsLoading: boolean = false;
+  private scanInProgress: boolean = false;
+  private refreshPending: boolean = false;
   @State private error: string = '';
   @State private busy: boolean = false;
   @State private autoEnabled: boolean = false;
@@ -39,13 +42,44 @@ struct StorageSpacePage {
     this.autoFiles = await StorageManager.loadBoolean(this.ctx, StorageCleanupSettings.WORKSPACES, false);
     this.days = await StorageCleanupSettings.days(this.ctx);
   }
-  private async refresh(): Promise<void> {
-    if (this.ctx === null || this.loading && this.snapshot.total > 0) { return; }
+  private async refresh(afterCleanup: boolean = false): Promise<void> {
+    if (this.ctx === null) { return; }
+    if (this.busy && !afterCleanup) { return; }
+    if (this.scanInProgress) {
+      if (afterCleanup) { this.refreshPending = true; }
+      return;
+    }
+    this.scanInProgress = true;
     this.loading = true;
+    this.detailsLoading = true;
     this.error = '';
-    try { this.snapshot = await StorageSpaceService.scan(this.ctx); }
-    catch (e) { this.error = '无法读取存储信息，请稍后重试'; }
-    this.loading = false;
+    try {
+      let result: StorageSnapshot = await StorageSpaceService.scanSummary();
+      this.snapshot = result;
+      this.loading = false;
+      let details: StorageSnapshot = await StorageSpaceService.scanDetails(this.ctx);
+      details.total = result.total;
+      details.free = result.free;
+      details.app = result.app;
+      details.installation = result.installation;
+      details.cache = result.cache;
+      details.data = result.data;
+      this.snapshot = details;
+    } catch (e) { this.error = '无法读取存储信息，请稍后重试'; }
+    finally {
+      this.loading = false;
+      this.detailsLoading = false;
+      this.scanInProgress = false;
+      if (this.refreshPending) {
+        this.refreshPending = false;
+        this.refresh(true);
+      }
+    }
+  }
+  // 清理可能跨多个 await；从操作开始到结束发生的扫描都必须以清理后的数据补扫。
+  private async refreshAfterCleanup(): Promise<void> {
+    if (this.scanInProgress) { this.refreshPending = true; return; }
+    await this.refresh(true);
   }
   private async saveSwitch(key: string, value: boolean): Promise<void> {
     if (this.ctx === null) { return; }
@@ -102,7 +136,7 @@ struct StorageSpacePage {
     } catch (e) { message = '部分内容未能清理，请重试'; }
     this.busy = false;
     promptAction.showToast({ message: message });
-    await this.refresh();
+    await this.refreshAfterCleanup();
   }
   private title(): string {
     if (this.view === 'detail') { return '占用详情'; }
@@ -184,9 +218,13 @@ struct StorageSpacePage {
       .width('100%').margin({ top: 12 })
     Text('以下为数据目录内的文件大小，占应用数据的比例；其余包含配置及其他运行数据。')
       .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
-    this.detailRow('工作区文件', this.snapshot.workspace, this.snapshot.data)
-    this.detailRow('对话存档与事件日志', this.snapshot.history, this.snapshot.data)
-    this.detailRow('Python 运行环境', this.snapshot.runtime, this.snapshot.data)
+    if (this.detailsLoading) {
+      Text('正在计算数据明细…').fontSize(13).fontColor($r('app.color.text_secondary')).width('100%')
+    } else {
+      this.detailRow('工作区文件', this.snapshot.workspace, this.snapshot.data)
+      this.detailRow('对话存档与事件日志', this.snapshot.history, this.snapshot.data)
+      this.detailRow('Python 运行环境', this.snapshot.runtime, this.snapshot.data)
+    }
     Text('系统统计与文件大小的计算口径可能不同，明细比例不一定相加为 100%。')
       .fontSize(12).fontColor($r('app.color.text_secondary')).width('100%')
   }

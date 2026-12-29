@@ -14,7 +14,7 @@ export class StorageSnapshot {
 }
 
 export class StorageSpaceService {
-  static async scan(ctx: common.UIAbilityContext): Promise<StorageSnapshot> {
+  static async scanSummary(): Promise<StorageSnapshot> {
     let stats: storageStatistics.BundleStats = await storageStatistics.getCurrentBundleStats();
     let result: StorageSnapshot = new StorageSnapshot();
     result.total = await storageStatistics.getTotalSize();
@@ -23,6 +23,10 @@ export class StorageSpaceService {
     result.cache = stats.cacheSize;
     result.data = stats.dataSize;
     result.app = stats.appSize + stats.cacheSize + stats.dataSize;
+    return result;
+  }
+  static async scanDetails(ctx: common.UIAbilityContext): Promise<StorageSnapshot> {
+    let result: StorageSnapshot = new StorageSnapshot();
     result.workspace = await StorageSpaceService.measure(ctx.filesDir + '/workspaces');
     let archive: number = await StorageSpaceService.measure(ctx.filesDir + '/guncat_conversations.json');
     let backup: number = await StorageSpaceService.measure(ctx.filesDir + '/guncat_conversations.json.bak');
