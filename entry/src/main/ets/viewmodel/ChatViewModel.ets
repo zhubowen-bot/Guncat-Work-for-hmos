@@ -249,20 +249,30 @@ export class ChatViewModel {
   // 当前会话是否工作模式(由会话自身 mode 决定, 切换会话自动跟随)
   get workMode(): boolean {
     let conv: Conversation | null = this.currentConversation;
-    return conv !== null && conv.mode === Constants.MODE_WORK;
+    if (conv !== null) {
+      return conv.mode === Constants.MODE_WORK;
+    }
+    return this.currentAgent !== null && this.currentAgent.id === Constants.WORK_AGENT_ID;
   }
 
   // 当前会话是否交互模式(Intelligent UI); 与工作模式共用 Agent Loop, 仅提示词与渲染不同
   get interactiveMode(): boolean {
     let conv: Conversation | null = this.currentConversation;
-    return conv !== null && conv.mode === Constants.MODE_INTERACTIVE;
+    if (conv !== null) {
+      return conv.mode === Constants.MODE_INTERACTIVE;
+    }
+    return this.currentAgent !== null && this.currentAgent.id === Constants.INTERACTIVE_AGENT_ID;
   }
 
   // 当前会话是否走 Agent Loop(工作模式或交互模式)
   get agentLoopMode(): boolean {
     let conv: Conversation | null = this.currentConversation;
-    return conv !== null &&
-      (conv.mode === Constants.MODE_WORK || conv.mode === Constants.MODE_INTERACTIVE);
+    if (conv !== null) {
+      return conv.mode === Constants.MODE_WORK || conv.mode === Constants.MODE_INTERACTIVE;
+    }
+    return this.currentAgent !== null &&
+      (this.currentAgent.id === Constants.WORK_AGENT_ID ||
+        this.currentAgent.id === Constants.INTERACTIVE_AGENT_ID);
   }
 
   // Agent Loop 模式的界面标识与文案(工作模式 / 交互模式共用时间线布局)
@@ -401,8 +411,8 @@ export class ChatViewModel {
         this.conversations[i].agentId = Constants.INTERACTIVE_AGENT_ID;
       }
     }
-    // 同一智能体名下只该有一条空的新对话: 清掉旧版本可能堆出来的重复空草稿
-    this.pruneStaleEmptyDrafts();
+    // 旧版每个模式各留一条空草稿。升级时合并为一条, 已有工作区文件不能丢。
+    this.consolidateEmptyDrafts();
     // 启动清扫: 清掉没有对应会话的工作区目录与会话事件日志(旧版本残留/删除过程中崩溃/运行中被删后又被写回)。
     // 延后到首屏之后再做: 它要遍历 workspaces/sessions 目录, 大目录时会让冷启动
     // 多卡几百毫秒。清扫只处理孤儿, 晚一两秒没有任何副作用。
@@ -424,29 +434,25 @@ export class ChatViewModel {
         firstAgent = this.agents[i];
       }
     }
-    // interactiveAgent 必然存在(上面已 splice 进列表), firstAgent 只是极端兜底
-    this.currentAgent = interactiveAgent !== null ? interactiveAgent : firstAgent;
-    if (this.currentAgent !== null) {
-      // 落盘保持与实际一致(其他路径只读不依赖它, 但别让存档停在一个过期的智能体上)
-      await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_AGENT_ID, this.currentAgent.id);
-    }
-
-    // 每次重新打开应用都自动新建对话；若该智能体最后一条对话还是空的则直接复用
-    if (this.currentAgent !== null) {
-      let latest: Conversation | null = this.findLatestConversationForAgent(this.currentAgent.id);
-      if (latest === null || latest.messages.length > 0) {
-        await this.startNewConversation();
+    // interactiveAgent 必然存在(上面已 splice 进列表), firstAgent 只是极端兜底。
+    // 启动固定进入交互模式。已有统一草稿就打开它; 没有草稿时不凭空创建,
+    // 等用户点"新建对话"、首次发送或主动换挡时再创建。
+    let startupAgent: Agent | null = interactiveAgent !== null ? interactiveAgent : firstAgent;
+    if (startupAgent !== null) {
+      this.currentAgent = startupAgent;
+      if (this.context !== null) {
+        await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_AGENT_ID, startupAgent.id);
+      }
+      let draft: Conversation | null = this.findDraftConversation();
+      if (draft !== null) {
+        await this.openDraftForAgent(startupAgent.id);
       } else {
-        this.currentConversationId = latest.id;
-        LLMProtocol.bindConversationSession(latest.id);
-        this.releaseOldImagePayloads(latest);
+        this.currentConversationId = '';
         if (this.context !== null) {
-          await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_CONV_ID, latest.id);
+          await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_CONV_ID, '');
         }
       }
     }
-    // 每次启动都按当前智能体重置深度思考开关（效率模式关、专家模式开）
-    await this.applyAgentThinkingDefault();
     this.ready = true;
     setTimeout((): void => { this.runAutomaticStorageCleanup(); }, 2000);
   }
@@ -464,90 +470,77 @@ export class ChatViewModel {
     return latest;
   }
 
-  // 目标智能体最近一条"空对话"(新建后还没发过消息)。胶囊换挡复用它, 避免来回换挡反复建会话。
-  // 空对话不等于空工作区(系统分享/拍照可能先落文件), 这类草稿同样复用, 不能因为"没消息"就丢掉。
-  private findLatestEmptyConversationForAgent(agentId: string): Conversation | null {
-    let latest: Conversation | null = null;
-    for (let i: number = 0; i < this.conversations.length; i++) {
-      let c: Conversation = this.conversations[i];
-      if (c.agentId !== agentId || c.messages.length > 0) {
-        continue;
-      }
-      if (latest === null || c.createdAt > latest.createdAt) {
-        latest = c;
-      }
-    }
-    return latest;
-  }
-
-  // 带工作区文件的空草稿(分享/拍照先落盘、用户还没发消息)。这类空对话不能删,
-  // 新建对话时直接复用它, 避免同一智能体堆出第二条空对话。
-  private findLatestFileBackedEmptyDraftForAgent(agentId: string): Conversation | null {
-    let latest: Conversation | null = null;
-    for (let i: number = 0; i < this.conversations.length; i++) {
-      let c: Conversation = this.conversations[i];
-      if (c.agentId !== agentId || c.messages.length > 0) {
-        continue;
-      }
-      if (!this.conversationWorkspaceHasFiles(c)) {
-        continue;
-      }
-      if (latest === null || c.createdAt > latest.createdAt) {
-        latest = c;
-      }
-    }
-    return latest;
-  }
-
-  // 同一智能体名下只保留一条空的新对话: 清掉其余没有工作区文件的空草稿。
-  // keepId 指定的空草稿保留(调用方准备复用它); 带工作区文件的空草稿一律不删。
-  private pruneEmptyConversationsForAgent(agentId: string, keepId: string): void {
-    let next: Conversation[] = [];
-    let removed: boolean = false;
-    for (let i: number = 0; i < this.conversations.length; i++) {
-      let c: Conversation = this.conversations[i];
-      if (c.agentId !== agentId || c.messages.length > 0 || c.id === keepId ||
-        this.conversationWorkspaceHasFiles(c)) {
-        next.push(c);
-        continue;
-      }
-      this.deleteConversationData(c.id);
-      removed = true;
-      if (c.id === this.currentConversationId) {
-        this.currentConversationId = '';
-      }
-    }
-    if (removed) {
-      this.conversations = next;
-      this.persistConversations();
-    }
-  }
-
-  // 启动时清理旧版本遗留的重复空草稿: 每个智能体只保留最新一条, 且只删没有工作区文件的。
-  private pruneStaleEmptyDrafts(): void {
-    let agentIds: string[] = [];
-    let kept: Conversation[] = [];
+  private findDraftConversation(): Conversation | null {
+    let draft: Conversation | null = null;
     for (let i: number = 0; i < this.conversations.length; i++) {
       let c: Conversation = this.conversations[i];
       if (c.messages.length > 0) {
         continue;
       }
-      let idx: number = -1;
-      for (let k: number = 0; k < agentIds.length; k++) {
-        if (agentIds[k] === c.agentId) {
-          idx = k;
-          break;
-        }
-      }
-      if (idx === -1) {
-        agentIds.push(c.agentId);
-        kept.push(c);
-      } else if (c.createdAt > kept[idx].createdAt) {
-        kept[idx] = c;
+      if (draft === null || c.createdAt > draft.createdAt) {
+        draft = c;
       }
     }
-    for (let i: number = 0; i < agentIds.length; i++) {
-      this.pruneEmptyConversationsForAgent(agentIds[i], kept[i].id);
+    return draft;
+  }
+
+  private agentById(agentId: string): Agent | null {
+    for (let i: number = 0; i < this.agents.length; i++) {
+      if (this.agents[i].id === agentId) {
+        return this.agents[i];
+      }
+    }
+    return null;
+  }
+
+  private modeForAgent(agentId: string): string {
+    if (agentId === Constants.WORK_AGENT_ID) {
+      return Constants.MODE_WORK;
+    }
+    if (agentId === Constants.INTERACTIVE_AGENT_ID) {
+      return Constants.MODE_INTERACTIVE;
+    }
+    return Constants.MODE_CHAT;
+  }
+
+  // 旧版本按智能体/模式各保留一条空草稿。保留最新一条作为统一草稿,
+  // 将其余草稿的工作区逐个并入; 合并失败时保留来源记录, 下次启动可继续。
+  private consolidateEmptyDrafts(): void {
+    if (this.context === null) {
+      return;
+    }
+    let kept: Conversation | null = null;
+    for (let i: number = 0; i < this.conversations.length; i++) {
+      let c: Conversation = this.conversations[i];
+      if (c.messages.length > 0) {
+        continue;
+      }
+      if (kept === null || c.createdAt > kept.createdAt) {
+        kept = c;
+      }
+    }
+    if (kept === null) {
+      return;
+    }
+    let canonical: Conversation = kept;
+    let next: Conversation[] = [];
+    let removed: boolean = false;
+    for (let i: number = 0; i < this.conversations.length; i++) {
+      let c: Conversation = this.conversations[i];
+      if (c.messages.length > 0 || c.id === canonical.id) {
+        next.push(c);
+        continue;
+      }
+      if (!WorkFileService.mergeWorkspace(this.context, c.id, canonical.id)) {
+        next.push(c);
+        continue;
+      }
+      this.deleteConversationData(c.id);
+      removed = true;
+    }
+    if (removed) {
+      this.conversations = next;
+      this.persistConversations();
     }
   }
 
@@ -570,31 +563,19 @@ export class ChatViewModel {
     if (this.context !== null) {
       await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_AGENT_ID, agentId);
     }
-    // 切换到该 agent 的最新对话
+    // 侧栏选智能体优先进入该智能体的历史; 没有历史时复用并改绑统一草稿。
     let latest: Conversation | null = this.findLatestConversationForAgent(agentId);
     if (latest !== null) {
-      this.openConversation(latest.id);
+      await this.openConversation(latest.id);
     } else {
-      this.startNewConversation();
+      await this.openDraftForAgent(agentId);
     }
   }
 
-  // 胶囊换挡专用: 切到目标模式, 并落在该模式的"新建对话"上, **不进入历史会话**。
-  //
-  // 与 selectAgent 的差别:
-  //   1. 只找空对话, 不找 latest —— 目标模式有历史时也不会被带进历史;
-  //   2. 目标模式已有空对话就复用(来回换挡始终停在同一条新对话上), 同智能体名下多余的空草稿顺手回收;
-  //   3. 没有空对话才新建, 且不清理换挡前的空对话 —— 交互/工作两个模式各自保留一份
-  //      未使用的新对话, 反复换挡不会一边建一边删, 也不会越换越多。
-  // 侧边栏/抽屉选择智能体仍走 selectAgent(打开该智能体最新会话), 那里才是"看历史"的入口。
-  async selectAgentForNewConversation(agentId: string): Promise<void> {
-    let target: Agent | null = null;
-    for (let i: number = 0; i < this.agents.length; i++) {
-      if (this.agents[i].id === agentId) {
-        target = this.agents[i];
-        break;
-      }
-    }
+  // 打开唯一草稿并把"最终采用哪个智能体"设为当前选择。
+  // 草稿的消息数仍为 0, 因而切多少次都不换会话 ID、不搬工作区; 首次发送后归属才固化。
+  private async openDraftForAgent(agentId: string): Promise<void> {
+    let target: Agent | null = this.agentById(agentId);
     if (target === null) {
       return;
     }
@@ -605,19 +586,21 @@ export class ChatViewModel {
     if (this.context !== null) {
       await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_AGENT_ID, agentId);
     }
-    let draft: Conversation | null = this.findLatestEmptyConversationForAgent(agentId);
-    // 该智能体名下多余的空草稿(历史版本点新建堆出来的)顺手回收, 只留准备复用的这一条
-    this.pruneEmptyConversationsForAgent(agentId, draft !== null ? draft.id : '');
+    let draft: Conversation | null = this.findDraftConversation();
     if (draft !== null) {
-      if (draft.id !== this.currentConversationId) {
-        await this.openConversation(draft.id);
-      } else {
-        // 已经站在这条新对话上: 只需让 UI 跟随 currentAgent 的变化重算胶囊
-        this.notifyUIChange();
-      }
+      draft.agentId = agentId;
+      draft.mode = this.modeForAgent(agentId);
+      draft.title = '';
+      this.persistConversations();
+      await this.openConversation(draft.id);
       return;
     }
     await this.createConversationForCurrentAgent();
+  }
+
+  // 胶囊换挡或抽屉选择"新对话"都走这里: 不进入历史, 复用唯一草稿并改待定归属。
+  async selectAgentForNewConversation(agentId: string): Promise<void> {
+    await this.openDraftForAgent(agentId);
   }
 
   // 打开/切换对话
@@ -674,39 +657,26 @@ export class ChatViewModel {
     }
   }
 
-  // 新建对话(模式由当前智能体决定: work → 工作模式, interactive → 交互模式, 其他 → 聊天模式)
+  // 新建对话: 历史会话上点新建时, 打开/创建唯一草稿并把待定模式设为当前智能体。
+  // 已经站在空草稿上则什么也不做, 草稿中的文件不能因为重复点击而丢失。
   async startNewConversation(): Promise<void> {
     if (this.currentAgent === null) {
       return;
     }
-    let agentId: string = this.currentAgent.id;
-    // 同一智能体名下只允许有一条空的新对话。用户可能正站在该模式的历史会话上点"新建",
-    // 之前留下的空草稿并不在当前位 —— 按智能体清理所有没有工作区文件的空草稿, 不只是当前这条。
-    let fileDraft: Conversation | null = this.findLatestFileBackedEmptyDraftForAgent(agentId);
-    this.pruneEmptyConversationsForAgent(agentId, fileDraft !== null ? fileDraft.id : '');
-    if (fileDraft !== null) {
-      // 带工作区文件的空草稿(分享/拍照先落盘)不能删: 直接复用它, 不再堆出第二条空对话
-      if (fileDraft.id !== this.currentConversationId) {
-        await this.openConversation(fileDraft.id);
-      } else {
-        this.notifyUIChange();
-      }
+    let conv: Conversation | null = this.currentConversation;
+    if (conv !== null && conv.messages.length === 0) {
+      this.notifyUIChange();
       return;
     }
-    await this.createConversationForCurrentAgent();
+    await this.openDraftForAgent(this.currentAgent.id);
   }
 
-  // 按当前智能体创建一条新会话并切过去。调用方负责决定是否先清理旧空对话。
+  // 按当前智能体创建唯一草稿并切过去。
   private async createConversationForCurrentAgent(): Promise<void> {
     if (this.currentAgent === null) {
       return;
     }
-    let mode: string = Constants.MODE_CHAT;
-    if (this.currentAgent.id === Constants.WORK_AGENT_ID) {
-      mode = Constants.MODE_WORK;
-    } else if (this.currentAgent.id === Constants.INTERACTIVE_AGENT_ID) {
-      mode = Constants.MODE_INTERACTIVE;
-    }
+    let mode: string = this.modeForAgent(this.currentAgent.id);
     let conv: Conversation = Conversation.create(this.currentAgent.id, '', mode);
     this.conversations.unshift(conv);
     this.currentConversationId = conv.id;
@@ -894,23 +864,11 @@ export class ChatViewModel {
     this.persistConversations();
     if (this.currentConversationId === convId) {
       this.currentConversationId = '';
-      if (this.conversations.length > 0) {
+      let draft: Conversation | null = this.findDraftConversation();
+      if (draft !== null) {
+        this.currentConversationId = draft.id;
+      } else if (this.conversations.length > 0) {
         this.currentConversationId = this.conversations[0].id;
-      } else {
-        // 创建新对话(模式跟随当前智能体)
-        if (this.currentAgent !== null) {
-          let newMode: string = Constants.MODE_CHAT;
-          if (this.currentAgent.id === Constants.WORK_AGENT_ID) {
-            newMode = Constants.MODE_WORK;
-          } else if (this.currentAgent.id === Constants.INTERACTIVE_AGENT_ID) {
-            newMode = Constants.MODE_INTERACTIVE;
-          }
-          let conv: Conversation = Conversation.create(this.currentAgent.id, '', newMode);
-          this.conversations.unshift(conv);
-          this.currentConversationId = conv.id;
-          // 新建对话时按当前智能体重置深度思考开关（效率模式关、专家模式开）
-          await this.applyAgentThinkingDefault();
-        }
       }
       if (this.context !== null && this.currentConversationId !== '') {
         await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_CONV_ID, this.currentConversationId);
@@ -1221,22 +1179,20 @@ export class ChatViewModel {
   // 进入时走 selectAgentForNewConversation —— 胶囊换挡落在"新建对话"上, 不会被带进该模式的历史会话;
   // 退出时仍回到最近聊天智能体的最新会话。
   async setInteractiveMode(enabled: boolean): Promise<void> {
-    if (enabled === this.interactiveMode) {
+    let conv: Conversation | null = this.currentConversation;
+    if ((enabled && this.interactiveMode && conv !== null && conv.messages.length === 0) ||
+      (!enabled && !this.interactiveMode)) {
       return;
     }
     if (this.isStreaming || this.isParsing) {
       promptAction.showToast({ message: '请等待当前任务完成后再切换模式', duration: 2000 });
       return;
     }
-    let targetId: string = enabled ? Constants.INTERACTIVE_AGENT_ID : this.lastChatAgentId;
-    if (targetId === '') {
-      return;
-    }
-    // 胶囊换挡(进入目标模式)落在该模式的新建对话上; 退出模式仍回到最近聊天智能体的最新会话
+    // 进入模式总是回到唯一草稿并改待定状态; 退出仍回到最近聊天智能体的最新会话。
     if (enabled) {
-      await this.selectAgentForNewConversation(targetId);
-    } else {
-      await this.selectAgent(targetId);
+      await this.openDraftForAgent(Constants.INTERACTIVE_AGENT_ID);
+    } else if (this.lastChatAgentId !== '') {
+      await this.selectAgent(this.lastChatAgentId);
     }
     this.notifyUIChange();
   }
@@ -1245,22 +1201,20 @@ export class ChatViewModel {
   // 进入时走 selectAgentForNewConversation —— 胶囊换挡落在"新建对话"上, 不会被带进该模式的历史会话;
   // 退出时仍回到最近聊天智能体的最新会话。
   async setWorkMode(enabled: boolean): Promise<void> {
-    if (enabled === this.workMode) {
+    let conv: Conversation | null = this.currentConversation;
+    if ((enabled && this.workMode && conv !== null && conv.messages.length === 0) ||
+      (!enabled && !this.workMode)) {
       return;
     }
     if (this.isStreaming || this.isParsing) {
       promptAction.showToast({ message: '请等待当前任务完成后再切换模式', duration: 2000 });
       return;
     }
-    let targetId: string = enabled ? Constants.WORK_AGENT_ID : this.lastChatAgentId;
-    if (targetId === '') {
-      return;
-    }
-    // 胶囊换挡(进入目标模式)落在该模式的新建对话上; 退出模式仍回到最近聊天智能体的最新会话
+    // 进入模式总是回到唯一草稿并改待定状态; 退出仍回到最近聊天智能体的最新会话。
     if (enabled) {
-      await this.selectAgentForNewConversation(targetId);
-    } else {
-      await this.selectAgent(targetId);
+      await this.openDraftForAgent(Constants.WORK_AGENT_ID);
+    } else if (this.lastChatAgentId !== '') {
+      await this.selectAgent(this.lastChatAgentId);
     }
     this.notifyUIChange();
   }
@@ -1290,6 +1244,8 @@ export class ChatViewModel {
   // 会话列表的轻量投影(侧栏/抽屉用, 避免 @Prop 深拷贝全部消息)
   getConversationListItems(): ConversationListItem[] {
     let items: ConversationListItem[] = [];
+    let draft: ConversationListItem | null = null;
+    let draftCreatedAt: number = 0;
     for (let i: number = 0; i < this.conversations.length; i++) {
       let c: Conversation = this.conversations[i];
       let item: ConversationListItem = new ConversationListItem();
@@ -1297,7 +1253,18 @@ export class ChatViewModel {
       item.title = c.title;
       item.agentId = c.agentId;
       item.mode = c.mode;
-      items.push(item);
+      item.isDraft = c.messages.length === 0;
+      if (item.isDraft) {
+        if (draft === null || c.createdAt > draftCreatedAt) {
+          draft = item;
+          draftCreatedAt = c.createdAt;
+        }
+      } else {
+        items.push(item);
+      }
+    }
+    if (draft !== null) {
+      items.unshift(draft);
     }
     return items;
   }
@@ -1419,17 +1386,6 @@ export class ChatViewModel {
       }
     }
     return kept;
-  }
-
-  // 会话工作区里是否已有文件(用于保护"空对话": 空对话也可能带着用户刚分享进来的文件)
-  private conversationWorkspaceHasFiles(conv: Conversation): boolean {
-    if (this.context === null) {
-      return false;
-    }
-    if (conv.mode !== Constants.MODE_WORK && conv.mode !== Constants.MODE_INTERACTIVE) {
-      return false;
-    }
-    return WorkFileService.listWorkspace(this.context, conv.id).length > 0;
   }
 
   // 工作区里的条目数(文件 + 目录), 删除会话时用来判断"要不要先问一句"
@@ -2176,7 +2132,17 @@ export class ChatViewModel {
     promptAction.showToast({ message: '照片已加入附件', duration: 2000 });
   }
 
-  // 系统分享入口(URIs 来自 EntryAbility 解析的 Share Kit / ability.params.stream / want.uri)
+  private isImagePickedFile(file: PickedFile): boolean {
+    if (file.fileType.startsWith('image/')) {
+      return true;
+    }
+    let lower: string = file.name.toLowerCase();
+    return lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') ||
+      lower.endsWith('.webp') || lower.endsWith('.gif') || lower.endsWith('.bmp') ||
+      lower.endsWith('.heic') || lower.endsWith('.heif');
+  }
+
+  // 系统分享 / 打开方式入口(URIs 来自 EntryAbility 解析的 Share Kit / ability.params.stream / want.uri)
   async acceptSharedFiles(uris: string[]): Promise<void> {
     if (uris.length === 0) {
       return;
@@ -2185,6 +2151,25 @@ export class ChatViewModel {
     if (files.length === 0) {
       promptAction.showToast({ message: '无法读取分享的文件', duration: 2000 });
       return;
+    }
+    // 文档等非图片文件进入尚未发送的统一草稿时, 直接采用工作模式。
+    // 只改草稿的待定归属, 不换会话 ID; 用户仍可继续换挡。历史会话不自动切走。
+    let convNow: Conversation | null = this.currentConversation;
+    if (convNow === null && this.currentAgent !== null) {
+      await this.openDraftForAgent(this.currentAgent.id);
+      convNow = this.currentConversation;
+    }
+    if (convNow !== null && convNow.messages.length === 0) {
+      let hasNonImage: boolean = false;
+      for (let i: number = 0; i < files.length; i++) {
+        if (!this.isImagePickedFile(files[i])) {
+          hasNonImage = true;
+          break;
+        }
+      }
+      if (hasNonImage && convNow.agentId !== Constants.WORK_AGENT_ID) {
+        await this.openDraftForAgent(Constants.WORK_AGENT_ID);
+      }
     }
     // 两条去向, 顺序有讲究: 先落工作区, 再进附件区解析(解析要调多模态接口, 可能几秒,
     // 工作区那份不该跟着一起等)。

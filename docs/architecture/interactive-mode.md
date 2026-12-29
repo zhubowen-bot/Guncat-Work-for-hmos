@@ -8,7 +8,7 @@
 ## 1. 身份与会话模型
 
 - **虚拟智能体**：`Constants.INTERACTIVE_AGENT_ID = 'interactive'`，由 `ChatViewModel.buildInteractiveAgent()` 注入 `agents` 列表**首位**（`ChatViewModel.restoreState()` 先 `unshift` 交互模式，再 `splice(1, 0)` 插入工作模式，所以分组里交互在上、工作在下）；`AgentDrawerView` 把它和工作模式一起归入「Agent引擎（推荐）」分组，`DswSidebar` 则归入「引擎」分组（`workAgents()` 判定两个 id）。
-- **会话绑定**：`Conversation.mode = 'chat' | 'work' | 'interactive'`，`agentId` 固定为 `'interactive'`；`startNewConversation()` / `selectAgent()` / `deleteConversation()` 三处的模式推导统一走 `Constants.MODE_*`。
+- **会话绑定**：`Conversation.mode = 'chat' | 'work' | 'interactive'`；已发送消息的历史会话继续固定 `agentId` 与模式。空消息会话是全应用唯一的统一草稿，`openDraftForAgent()` 只改待定 `agentId` / `mode`，不换会话 ID 或工作区；首次发送后归属才固化。启动时若已有草稿就打开它，否则不凭空创建，等用户新建、主动换挡、分享或首次发送。
 - **界面跟随**：`ChatPage` 用 `vm.agentLoopMode`（work 或 interactive）代替原来的 `vm.workMode` 选择时间线、工作区面板、上传落盘路径等共享能力；只有文案类差异走 `loopModeTitle` / `loopModeHint` / `loopModeInputPlaceholder` / `loopModeEmptyDescription` / `loopToolLabel` 五个 getter。
 - **深度思考**：与工作模式一致，进入即强制开启（工具行不显示该开关）；档位默认「**快速(Low)**」（`ChatViewModel.interactiveEffort`，存储键 `guncat_interactive_effort`），可在能力预设里切到均衡或关闭。
 - **能力调度**：设置 →「能力」→「能力调度」选择交互模式提示词档位（九档，默认轻简；存储键 `guncat_interactive_tier`）。档位决定系统提示词主体、档位工具面与推荐思考强度，只影响交互模式；详见 [2.4](#24-能力调度九档位r77当前)。
@@ -28,7 +28,8 @@ Agent Loop 模式（`work` 与 `interactive`）里**模型的文件入口是沙�
 1. **附件区在 Agent Loop 模式只是暂存**：`sendMessage()` 的 Agent Loop 分支不把 `pendingFiles` 变成 `Message.attachments`，只把"文件已上传到工作区"写进消息（图片另附一句"用 `view_image` 读"）。此前这里会把暂存文件一并当附件送出，表现为"分享的文件同步过工作区、却像没同步"。
 2. **发送前兜底同步**：分享到达时若还在聊天模式（没有工作区可用），文件只暂存；用户随后切到交互/工作模式直接发送时，`sendMessage()` 会先把它补写进当前会话的工作区（`syncStagedFilesToWorkspace`），写失败的留在附件区并提示，不静默丢弃。
 3. **同一来源只落盘一次**：`ChatViewModel.workspaceSyncedSources`（`会话id\n源 uri → 工作区文件名`）挡住"分享到达同步一次 + 发送前兜底再同步一次"造成的重复副本。
-4. **带文件的空会话不能清**：`findLatestFileBackedEmptyDraftForAgent()` 会先看空会话的工作区是否已有文件——分享/拍照是先落工作区、用户还没发消息就有文件，这类草稿不删，新建对话时直接复用；`pruneEmptyConversationsForAgent()` 只回收同一智能体名下没有工作区文件的多余空草稿，保证每个智能体只保留一条空的新对话。
+4. **唯一草稿与旧数据合并**：只有 `messages.length === 0` 的会话是草稿。启动时 `consolidateEmptyDrafts()` 把旧版按智能体/模式留下的多条草稿合并到最新一条：`WorkFileService.mergeWorkspace()` 将各来源工作区条目搬入统一草稿，同名整体追加序号、不覆盖；合并失败的来源记录保留，下次启动继续。首次发送后消息数大于 0，模式随即固化，后续换挡不会修改历史会话。
+5. **非图片自动采用工作模式**：系统分享或“打开方式”送入尚未发送的草稿时，只要文件中有 PDF、Office 等非图片文件，就把草稿的待定归属改为 `work`；仍是同一个会话 ID 与工作区。图片和已有消息的历史会话不触发自动切换。
 
 ## 2. 提示词分叉
 

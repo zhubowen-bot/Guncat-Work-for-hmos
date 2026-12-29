@@ -1003,6 +1003,75 @@ export class WorkFileService {
     }
   }
 
+  // 把旧版多条空草稿的工作区并入统一草稿。只合并根目录条目; 同名时整体改名,
+  // 不覆盖已有文件。返回 false 时调用方必须保留来源会话, 下次启动还能继续迁移。
+  static mergeWorkspace(context: common.UIAbilityContext,
+    fromConvId: string, toConvId: string): boolean {
+    if (fromConvId === toConvId) {
+      return true;
+    }
+    let fromRoot: string = WorkFileService.workspaceRoot(context, fromConvId);
+    if (!fileIo.accessSync(fromRoot)) {
+      return true;
+    }
+    let toRoot: string = WorkFileService.workspaceRoot(context, toConvId);
+    try {
+      WorkFileService.ensureWorkspace(context, toConvId);
+      let names: string[] = fileIo.listFileSync(fromRoot);
+      let bases: Set<string> = new Set<string>();
+      for (let i: number = 0; i < names.length; i++) {
+        let name: string = names[i];
+        if (name.endsWith(WorkFileService.IEC_LINK_SUFFIX)) {
+          name = name.substring(0, name.length - WorkFileService.IEC_LINK_SUFFIX.length);
+        }
+        if (name !== '') {
+          bases.add(name);
+        }
+      }
+      let failed: boolean = false;
+      bases.forEach((base: string): void => {
+        if (failed) {
+          return;
+        }
+        let targetName: string = base;
+        let n: number = 1;
+        while (fileIo.accessSync(toRoot + '/' + targetName) ||
+          fileIo.accessSync(toRoot + '/' + targetName + WorkFileService.IEC_LINK_SUFFIX)) {
+          let dot: number = base.lastIndexOf('.');
+          targetName = dot > 0 ?
+            base.substring(0, dot) + '_' + n.toString() + base.substring(dot) :
+            base + '_' + n.toString();
+          n++;
+        }
+        let src: string = fromRoot + '/' + base;
+        let srcMarker: string = src + WorkFileService.IEC_LINK_SUFFIX;
+        let dst: string = toRoot + '/' + targetName;
+        let dstMarker: string = dst + WorkFileService.IEC_LINK_SUFFIX;
+        try {
+          if (fileIo.accessSync(srcMarker)) {
+            fileIo.moveFileSync(srcMarker, dstMarker);
+          }
+          if (fileIo.accessSync(src)) {
+            if (fileIo.statSync(src).isDirectory()) {
+              fileIo.moveDirSync(src, dst);
+            } else {
+              fileIo.moveFileSync(src, dst);
+            }
+          }
+        } catch (e) {
+          failed = true;
+          hilog.error(DOMAIN, TAG, 'merge workspace entry failed: %{public}s', JSON.stringify(e));
+        }
+      });
+      WorkFileService.invalidateTreeCache(fromRoot);
+      WorkFileService.invalidateTreeCache(toRoot);
+      return !failed;
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'merge workspace failed: %{public}s', JSON.stringify(e));
+      return false;
+    }
+  }
+
   // 启动清扫: 删掉「磁盘上有目录、会话列表里却没有」的工作区(旧版本残留/删除过程中崩溃/运行中被删后又被写回)。
   // liveConvIds 必须来自**成功读出的会话列表** —— 读失败时调用方不该调这个方法, 否则会把用户的工作区全删了。
   // 返回清掉的目录数; 单个目录删除失败只记日志, 不影响其它目录, 也不阻塞启动。

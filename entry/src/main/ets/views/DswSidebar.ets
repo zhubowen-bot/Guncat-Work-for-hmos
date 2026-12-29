@@ -329,6 +329,9 @@ export struct DswSidebar {
   }
 
   private getConvTitle(conv: ConversationListItem): string {
+    if (conv.isDraft) {
+      return '新对话';
+    }
     if (conv.title !== '') {
       return conv.title;
     }
