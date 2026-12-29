@@ -74,6 +74,16 @@
       "contributions": [
         "ideas"
       ]
+    },
+    {
+      "login": "dkfaubur645",
+      "name": "Sebastian Schumm",
+      "avatar_url": "https://avatars.githubusercontent.com/u/142861453?v=4",
+      "profile": "https://github.com/dkfaubur645",
+      "contributions": [
+        "code",
+        "bug"
+      ]
     }
   ],
   "contributorsPerLine": 7,
