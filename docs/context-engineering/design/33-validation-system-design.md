@@ -2,7 +2,7 @@
 
 时间：2026-12-31 UTC（Round 24）
 性质：验证工程设计文档；**不创建任何代码/测试目录、不构建、不运行**。用户此前的叫停仍有效：只有用户明确许可后才可建立验证工程（不是生产内核）。
-目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.12）与 `research/59-v7-evidence-matrix.md`。
+目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.13）与 `research/59-v7-evidence-matrix.md`。
 核心原则：**测试的目的不是证明正常路径能跑，而是主动寻找使架构失效的反例；每个不变量至少有一个“违反它时应被检测/拒绝”的负向用例；故障注入应覆盖每个持久化断点；确定性可复现；验证器/Oracle 不得与实现共享同一套可信假设。**
 
 ---
@@ -224,6 +224,16 @@ ScriptedTurn {
 - **Codex 测试补充到矩阵**（research/69 §2）：compaction 失败/重启保留 history+usage；连续两次压缩/压缩→resume→fork 保留历史视图；切小窗口模型/恢复触发压缩与 hash 变更、失败回退；压缩中中断网络保留 prompt；多轮 auto compact limit；加密/未报告 reasoning token 预算；global/project instructions 在压缩/切模型/恢复后刷新；`manual_compact_twice_preserves_latest_user_messages` 映射 R_user/raw_tail 连续压缩。
 - **差异确认**：Codex 会截断超长用户消息，v7 不截断（需产品确认）；Codex 无 pre/post-compaction hooks，v7 v1 不做 hooks。
 - **execution_digest 提案（research/70）**：若采纳，测试 240+ no-note Oracle、失败/中止/产物/验证台账的派生/预算/截断 incomplete/fork/恢复；目前仅提案，未进 v7 契约。
+
+
+## 9g. v7.13 摘要契约修订回归（来自 red-team 71）
+- 全空摘要回归：goal=none 必须 invalid；next_steps=none invalid；next_steps=task complete 但 decisions/findings/artifacts 均 none 必须 invalid；其他节 none 白名单允许但不得全空。
+- 引用 universe：旧 summary 含已压缩掉/退休引用的重写/拒绝；[fact:old] 在 retired/fork 改号后必须解析到新 active id；pinned source 在 raw_tail 时 `[item:<source>]` 通过 constraints 校验并能引用；constraints 漏任一 active pinned→missing_pinned_ref。
+- 路径/行语法：file/artifact relpath 绝对路径/反斜杠/盘符/`..`/空段/超 512/换行/`]` 均 invalid；findings/artifacts/references 行缺 marker invalid；code fence invalid；CRLF/尾空白/空行规范化确定；raw markers vs summaryText/S_new 单一公式。
+- 预算/大小/hint：summaryMaxOutputTokens<512 或 effectiveSummaryMaxOutput 超 8192 下限/上限处理；raw/summaryText/sections>256KiB invalid；重试 hint 进入 plan_json/planHash/request_digest/summaryPromptEstimate；hint 超窗省略或 BLOCKED；不悄悄添加 prompt；compactions_in_run/idle manual 计数语义与无自动循环。
+- fork 三列：继承复制 summary_format/sections/raw payload id 并写 payload_refs（T2 checkpoint）；raw 派生三列 NULL；stateDigest v5 确定。
+- Cleanup 闭包：checkpoint summary_raw_payload_id、失败 attempt response_payload_id、S_new payload 的 payload_refs 保护后 Cleanup/ResumeGc 不 MISSING；ReadAuditCompaction 可读 raw/sections/validation errors。
+- 错误码枚举：summary_contract_invalid:<firstCode> 进入 Record error_code；STALE 优先于契约 invalid；firstCode 顺序按 §3.6.2；重放同 response_hash 不重复 usage。
 
 
 ---
