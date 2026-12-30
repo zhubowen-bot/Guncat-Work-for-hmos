@@ -148,7 +148,7 @@
   - pre: attempt state='armed'；thread active 且 ==active_thread_id；base_generation/current_checkpoint/head 与 attempt 匹配（否则事务内 attempt→rejected，event compaction_rejected，返回 STALE；
   - 校验 responseText 非空，估算 ≤ summary_max_output_tokens（否则 attempt→failed_validation，event，返回 INVALID；不安装）。
   - 在**同一事务**内执行 §3.4 的 replacement 构造与安装；成功则 checkpoint/hash/items/attempt finished/usage_records/thread_state CAS/grace_remaining=1/清 flags/events 全部一次提交。返回 `{status:'INSTALLED', checkpointId}`；失败容量/预算则 attempt→failed_validation(error_class='capacity'/'memory_capacity')，不安装。
-  - CommitUnknown 走 §8；recovery 中 armed compaction → unknown（不安装），由用户/后续重试；prepared compaction → failed_pre_send/rejected 不安装。
+  - CommitUnknown 走 §7；recovery 中 armed compaction → delivery_unknown（不安装），由用户/后续重试；prepared compaction → failed_pre_send 不安装。
 
 ### 3.4 `buildReplacement`（v6.3 前缀压缩唯一算法，含工具尾/输入保序）
 
