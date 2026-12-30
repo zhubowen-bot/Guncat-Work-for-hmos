@@ -1,5 +1,7 @@
 # 设计 30 — Lean v6 架构：以 Codex 四层为骨架的移动端工作记忆内核
 
+> **[SUPERSEDED BY design/31 — 2026-12-31]** 本文为 v6 方向稿；独立红队 `research/43-v6-adversarial-review.md` 发现 6 个 P0（投影顺序/后缀/fork/向量构造/CAS/恢复水位）与 13 个 P1。精确规范见 `design/31-lean-v6-precise-architecture.md`；本文保留作方向与反例来源。
+
 时间：2026-12-31 UTC（Round 9）
 状态：**新的主线候选**（待独立反例攻击与用户确认；不授权写代码/开工）。`design/22-29`（v5）自本文起降级为“被收敛的候选实现参考/反例资料”，其存储裁决中“每会话 RDB + 事务提交 + 单写者”可继续复用，其余规则体系由本文替代。
 依据：`research/41-readiness-audit.md`、`research/42-codex-core-deep-read-and-v6-direction.md`、本机 Codex 源码（HEAD `260a94b`）、`research/30`（最新 main 对照）、`research/29`（RDB 证据）。
