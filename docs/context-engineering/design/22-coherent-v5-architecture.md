@@ -196,7 +196,7 @@ submit(command) -> per-conversation actor queue
 ### 5.2 物化规则（简化 v4 的直接指令通道）
 
 - 物化只发生在 `PrepareSampling` 的同一事务中：把待处理 accepted 输入按 accepted 顺序追加为 `user_message` 历史项，更新 input 为 materialized。
-- **全量选择**：待处理输入要么全部物化进本次请求，要么本次不发送（返回 `BLOCKED_PENDING_INPUT`）。禁止跳过第一条去发后面的输入，禁止发送时遗漏已 accepted 的用户约束。
+- **全量选择**：待处理输入要么全部物化进本次请求，要么本次不发送（返回 `BLOCKED_BUDGET`，原因含 pendingInput；不设独立 `BLOCKED_PENDING_INPUT` 码）。禁止跳过第一条去发后面的输入，禁止发送时遗漏已 accepted 的用户约束。
 - 物化后 input 全局只能 materialize 一次；回滚到它之前不会自动重新物化，用户重发必须新 clientMessageId/新 inputId。
 - accepted 但未物化的输入在每次请求预算里必须计入；若预算不足，先触发压缩；压缩后仍装不下 → 阻塞并告知 UI（错误信息含 inputId/大小/原因），不静默丢弃。
 - 取消/回滚不删除未物化 accepted 输入（它们尚未进入历史，仍会在新 branch 的下一次 Prepare 中物化）；只有显式 `CancelInput` 才取消。
@@ -213,14 +213,16 @@ submit(command) -> per-conversation actor queue
 5. 无 `prepared/armed` turn attempt；
 6. 分支上 head 状态可继续：active_run 存在且（head 为 user_message 或 tool_result，或有待处理 accepted 输入），或（active_run 为空且 compact_requested=1 且可压缩）。
 
-决策顺序：
+决策顺序（与 `design/23 §4.4` 逐条一致）：
 1. 若 `compact_blocked=1` → 返回 `BLOCKED_COMPACTION_FAILED`。
-2. 计算当前投影 + 待处理输入 + 系统/工具 schema 估算的 prompt token 与预算阈值（threshold = (window - maxOutput - safety) × autoCompactRatio）。若 `compact_requested || force_compact || estimate > threshold`：
-   - 若存在可压缩的新前缀（safeCut > 当前 manifest 覆盖）→ 创建 compaction job + summary attempt（`prepared`），返回 `COMPACTION_REQUIRED(jobId, attemptId, SummaryPromptSpec)`；本命令不物化输入、不建 turn attempt。
-   - 若无新前缀可压但 estimate 仍超阈值 → 返回 `BLOCKED_BUDGET`（state 记录），不发送；不得回退到固定字数硬切。
+2. 计算当前投影 + 待处理输入 + 系统/工具 schema 估算的 prompt token 与预算阈值（threshold = (window - maxOutput - safety) × autoCompactRatio）。**需要压缩的条件**：`compact_requested=1`，或 `active_run 非空 AND (force_compact=1 OR estimate > threshold)`。空闲且无 compact_requested 时不会仅因 estimate 自动启动压缩（返回 NO_WORK）。
+   - 若存在可压缩的新前缀（`chooseSafeCut` 成功）→ 创建 compaction job + summary attempt（`prepared`），返回 `COMPACTION_REQUIRED(jobId, attemptId, SummaryPromptSpec)`；本命令不物化输入、不建 turn attempt。
+   - 若无新前缀可压/摘要输入预算不足且 estimate 仍超阈值或 force_compact → 返回 `BLOCKED_BUDGET`，不发送；不得回退到固定字数硬切。手动压缩在无新内容且不超预算时清除 `compact_requested` 并返回 `NO_WORK`。
 3. 若无 active_run 且无 pending 输入且无 compact_requested → `NO_WORK`。
-4. 否则：把全部 pending accepted 输入物化并追加进分支；创建 turn attempt `prepared`（记录 branch/epoch/manifest/head_seq = 物化后的 head、runId、投影/预算 breakdown、materialized input ids），返回 `REQUEST_PLAN(attemptId, projectionRef, options)`。
+4. 若无 active_run → 清除（已满足的）`compact_requested` 后 `NO_WORK`。
+5. 否则：把全部 pending accepted 输入物化并追加进分支；创建 turn attempt `prepared`（记录 branch/epoch/manifest/head_seq = 物化后的 head、runId、modelProfile、投影/预算 breakdown、materialized input ids），返回 `REQUEST_PLAN(attemptId, projectionRef, options)`。
    - 物化与 attempt prepared 同事务：崩溃后要么都在历史里、要么都不在；prepared 永远未发送（安全）。
+6. `BeginRun` 额外要求存在可做工作（pending accepted 输入，或 active branch head 项为 user_message/tool_result），否则 `NO_WORK`。
 
 ### 5.4 不变量
 

@@ -10,8 +10,12 @@
 - 工作树：`refactor/context-engineering`。候选实现检查点 `b08e26d` 仅作取证材料，不是验收基线。
 - 存储路线：`design/21-storage-route-decision.md` 已裁决采用**每会话独立 HarmonyOS RDB/SQLite store + 单写者 actor +
   `txn_ledger` + 显式闭包 GC + 每会话加密/密钥销毁擦除**，放弃自建帧日志（design/13 §9/§10 作废）。
-- `design/22-coherent-v5-architecture.md` 是 v5 总体架构候选稿（已纳入 `research/29-32` 的硬规则与纠错）；下一阶段写
-  `design/23`（关系 schema 与命令转移表）与 `design/24`（WorkingState/压缩协议/预算）并做独立对抗审查。
+- `design/22-coherent-v5-architecture.md` 是 v5 总体架构候选稿（已纳入 `research/29-32` 的硬规则与纠错）。
+- `design/23-relational-schema-and-commands.md`：每会话 RDB 完整 DDL、状态枚举、全部命令转移表、CAS/SQL 模板、启动恢复/GC/擦除协议、不变量校验清单、StoreAdapter 接口。
+- `design/24-working-state-compaction-projection.md`：WorkingState 规范、模型输出契约、`validateCompactionCandidate` 校验顺序与错误码、`chooseSafeCut`/retained/`HistoryProjection` 渲染、`est_v1` 估算与预算。
+- `design/25-budget-cost-and-calibration.md`：上下文/计费/价值三账、`cal_v1` 校准、压缩净收益公式、反事实成本实验与审计回答映射。
+- `design/26-verification-matrix-and-host-model.md`：L0-L5 验证矩阵、确定性场景、故障注入点、长程/反事实门槛、协议 golden、进入内核实现前的验收条件与宿主模型实施顺序。
+- 独立对抗审查 `research/33-adversarial-v5-schema-review.md` 进行中；其 P0/P1 发现将回写 design/23-26 后再进入宿主可执行模型。
 - `design/13-coherent-v4-architecture.md` 是上一阶段主线候选（v4，自建 Journal 路线），已标注 superseded，正文保留。
 
 ## 目录
@@ -29,6 +33,10 @@
 | `research/33-rdb-host-probe.md`（待写） | 宿主 SQLite 探针说明；当前结果见 `evidence/lab/rdb_host_crash_probe.result.txt` |
 | `design/21-storage-route-decision.md` | 存储路线裁决（RDB 取代自建 Journal；含证据、提交协议、去留清单、待验证项） |
 | `design/22-coherent-v5-architecture.md` | v5 总体架构候选（RDB 事务内核、状态机、压缩/WorkingState、恢复、GC/擦除、验证） |
+| `design/23-relational-schema-and-commands.md` | v5 关系 schema/命令转移/恢复/GC 规格 |
+| `design/24-working-state-compaction-projection.md` | v5 WorkingState/压缩校验/投影/估算规格 |
+| `design/25-budget-cost-and-calibration.md` | v5 三本账/校准/反事实成本规格 |
+| `design/26-verification-matrix-and-host-model.md` | v5 系统级验证矩阵与验收门槛 |
 | `evidence/lab/` | 宿主验证实验（当前含 Node 内置 SQLite 的真实崩溃/CAS/写锁探针与结果） |
 | `ocla.txt` / `ocla.html`、`cookbook_evidence.md` | 上一阶段保留的参考资料 |
 | `evidence_review.py`、`test_evidence_review.py` | 上一阶段保留的证据复核脚本 |
