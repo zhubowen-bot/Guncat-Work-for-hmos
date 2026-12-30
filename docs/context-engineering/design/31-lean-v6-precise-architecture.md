@@ -1,5 +1,7 @@
 # 设计 31 — Lean v6 精确架构（v6.1）：关闭 research/43 的 P0 与开工阻塞 P1
 
+> **[SUPERSEDED BY design/32 — 2026-12-31]** 红队 `research/47-v6-precise-adversarial-review.md` 发现 5 个 P0（工具输出压缩/NO_WORK、异步压缩两阶段、CAS/schema 不一致、items 不可变与交付状态共享、fork 路径/记忆/在飞）与 12 个 P1；现行规范为 `design/32-lean-v6-precise-architecture-v62.md`，本文保留作演进与反例资料。
+
 时间：2026-12-31 UTC（Round 12）
 状态：**主线候选精确规范**。取代 `design/30`（方向稿）与 `design/22-29`（v5 规则体系）。仍不授权写代码/开工；需继续反例复审、产品裁决与用户许可。
 依据：`research/43-v6-adversarial-review.md`（P0×6/P1×13）、`research/44-codex-turn-tools-revert-evidence.md`、`research/45-v6-self-attack-notes.md`、`research/46-v6-corrections-from-codex44.md`、Codex 源码 HEAD `260a94b`、RDB 证据 `research/29`。
