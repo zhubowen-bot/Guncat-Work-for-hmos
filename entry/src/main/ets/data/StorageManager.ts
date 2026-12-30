@@ -201,11 +201,17 @@ export class StorageManager {
       // 不删除可能已存在的旧 .tmp: 打开失败时它可能还是上一轮完整存档;
       // 本次半截写入则会在下次启动解析失败后自动清理。
       console.error('writeStore: write failed, keep tmp for validation on next launch');
+      if (StorageManager.hasReadableCommittedStore(context)) {
+        StorageManager.unlinkQuietly(tmpPath);
+      }
       return false;
     }
     if (!StorageManager.commitTempFile(context, tmpPath)) {
       // rename 失败时保留 .tmp: loadConversations 会把它当作最后一次可用存档恢复
       console.error('writeStore: commit failed, keep tmp for recovery');
+      if (StorageManager.hasReadableCommittedStore(context)) {
+        StorageManager.unlinkQuietly(tmpPath);
+      }
       return false;
     }
     return true;
@@ -253,6 +259,7 @@ export class StorageManager {
             // 半截 .tmp 没有保留价值, 清掉避免每次启动都重试
             console.error('loadConversations: preferred tmp is partial/corrupt');
             StorageManager.unlinkQuietly(tmpPath);
+            tmpExists = false;
           }
         }
       }
@@ -516,6 +523,27 @@ export class StorageManager {
         }
       } catch (e) {
         // 恢复失败只能保留 .bak 给下次启动回退
+      }
+    }
+    return false;
+  }
+
+  // 磁盘上是否已经有一份可读的已提交存档（主文件或 .bak）。
+  // writeStore 明确判定写入/提交失败后据此决定能否清理未提交的 .tmp：
+  // 有可用主/备副本时，.tmp 只是失败候选，不能让它在下次启动复活；没有时 .tmp 是唯一副本，必须保留。
+  private static hasReadableCommittedStore(context: Context): boolean {
+    const mainPath: string = StorageManager.conversationsFilePath(context);
+    const candidates: string[] = [mainPath, mainPath + '.bak'];
+    for (let i: number = 0; i < candidates.length; i++) {
+      const text: string = StorageManager.readTextFile(candidates[i]);
+      if (text === '') {
+        continue;
+      }
+      try {
+        StorageManager.parseConversations(text);
+        return true;
+      } catch (e) {
+        // 损坏副本不能作为安全依据，继续检查下一份
       }
     }
     return false;

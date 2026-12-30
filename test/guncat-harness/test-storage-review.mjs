@@ -11,6 +11,13 @@ import {
   ContextUsageAnchor,
   ConversationContextState
 } from './gen/ContextCheckpoint.ts';
+import {
+  CompactionSummaryContract,
+  CompactionMetricsLogic,
+  ContextCompactionMetrics,
+  CompactionSummaryResult,
+  ToolPruneStats
+} from './gen/ContextCompression.ts';
 import { SlashCommandExecutionResult } from './gen/SlashCommand.ts';
 
 const root = fileURLToPath(new URL('../../entry/src/main/ets/', import.meta.url));
@@ -268,6 +275,40 @@ class AbortSignalStub {
   constructor() { this.aborted = false; }
 }
 
+class RunOwnershipStub {
+  constructor() {
+    this.serial = 0;
+    this.signal = new AbortSignalStub();
+    this.convId = '';
+  }
+}
+
+class RetainedCandidateSetStub {
+  constructor() {
+    this.contents = [];
+    this.messageIds = [];
+  }
+}
+
+// 构造一份通过 v2 契约校验的完整六节摘要结果。长文本通过 nextSteps 注入，
+// 用来证明应用侧不存在任何固定字符上限的裁切。
+function makeSummaryResult(nextSteps = '继续完成任务') {
+  const raw = CompactionSummaryContract.BEGIN_MARKER + '\n' +
+    '## 1. 当前目标与硬约束\n目标：完整压缩当前会话上下文。\n' +
+    '## 2. 进度\n测试夹具中的历史已整理。\n' +
+    '## 3. 关键决策与理由\n使用可校验的六节交接单。\n' +
+    '## 4. 发现与证据\n已验证压缩与持久化路径。\n' +
+    '## 5. 关键引用\nChatViewModel.ets\n' +
+    '## 6. 下一步\n' + nextSteps + '\n' +
+    CompactionSummaryContract.END_MARKER;
+  const result = CompactionSummaryContract.validateOutput(raw, 'stop', 0);
+  assert.equal(result.ok, true, 'test summary fixture must satisfy the contract: ' + result.error);
+  result.modelAttempts = 1;
+  result.promptTokens = 100;
+  result.outputTokens = 20;
+  return result;
+}
+
 const BuildVm = compileClass(vmSource, [
   'private cloneToolCallsForLoop(',
   'private markToolCallInterrupted(',
@@ -332,11 +373,15 @@ assert.equal(mutableFixture.conversation.contextState.checkpoint, null);
 assert.equal(mutableFixture.conversation.contextState.usage, null);
 assert.equal(mutablePersists, 1, 'normal task preparation still persists checkpoint invalidation');
 
-const CoordinatorVm = compileClass(vmSource, ['async compactCurrentConversation('], {
+const CoordinatorVm = compileClass(vmSource, [
+  'async compactCurrentConversation(',
+  'private beginRunOwnership('
+], {
   AbortSignal: AbortSignalStub,
   Constants: { MODE_WORK: 'work', MODE_INTERACTIVE: 'interactive' },
   ContextCheckpointLogic,
-  SlashCommandExecutionResult
+  SlashCommandExecutionResult,
+  RunOwnership: RunOwnershipStub
 });
 const newCompactVm = () => {
   const vm = new CoordinatorVm();
@@ -345,6 +390,8 @@ const newCompactVm = () => {
     isStreaming: false,
     isParsing: false,
     runningConvId: '',
+    runSerial: 0,
+    activeRun: null,
     context: {},
     apiConfig: { apiKey: 'test' },
     abortSignal: new AbortSignalStub(),
@@ -356,6 +403,7 @@ const newCompactVm = () => {
   vm.markStreamStart = () => { started.count++; vm.isStreaming = true; };
   vm.markStreamEnd = () => { ended.count++; vm.isStreaming = false; vm.runningConvId = ''; };
   vm.notifyUIChange = () => {};
+  vm.loadWorkUsageAnchor = () => {};
   vm.buildWorkLoopMessages = () => [];
   return { vm, started, ended };
 };
@@ -374,6 +422,7 @@ const newCompactVm = () => {
   const replacementTarget = {};
   vm.abortSignal = replacementSignal;
   vm.runningConvId = 'conv-new';
+  vm.activeRun = new RunOwnershipStub();
   vm.isStreaming = true;
   vm.streamTimer = 77;
   vm.streamTarget = replacementTarget;
@@ -422,12 +471,13 @@ const CompactVm = compileClass(vmSource, [
   'private markToolCallInterrupted(',
   'private repairInterruptedToolCalls(',
   'private restoreInterruptedToolCalls(',
+  'private appendCompactionTelemetry(',
+  'private estimateWorkRequestChars(',
   'private async compactWorkHistoryIfNeeded('
 ], {
   AbortSignal: AbortSignalStub,
   Constants: {
     WORK_COMPACT_KEEP_MESSAGES: 12,
-    WORK_SUMMARY_MAX_CHARS: 50000,
     WORK_COMPACT_RETAIN_USER_MAX_CHARS: 16000,
     WORK_COMPACT_RETAIN_PER_MESSAGE_CHARS: 6000,
     WORK_CONTEXT_WINDOW_TOKENS: 1000000,
@@ -436,12 +486,18 @@ const CompactVm = compileClass(vmSource, [
   },
   ContextCheckpointLogic,
   CompactionRetention: { PREAMBLE: '保留要求', select: () => [] },
+  CompactionSummaryContract,
+  CompactionMetricsLogic,
+  ContextCompactionMetrics,
+  CompactionSummaryResult,
+  ToolPruneStats,
   LoopMessage: LoopMessageStub,
   AgentLoopService: agentLoopStub,
   SessionLogService: sessionLogStub,
   generateMessageId: () => 'cp-test',
   WorkCompactionOutcome: OutcomeStub,
   ToolCallRepairSnapshot: RepairSnapshotStub,
+  RetainedCandidateSet: RetainedCandidateSetStub,
   loopMsgChars: (items) => items.reduce((sum, item) => sum + item.content.length, 0),
   msgChars: (item) => item.content.length,
   pruneOldToolResults: () => false
@@ -451,6 +507,7 @@ CompactVm.prototype.dropThinkingSignatures = () => {};
 CompactVm.prototype.workHistoryOverBudget = () => true;
 CompactVm.prototype.estimateWorkTokens = () => 0;
 CompactVm.prototype.clearWorkUsageAnchor = () => {};
+agentLoopStub.requestOverheadChars = () => 0;
 
 const makeCompactionFixture = () => {
   const user = Message.ofUser('u1', '请整理', '请整理', []);
@@ -506,6 +563,7 @@ const makeAutoCompactionFixture = () => {
   const oldSignal = new AbortSignalStub();
   const newSignal = new AbortSignalStub();
   Object.assign(vm, {
+    context: {},
     apiConfig: { model: 'm', provider: 'p' },
     loopThinkingEnabled: false,
     loopEffortForRequest: '',
@@ -528,12 +586,19 @@ const makeAutoCompactionFixture = () => {
   oldSignal.aborted = true;
   vm.abortSignal = newSignal;
   vm.runningConvId = 'conv-new';
-  resolveSummary('取消后的部分摘要');
+  resolveSummary(makeSummaryResult('取消后的部分摘要'));
   const outcome = await pending;
   assert.equal(outcome.persisted, false);
   assert.equal(fixture.state.usage, fixture.usage, 'cancelled summary must preserve usage anchor');
   assert.equal(fixture.state.checkpoint, null, 'cancelled summary must not install a checkpoint');
   assert.match(outcome.error, /取消/);
+  const cancelledLog = sessionLogStub.entries.filter((entry) => entry[2] === 'context_compaction').pop();
+  assert.ok(cancelledLog, 'cancelled manual compaction must emit telemetry');
+  assert.equal(cancelledLog[3].status, 'failed');
+  assert.equal(cancelledLog[3].stage, 'cancelled');
+  assert.equal(cancelledLog[3].trigger, 'manual');
+  assert.ok(cancelledLog[3].summaryRaw.includes('取消后的部分摘要'),
+    'failed telemetry still keeps the raw model output for diagnosis');
 }
 
 {
@@ -542,6 +607,7 @@ const makeAutoCompactionFixture = () => {
   const vm = new CompactVm();
   const signal = new AbortSignalStub();
   Object.assign(vm, {
+    context: {},
     apiConfig: { model: 'm', provider: 'p' },
     loopThinkingEnabled: false,
     loopEffortForRequest: '',
@@ -552,7 +618,7 @@ const makeAutoCompactionFixture = () => {
     lastWorkPromptTokens: 123,
     lastWorkPromptChars: 456
   });
-  agentLoopStub.summarizeHistory = async () => '有效摘要';
+  agentLoopStub.summarizeHistory = async () => makeSummaryResult('有效摘要');
   let persistCalls = 0;
   let flushCalls = 0;
   vm.persistConversations = async () => { persistCalls++; return true; };
@@ -575,6 +641,12 @@ const makeAutoCompactionFixture = () => {
   assert.equal(vm.lastWorkPromptChars, 456);
   assert.equal(persistCalls, 2);
   assert.equal(flushCalls, 2, 'rollback attempts to write the restored state');
+  const failedLog = sessionLogStub.entries.filter((entry) => entry[2] === 'context_compaction').pop();
+  assert.ok(failedLog, 'failed persistence must emit compaction telemetry');
+  assert.equal(failedLog[3].status, 'failed');
+  assert.equal(failedLog[3].stage, 'persistence');
+  assert.match(failedLog[3].error, /无法保存/);
+  assert.equal(failedLog[3].checkpointId, '', 'uninstalled checkpoint must not leak an id into telemetry');
 }
 
 {
@@ -583,6 +655,7 @@ const makeAutoCompactionFixture = () => {
   const vm = new CompactVm();
   const signal = new AbortSignalStub();
   Object.assign(vm, {
+    context: {},
     apiConfig: { model: 'm', provider: 'p' },
     loopThinkingEnabled: false,
     loopEffortForRequest: '',
@@ -593,7 +666,9 @@ const makeAutoCompactionFixture = () => {
     lastWorkPromptTokens: 123,
     lastWorkPromptChars: 456
   });
-  agentLoopStub.summarizeHistory = async () => '自动摘要';
+  vm.workHistoryOverBudget = (items) => items.length > 5;
+  const autoSummary = makeSummaryResult('自动摘要');
+  agentLoopStub.summarizeHistory = async () => autoSummary;
   let persistCalls = 0;
   let flushCalls = 0;
   vm.persistConversations = async () => {
@@ -611,16 +686,28 @@ const makeAutoCompactionFixture = () => {
   const outcome = await vm.compactWorkHistoryIfNeeded(
     fixture.messages, false, 'work', fixture.conv, false, signal);
   assert.equal(outcome.persisted, false);
-  assert.equal(outcome.compacted, false, 'failed automatic write must not leave a temporary summary window');
-  assert.equal(outcome.afterChars, 0);
-  assert.deepEqual(fixture.messages, originalMessages,
-    'failed automatic write must keep the active loop history unchanged');
+  assert.equal(outcome.compacted, true,
+    'automatic path may degrade to deterministic trim so the next request can still run');
+  assert.equal(outcome.trimmed, true);
+  assert.equal(
+    fixture.messages.some((item) => item.content.startsWith('【上下文压缩】')), false,
+    'failed automatic write must not leave a temporary summary window');
+  assert.ok(fixture.messages[1].content.includes('【上下文压缩失败后的确定性裁剪】'),
+    'degraded automatic trim must be explicit in the model-visible history');
+  assert.equal(fixture.messages.length, 6);
+  assert.ok(outcome.afterChars > 0);
   assert.equal(fixture.state.checkpoint, null);
   assert.equal(fixture.state.usage, fixture.usage);
   assert.equal(vm.lastWorkPromptTokens, 123);
   assert.equal(vm.lastWorkPromptChars, 456);
   assert.equal(persistCalls, 2);
   assert.equal(flushCalls, 2);
+  const fallbackLog = sessionLogStub.entries.filter((entry) => entry[2] === 'context_compaction').pop();
+  assert.ok(fallbackLog, 'degraded automatic trim must emit telemetry');
+  assert.equal(fallbackLog[3].status, 'fallback_trimmed');
+  assert.equal(fallbackLog[3].stage, 'summary_failed_fallback');
+  assert.match(fallbackLog[3].error, /无法保存/);
+  assert.ok(fallbackLog[3].fallbackTrimmedMessages > 0);
 }
 
 {
@@ -629,6 +716,7 @@ const makeAutoCompactionFixture = () => {
   const vm = new CompactVm();
   const signal = new AbortSignalStub();
   Object.assign(vm, {
+    context: {},
     apiConfig: { model: 'm', provider: 'p' },
     loopThinkingEnabled: false,
     loopEffortForRequest: '',
@@ -639,7 +727,9 @@ const makeAutoCompactionFixture = () => {
     lastWorkPromptTokens: 123,
     lastWorkPromptChars: 456
   });
-  agentLoopStub.summarizeHistory = async () => '自动摘要';
+  vm.workHistoryOverBudget = (items) => items.length > 5;
+  const autoSummary = makeSummaryResult('自动摘要');
+  agentLoopStub.summarizeHistory = async () => autoSummary;
   let persistCalls = 0;
   let flushCalls = 0;
   vm.persistConversations = async () => {
@@ -665,10 +755,66 @@ const makeAutoCompactionFixture = () => {
   assert.equal(fixture.messages.length, 14,
     'confirmed persistence replaces the active history with summary plus retained tail');
   assert.ok(fixture.messages[1].content.includes('自动摘要'));
+  assert.equal(fixture.messages[1].content,
+    ContextCheckpointLogic.formatSummaryMessage(autoSummary.summary, 3),
+    'live install and restart rebuild must share the exact summary framing text');
   assert.equal(fixture.state.checkpoint.id, 'cp-test');
+  assert.equal(fixture.state.checkpoint.version, 2);
+  assert.equal(fixture.state.checkpoint.summaryFormat, CompactionSummaryContract.FORMAT);
+  assert.equal(fixture.state.checkpoint.summarySections.length, 6);
+  assert.ok(fixture.state.checkpoint.summaryRaw.includes(CompactionSummaryContract.END_MARKER));
+  assert.equal(fixture.state.checkpoint.metrics.summaryRawChars,
+    fixture.state.checkpoint.summaryRaw.length);
   assert.equal(fixture.state.usage, null);
   assert.equal(vm.lastWorkPromptTokens, 0);
   assert.equal(vm.lastWorkPromptChars, 0);
+  const successLog = sessionLogStub.entries.filter((entry) => entry[2] === 'context_compaction').pop();
+  assert.ok(successLog, 'successful compaction must emit telemetry');
+  assert.equal(successLog[3].status, 'succeeded');
+  assert.equal(successLog[3].stage, 'checkpoint_installed');
+  assert.equal(successLog[3].trigger, 'auto');
+  assert.equal(successLog[3].checkpointId, 'cp-test');
+  assert.ok(successLog[3].summaryRaw.includes('自动摘要'));
+  assert.ok(successLog[3].beforeChars > 0);
+  assert.ok(successLog[3].afterChars > 0);
+  assert.ok(successLog[3].durationMs >= 0);
+}
+
+{
+  // 超长但结构完整的摘要必须逐字安装，绝不允许旧式 substring 按字符位置硬切。
+  const fixture = makeAutoCompactionFixture();
+  const vm = new CompactVm();
+  const signal = new AbortSignalStub();
+  Object.assign(vm, {
+    context: {},
+    apiConfig: { model: 'm', provider: 'p' },
+    loopThinkingEnabled: false,
+    loopEffortForRequest: '',
+    webSearchEnabled: false,
+    interactiveTier: '',
+    abortSignal: signal,
+    runningConvId: fixture.conv.id,
+    lastWorkPromptTokens: 0,
+    lastWorkPromptChars: 0
+  });
+  vm.workHistoryOverBudget = (items) => items.length > 5;
+  const hugeTail = 'LONG-SUMMARY-BEGIN-' + 'x'.repeat(55000) + '-END-SENTINEL';
+  const hugeSummary = makeSummaryResult(hugeTail);
+  agentLoopStub.summarizeHistory = async () => hugeSummary;
+  vm.persistConversations = async () => true;
+  vm.flushConversations = async () => true;
+  const outcome = await vm.compactWorkHistoryIfNeeded(
+    fixture.messages, false, 'work', fixture.conv, false, signal);
+  assert.equal(outcome.persisted, true);
+  const checkpoint = fixture.state.checkpoint;
+  assert.ok(checkpoint !== null);
+  assert.ok(checkpoint.summaryRaw.includes('-END-SENTINEL'),
+    'raw long summary must be stored in full');
+  assert.ok(checkpoint.summaryRaw.endsWith(CompactionSummaryContract.END_MARKER));
+  assert.ok(checkpoint.metrics.summaryChars > 55000, 'installed summary must not be truncated');
+  assert.ok(checkpoint.summaryRaw.length > 55000);
+  assert.ok(fixture.messages[1].content.includes('-END-SENTINEL'),
+    'live model window must carry the complete summary tail');
 }
 
 const quietConsole = { error: () => {}, log: () => {} };
@@ -704,9 +850,22 @@ Store.hasHeavyAttachments = () => false;
 Store.writeTextToFd = () => true;
 Store.sanitizeConversations = (items) => items;
 Store.capReasoning = () => {};
+const unlinkedTemps = [];
+Store.unlinkQuietly = (path) => { unlinkedTemps.push(path); };
+let committedReadable = true;
+Store.hasReadableCommittedStore = () => committedReadable;
 Store.commitTempFile = () => false;
 assert.equal(Store.writeStore({}, [{ toJson: () => ({ id: 'c1' }) }]), false,
   'writeStore reports failed commit');
+assert.deepEqual(unlinkedTemps, ['/tmp/conversations.json.tmp'],
+  'failed commit removes the uncommitted tmp when a committed store is readable');
+unlinkedTemps.length = 0;
+committedReadable = false;
+assert.equal(Store.writeStore({}, [{ toJson: () => ({ id: 'c1' }) }]), false,
+  'writeStore without committed copy still reports failure');
+assert.deepEqual(unlinkedTemps, [],
+  'the only available complete tmp is retained when no committed store is readable');
+committedReadable = true;
 Store.commitTempFile = () => true;
 assert.equal(Store.writeStore({}, [{ toJson: () => ({ id: 'c1' }) }]), true,
   'writeStore reports committed write');

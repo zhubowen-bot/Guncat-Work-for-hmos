@@ -35,7 +35,9 @@ export class CompactionRetention {
   static isInjectedContext(content: string): boolean {
     let text: string = content.trimStart();
     return text.startsWith('【运行时上下文】') || text.startsWith('【上下文压缩】') ||
-      text.startsWith('【上下文压缩：原始用户要求】') || text.startsWith('【项目指令】');
+      text.startsWith('【上下文压缩：原始用户要求】') ||
+      text.startsWith('【上下文压缩失败后的确定性裁剪】') ||
+      text.startsWith('【项目指令】');
   }
 
   // 从旧到新传入用户消息正文; 预算不足时优先保留最新要求, 返回值仍按时间正序。

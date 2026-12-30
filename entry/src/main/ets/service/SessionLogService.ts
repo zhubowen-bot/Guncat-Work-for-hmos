@@ -14,6 +14,12 @@ export class SessionLogService {
   // 关闭, 用户浏览/切换几十个会话后 fd 会一直涨。
   private static openOrder: string[] = [];
   private static readonly MAX_OPEN_FILES: number = 8;
+  private static readonly READ_CHUNK_BYTES: number = 64 * 1024;
+  private static lastWriteError: string = '';
+
+  static getLastWriteError(): string {
+    return SessionLogService.lastWriteError;
+  }
 
   private static closeOldest(): void {
     if (SessionLogService.openOrder.length === 0) {
@@ -78,8 +84,13 @@ export class SessionLogService {
         event[keys[i]] = payload[keys[i]];
       }
       SessionLogService.writeLine(file, event);
+      SessionLogService.lastWriteError = '';
     } catch (e) {
       // 日志失败不影响主流程
+      let err: Error = e as Error;
+      let msg: string = err.message !== undefined && err.message !== '' ?
+        err.message : String(e);
+      SessionLogService.lastWriteError = msg === '' ? 'append failed' : msg;
     }
   }
 
@@ -88,7 +99,7 @@ export class SessionLogService {
     fileIo.writeSync(file.fd, JSON.stringify(obj) + '\n');
   }
 
-  // 读取指定会话的日志全文(会话日志检索工具用); 上限 2MB
+  // 读取指定会话的日志全文(会话日志检索工具用); 分块流式解码 UTF-8, 不截断
   static readAll(context: common.UIAbilityContext, convId: string): string {
     try {
       let abs: string = SessionLogService.filePath(context, convId);
@@ -99,16 +110,50 @@ export class SessionLogService {
       if (stat.size <= 0) {
         return '';
       }
-      let readLen: number = stat.size < 2 * 1024 * 1024 ? stat.size : 2 * 1024 * 1024;
-      let buffer: ArrayBuffer = new ArrayBuffer(readLen);
+      let size: number = stat.size;
+      let buffer: ArrayBuffer = new ArrayBuffer(
+        Math.min(SessionLogService.READ_CHUNK_BYTES, size));
       let file: fileIo.File = fileIo.openSync(abs, fileIo.OpenMode.READ_ONLY);
       try {
-        fileIo.readSync(file.fd, buffer, { offset: 0 });
+        let decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
+        let chunks: string[] = [];
+        let pos: number = 0;
+        let atStart: boolean = true;
+        while (pos < size) {
+          let want: number = Math.min(buffer.byteLength, size - pos);
+          let readLen: number = fileIo.readSync(file.fd, buffer, { offset: pos, length: want });
+          if (readLen <= 0) {
+            throw new Error('会话日志读取不完整');
+          }
+          let part: string = decoder.decodeToString(
+            new Uint8Array(buffer, 0, readLen), { stream: true });
+          if (atStart && part.length > 0) {
+            atStart = false;
+            if (part.charCodeAt(0) === 0xFEFF) {
+              part = part.substring(1);
+            }
+          }
+          if (part !== '') {
+            chunks.push(part);
+          }
+          pos += readLen;
+        }
+        let tail: string = decoder.decodeToString(new Uint8Array(0), { stream: false });
+        if (tail !== '') {
+          if (atStart && tail.charCodeAt(0) === 0xFEFF) {
+            tail = tail.substring(1);
+          }
+          if (tail !== '') {
+            chunks.push(tail);
+          }
+        }
+        if (pos < size) {
+          return '';
+        }
+        return chunks.join('');
       } finally {
         fileIo.closeSync(file.fd);
       }
-      let decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
-      return decoder.decodeToString(new Uint8Array(buffer), { stream: false });
     } catch (e) {
       return '';
     }

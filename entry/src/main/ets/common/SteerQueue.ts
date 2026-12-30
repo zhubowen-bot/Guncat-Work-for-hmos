@@ -53,7 +53,10 @@ export class SteerQueue {
 
   // 同一边界只需一次压缩；重复发送时由调用方给出“已排队”回执。
   pushCompact(): boolean {
-    if (this.hasPendingCompact()) {
+    // 只能合并紧邻的重复命令。`/compact → 文本 → /compact` 中的第二条是新顺序边界，
+    // 必须保留；按全队列去重会把它吞掉，导致第二段文本永远没有后续压缩。
+    if (this.items.length > 0 &&
+      this.items[this.items.length - 1].kind === SteerAction.COMPACT) {
       return false;
     }
     this.items.push(SteerAction.compactCommand());
