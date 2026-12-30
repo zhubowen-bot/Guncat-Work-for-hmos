@@ -1,0 +1,266 @@
+# Guncat 上下文内核目标架构 v1（设计稿，禁止据此直接编码）
+
+时间：2026-12-30 UTC
+性质：目标架构 + 状态机 + 不变量 + 失败语义 + 验证矩阵。本文是设计与对抗审查对象，不是实现清单。
+状态：v1 草案。允许被后续轮次推翻。任何落代码前必须先完成本设计的对抗审查并记录修订。
+
+## 0. 设计目标与非目标
+
+目标：在移动端进程会被挂起/杀死、用户插话、模型/协议切换、数百步长任务的真实环境下，使模型可见上下文成为**可证明的、可恢复的、可审计的工作记忆**，能力与成本曲线可解释。
+
+非目标：
+- 不保留旧 checkpoint v1/v2 作为新架构边界；只保留迁移读取能力。
+- 不追求最小 diff；允许替换 ChatViewModel 的上下文所有权。
+- 不把“测试通过”当作正确性证明；必须证明不变量在故障/交错下仍成立。
+- 不修改 WORK_CONTEXT_WINDOW_TOKENS、WORK_COMPACT_TOKEN_RATIO、WORK_CONTEXT_MAX_CHARS 的既有取值。
+
+## 1. 核心判断：我们到底在造什么
+
+Codex 的成熟度不来自“压缩算法”，而来自四个分离：
+
+1. **真实历史 vs 模型可见窗口分离**：Conversation.messages 是 UI/事实历史；模型窗口由不可变替换记录重建。
+2. **投递/采样语义分离**：每条历史有 sequence；只有正常推理请求真正送达并记录模型输出后，才推进 sampled_through。压缩与重放不推进。
+3. **准备 vs 安装分离**：摘要/裁剪/重组可以在锁外、可失败、可取消、可丢弃；安装必须在单一同步状态机里做 CAS 校验并原子替换。
+4. **事实提交 vs 派生投影分离**：磁盘上的已提交代次是唯一事实；live 窗口、UI、事件日志、检索视图都是投影，可重建。
+
+Guncat 目标内核必须围绕这四个分离重建，而不是在 ViewModel 里继续加防线。
+
+## 2. 目标模块与所有权
+
+新增独立目录 entry/src/main/ets/context/（纯 ArkTS，无 UI/Kit 依赖，可被 Node harness 直接测试）：
+
+| 模块 | 职责 | 唯一所有权 |
+|---|---|---|
+| ContextKernel | 对外门面；命令/查询入口；持有每个会话的 ContextSession | 会话级状态 |
+| ContextSession | 真实历史 + 序列/投递 + 版本 + 当前窗口 + 替换链 + 预算账本 + 压缩操作 + 挂起输入 | 单会话真相 |
+| HistoryLedger | 规范条目 envelope 存储、append、查询、不可变快照 | 条目与元数据 |
+| Projection | 纯函数：真实历史 + checkpoint chain -> 模型可见窗口；协议无关 | 无状态 |
+| BudgetLedger | 统一 token/字符账本、usage 锚点、分类成本、估算与校准 | 预算 |
+| CompactionOperation | 压缩操作状态机、候选、CAS 安装、回退策略 | 压缩事务 |
+| CheckpointChain | 不可变替换记录、链式引用、resume 元数据、恢复 | 检查点 |
+| InputMailbox | 运行中输入的 FIFO、投递证明、采样确认、跨压缩定位 | 待处理输入 |
+| CommitProtocol | 主存档事务、代次、校验、恢复裁决 | 持久化 |
+| ContextEvents | 结构化事实事件、因果链、聚合成本、审计查询 | 事件 |
+
+UI/ViewModel 只允许通过 ContextKernel 的命令与只读投影访问上下文；AgentLoopService 只消费 Projection 产出的请求计划，不拥有压缩/预算/检查点状态。
+
+## 3. 规范数据模型
+
+### 3.1 HistoryItemEnvelope（真实历史条目）
+
+HistoryItemEnvelope {
+  id: string                     // 内容寻址/稳定 UUIDv5；全生命周期不变
+  kind: user | assistant | tool_call | tool_result | system | developer | summary | context_fragment
+  role: string
+  content: ContentPart[]         // 文本/图片/文件引用/音频
+  metadata: HarnessMetadata      // 永不直接进模型 prompt
+}
+
+HarnessMetadata {
+  historySequence: u64           // 会话内单调 append 身份；压缩保留原值
+  sampledThroughSequence: u64    // 正常推理送达水位；只有常规响应记录推进
+  sourceMessageId: string        // 对应 UI 事实消息；合成项为空
+  clientAuthored: bool
+  retention: default | pinned | ephemeral
+  reconstructable: bool
+  protocolState: ProtocolBinding // 见 3.4
+  truncation: TruncationRecord?  // 是否被裁剪、原长度、原因、原文定位
+  provenance: Provenance        // 哪次压缩/工具/用户/系统产生
+  contentHash: string
+}
+
+硬约束：
+- historySequence 一旦分配永不改变；sampledThroughSequence 只由常规采样提交推进。
+- 所有派生/合成条目的 id 必须可复现：内容哈希或 UUIDv5，禁止随机。
+- metadata 必须与 item 一起持久化；缺失 metadata 的旧数据一律按“未投递”处理。
+
+### 3.2 ReplacementRecord（替换记录，核心）
+
+ReplacementRecord {
+  id, generation: u64
+  base: { historyVersion: u64, prefixLength: u64, prefixHash: string, authOwner: string }
+  replacementHistory: HistoryItemEnvelope[]    // 完整模型窗口，不是摘要文本
+  worldStateBaseline: WorldStateSnapshot?
+  summary: SummaryArtifact?                    // 原始输出/规范化/六节/校验
+  retained: RetainedItem[]                     // 显式保留项及来源/原因
+  resume: ResumeMetadata                       // 模型/协议/窗口/最后 turn/归因
+  metrics: CompactionMetrics
+  reason: auto | manual | overflow | model_switch | protocol_switch | recovery
+}
+
+原则：**替换记录必须完整到可以直接作为下次请求窗口**，不允许恢复时重新拼装摘要/保留集。连续压缩基于上一条 replacement 构造下一条；旧摘要作为真实历史条目保留并被新摘要覆盖，不能“摘要的摘要”丢证据链。
+
+### 3.3 CheckpointChain
+
+- CheckpointRecord { replacement, prevCheckpointId, rollbackEpoch, committedGeneration, appliedLogSeq }。
+- 只追加，不就地修改；删除会话是独立事务。
+- 当前窗口 = 最新有效 checkpoint 的 replacement + 该 checkpoint 之后提交的真实历史后缀。
+- 若最新 checkpoint 校验失败，不回退到旧 checkpoint 拼新历史；进入安全恢复：保留完整真实历史，重新构建窗口并显式记录“降级重建”，因为旧 checkpoint 的替换语义可能已被后续写入改变。
+
+### 3.4 ProtocolBinding（协议状态，不再藏在字符串里）
+
+ProtocolBinding {
+  protocol: completions | responses | anthropic
+  provider, model, baseUrl, requestFingerprint
+  reasoning: { text, signature, redacted, encryptedItems, bindingPrefixHash, bound: bool }
+  toolCalls: ToolCallBinding[]  // callId/name/args/result 配对状态、是否中断、是否可回放
+}
+
+规则：
+- bound=true 仅当生成该条目的请求前缀与当前投影前缀在协议相关内容上相同。
+- 压缩/裁剪/模型切换/协议切换会显式产生新的投影代次；Projection 只输出当前代次允许携带的协议字段。
+- 工具调用/结果是原子对；任何变换必须保持配对，缺失结果合成 aborted，孤儿结果丢弃。
+
+## 4. 版本、投递与并发
+
+### 4.1 三条独立版本轴（照搬 Codex 的职责，不照搬实现）
+
+- historyVersion：只在压缩安装、回滚、重置时 +1；普通 append 不变。用于 CAS。
+- resetVersion：只在破坏性替换/回滚时 +1。用于派生视图失效。
+- inputRevision：用户可见输入/编辑/删除时 +1。用于撤销旧所有权。
+
+压缩 CAS 三元组：{ historyVersion, prefixLength, authOwner }，并加 inputRevision 与 protocolFingerprint 校验。
+
+### 4.2 运行所有权
+
+- 每次 send/regenerate/resume/compact/stop 产生 RunHandle { runId, executionId, conversationId, abortSignal, inputRevision, historyVersion }。executionId 进程内唯一，不复用。
+- 所有异步回调、压缩候选、持久化完成、工具结果回写必须校验 runId + executionId + conversationId + inputRevision；旧运行晚到只能读，不能写。
+- 单一 ContextKernel.mutate() 串行执行状态迁移；网络/摘要在 mutate 外。
+
+### 4.3 待处理输入与投递证明
+
+- 输入进入 InputMailbox 时分配 historySequence（持久化），但 sampledThrough 不推进。
+- 只有主循环构造请求、成功发出并记录模型输出后，才用该请求覆盖的 maxSequence 推进 sampledThrough。
+- 压缩候选保留规则：未投递输入（含用户插话、工具结果、系统注入）必须整体保留，顺序恒为 replacement(summary/context) -> unsampled -> subsequent。
+- 中断时输入必须先写入真实历史，再进入恢复；进程被杀时只保证已提交输入可恢复，并明确记录不可恢复边界。
+
+## 5. 压缩状态机
+
+Idle
+  -> Preparing(trigger, baseCAS, snapshotRef)      // 锁外
+  -> AwaitingModel(attempt, requestId)             // 可取消；可重试；可降级
+  -> CandidateReady(candidate, summaryArtifact)
+  -> Validating(candidate)                         // kernel 串行
+  -> Committed(replacement, commitReceipt)         // 同一事务写主存档
+  -> Installed(liveProjection)                     // 提交成功后才替换 live
+终态：Rejected(reason) / Failed(stage, reason) / Superseded(newer)
+
+前置/后置：
+- Preparing 前置：存在可压缩历史；预算触发或显式命令；当前无同一会话更新的互斥压缩。
+- AwaitingModel：只读快照；不修改真实历史、UI、usage、协议状态；所有尝试和成本都记事件。
+- CandidateReady：候选包含完整 replacement；不修改任何状态。
+- Validating：CAS 必须全部匹配，否则 Rejected(stale)；校验 replacement 预算、工具配对、投递顺序、摘要完整性。
+- Committed：主存档事务必须一次写入“新真实历史（如有）+ checkpoint 记录 + 应用水位 + 会话状态”；失败则整个事务作废，live 不变。
+- Installed：提交成功回执后才切换 live 投影；此时再发对外事件。
+- 自动路径失败：允许确定性裁剪，但裁剪也必须作为独立事务提交；不得先改 live 再补持久化。
+- 手动路径失败：不得破坏性裁剪。
+
+禁止：压缩过程中 prune 改写 live 历史；摘要前清空 usage 锚点；失败时“再写一次旧值”充当回滚。
+
+## 6. 预算账本
+
+BudgetLedger 统一维护：
+
+- window：模型窗口、有效比例、硬字符上限、自动压缩阈值、保留预算、输出预留。
+- usageAnchor：{provider, model, protocol, requestFingerprint, coveredItemCount, promptTokens, promptChars, includesReasoning, observedAt}。Codex 的“boundary item count + 只估增量”是核心；锚点不持久化到“理所当然有效”，而是恢复后重新校验。
+- entries：按类别（system/tools/user/assistant/reasoning/tool_call/tool_result/image/audio/summary/context/retained）记录 chars、estimatedTokens、source、是否可重建、是否可裁。
+- decision：每次输出 {activeTokens, scopeTokens, fullLimit, scopeLimit, remaining, triggerReason}；触发、压缩前后、安装后使用同一口径。
+- 估算：文本用字节/4 上取整（或现有中文校准，但必须统一并可校准）；图片固定开销 + original 真实 patch；音频时长；工具输出含 body + 标识符；协议包装/工具 schema 计入请求开销。
+- 成本：每次模型调用记 prompt/output/cache hit/write/cost/duration；压缩调用单独归集并入 checkpoint，后台压缩即使不安装也计费。
+
+WORK_CONTEXT_WINDOW_TOKENS 等只作为 window 的输入参数，保留现值。
+
+## 7. 持久化提交协议
+
+目标：每个写阶段中断后都能回答“已提交事实 / 作废候选 / 未知”。
+
+采用 04-persistence-crash.md 的代次化主存档方案，但与上下文内核绑定如下：
+
+1. 主存档是唯一事实源；Context checkpoint、真实历史、会话 UI 历史、预算锚点、应用日志水位必须在**同一代次**提交。
+2. JSONL 是审计/检索投影：seq <= appliedLogSeq 才对外可见；turn_end 必须由提交成功回调写入。
+3. 事务顺序：intent(记录) -> stage(写临时 + fsync) -> commit(写 trailer + fsync + atomic rename + fsync dir) -> apply(内存投影) -> receipt(JSONL)。
+4. 禁止：load 采用“能 parse 的 tmp”；commit 失败后 TRUNC 主文件；flush 在并发写时返回 false 却继续推进业务。
+5. 恢复：扫描有效代次 -> 选 generation 最大且链完整 -> 校验 payload -> 重放日志尾部 -> 对未完成事务裁决 -> 生成新的恢复代次；恢复必须幂等。
+6. conversationsLoadOk 升级为 RecoveryReport，清扫必须基于“已提交代次 + 无未完成事务 + 非只读”。
+
+## 8. 恢复重建
+
+输入：主存档代次 + JSONL 尾部 + checkpoint chain。
+
+流程：
+1. 读取最新有效 replacement 作为基础，直接采用 replacementHistory（禁止重新拼摘要）。
+2. 从 checkpoint 的 appliedLogSeq 之后回放真实历史条目与 rollback/turn 事件。
+3. 重建 historyVersion/resetVersion/inputRevision/sequence/sampledThrough。sampledThrough 必须来自 replacement 中保存的投递水位与后续常规采样记录，压缩本身不推进。
+4. 重建 ProtocolBinding：依据 checkpoint 的 resume 模型/协议与当前请求指纹决定哪些协议状态可继续，哪些必须降级。
+5. 验证 live 投影 === 恢复投影（同一投影函数）；不一致则记录严重事件并采用恢复投影。
+6. 对“已提交但未 apply”的事务补 apply；对“intent 无 commit”作废；对坏日志尾部隔离。
+
+## 9. 可观测性
+
+事件是事实，不是调试字符串。ContextEvent 至少包含：
+
+- context.compaction.started/attempt/candidate/validated/committed/installed/rejected/failed/superseded
+- context.budget.snapshot/trigger/calibration
+- context.history.appended/projected/pruned/replaced/rolled_back
+- context.input.queued/sampled/retained/dropped
+- context.recovery.started/decided/replayed/mismatch/finished
+- context.persistence.intent/staged/committed/aborted/recovered
+- context.protocol.binding_invalidated/model_switched/protocol_switched
+
+每条事件带 eventId, ts, conversationId, runId, executionId, historyVersion, resetVersion, inputRevision, checkpointId, txnId, causationId, payload, payloadHash。聚合器可重建一次压缩的完整因果链、成本与保留/丢弃清单。
+
+## 10. 迁移策略
+
+- 旧 Conversation.context.checkpoint 只作为迁移输入：首次启动转换成一条 LegacyCheckpoint 事实，不直接成为新内核替换链。
+- 真实历史从 Conversation.messages 导入；每个 message 生成 envelope；可重建/协议字段按当前可验证信息标记。
+- 因旧数据没有投递证明：导入项 sampledThrough=0（未投递），但允许保留现有 UI 历史；首次正常采样后推进。
+- 迁移是事务：生成 migration 代次，记录映射与取舍；失败可重试，不破坏旧文件。
+- 旧摘要可保留为 SummaryArtifact 参考，但新窗口按“完整历史 + 新投影”重建，避免把旧的“摘要+后缀”当事实。
+
+## 11. 必须通过的验证矩阵（实现前先设计测试，再写代码）
+
+A. 状态机/模型检查
+- 任意交错下：不会出现两个已提交 replacement 互相覆盖；不会出现 live 窗口与已提交代次不一致。
+- 任何时刻只存在一个“当前 replacement”；旧候选必被拒绝。
+
+B. 持久化断点（沿用 04 报告 22 行矩阵）
+- 每个断点注入崩溃；恢复判定必须等于“已提交事实”；重复恢复结果一致。
+
+C. 投递语义
+- 压缩期间到达的用户文本/工具结果/系统注入不能消失、不能被摘要、顺序正确。
+- sampledThrough 只由常规响应推进；压缩/恢复/重放不推进。
+
+D. 协议
+- 三协议下工具调用/结果配对不变量；中断、压缩、重启、切换模型/协议后无孤儿、无非法签名。
+- 压缩安装前后 reasoning/signature/encrypted 可用性符合规则。
+
+E. 长程仿真
+- 200+ 步、多次压缩、插话、取消、模型切换、协议切换、进程重启；最终目标/约束/决策/证据/产物/下一步可恢复。
+- 成本曲线：每 1k 步的 token、压缩成本、缓存命中率、估算误差可解释。
+
+F. 对抗
+- 过期候选、并发压缩、超长摘要、超大单条用户输入、图片边界、坏日志尾部、坏代次、回滚/重生成。
+
+## 12. 当前不采纳的方案
+
+1. 继续把真实历史塞进 LoopMessage[]：无投递证明、无 metadata、无单一事实源。
+2. 只存摘要+保留用户原话：无法证明 live 与恢复一致，无法保留工具/证据/协议语义。
+3. 在 ViewModel 里用全局布尔互斥：无法表达 run/attempt/candidate 的状态转移。
+4. 失败时重写旧值“回滚”：不是事务，崩溃后不可判定。
+5. 压缩中先 prune live 再摘要：破坏候选原子性，且持久化时序不可解释。
+6. 依赖固定字符上限裁摘要：用户已明确禁止。
+
+## 13. 待下一轮解决的开放问题
+
+1. ArkTS 单线程模型下 mutate 串行队列如何实现，能否保证跨 await 的 CAS 原子性；需要明确“同步状态迁移段”和“异步准备段”的边界。
+2. replacementHistory 的体积与主存档全量写入的放大：是否按会话分片/增量记录；要给出移动端可行的写入预算。
+3. 旧数据迁移时 sampledThrough=0 导致首轮把全部历史当 pending 的处理策略。
+4. 统一预算里如何把三协议请求体真实字符与服务端 usage 映射，避免现有 requestChars 锚定误差。
+5. 是否保留 Codex 的 world-state section 模型，还是先做简化版；必须证明简化不损害前缀稳定性。
+6. ContextKernel 与现有 WorkLoopDriver 的接线顺序，以及双循环（legacy/driver）如何收敛为一条主链。
+
+
+---
+
+> **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。
+

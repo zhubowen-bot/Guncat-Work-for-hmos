@@ -1,0 +1,121 @@
+# 设计 10：系统级验证体系
+
+时间：2026-12-30 UTC
+状态：测试设计草案；实现前冻结测试接口。
+
+## 1. 分层
+
+| 层 | 目标 | 工具 |
+|---|---|---|
+| 单元 | 纯函数正确性 | 现有 node harness |
+| 状态机模型 | 任意交错下不变量 | 确定性模型检查器 |
+| 故障注入 | 每个持久化断点可判定 | 可控 JournalStore/fsync stub |
+| 协议矩阵 | 三协议/端点切换合法 | 真实构建器 + 投影 |
+| 长程仿真 | 200+ 步能力与成本 | DeterministicModelStub |
+| 反事实 | 压缩净收益与信息损失 | 同初始状态多策略对照 |
+
+## 2. 现有测试如何迁移
+
+保留：
+
+- `ContextCompression` 六节严格校验、无固定截断、长摘要（55k+）测试。
+- `ContextCheckpoint` 迁移读取、坏字段、指纹、projection 安全回退测试。
+- `StorageManager` 的 tmp/bak/sanitize 既有测试作为 legacy 行为基线。
+- `WorkLoopDriver/Planner/Simulator` 的状态机与插话测试。
+
+新增替代：
+
+- VM 私有方法抽取测试逐步替换为 `ContextKernel` 公共命令测试；不再把“方法体文本包含某调用”当正确性。
+- 旧 checkpoint 安装/回滚测试迁移为“提交协议 + replacement manifest”测试。
+
+## 3. 状态机模型检查
+
+模型变量：`appendSeq/historyVersion/resetVersion/inputRevision/projectionEpoch/sampledThrough/activeReplacement/leaseOwner/commitState`
+
+动作：
+
+`Submit, EnqueueSteer, BeginRun, Project, RecordResponse, RecordToolResult, RequestCompaction, CandidateReady, Install, CommitAck, CommitUnknown, Recover, Rollback, SwitchModel, SwitchProtocol, Cancel`
+
+断言：INV-F/D/C/R/P/W/$ 全部。
+
+必须穷举的交错：
+
+1. CAS 通过后 append；append 后 commit；commit 后 ack。
+2. 两个压缩候选；一个租约；旧候选晚到。
+3. 摘要期间连续 append；pending 合并。
+4. 旧 execution 回调；新 run mailbox。
+5. CommitUnknown 后恢复/重复恢复。
+6. rollback 与旧 epoch checkpoint。
+
+## 4. 故障注入矩阵
+
+断点：
+
+- 帧头/payload/txnCommit 写一半。
+- fsync 前后、fsync 报错、close 报错。
+- 段滚动中途、段号冲突、跨段事务。
+- 快照临时/rename/目录 fsync。
+- blob 写/rename/引用提交/GC。
+- 压缩事务完整但 manifest 缺 working state。
+- 审计投影写一半。
+- 恢复中崩溃。
+
+每个断点必须断言：
+
+- 恢复结果等于“已提交事实”；
+- 未提交候选不生效；
+- 重复恢复同一 stateHash；
+- 无 live/持久化双写不一致。
+
+## 5. 确定性 ModelStub
+
+- 三协议 raw usage 反向编码，走真实 `UsageNormalizer`。
+- 按最长公共前缀计算缓存上界，前缀改写即失效。
+- 可控输出、工具、溢出、截断、缺 usage、协议错误、摘要故障。
+- 固定 seed 与虚拟时钟；退避不等待真实时间。
+
+## 6. 长程场景
+
+`episode = 4~8 个用户回合`，每回合 30~60 步，总计 ≥240 步。
+
+场景：
+
+- A 证据密集研究
+- B 大输出工具链
+- C 约束漂移
+- D 多次压缩
+- E 缓存扰动
+- F 故障恢复
+- G 子代理汇总
+- H 反事实压缩对照
+
+每场景固定种子，至少 20 个 episode。
+
+## 7. 能力指标
+
+- `goalRetention=1` 且无 goalDrift。
+- `hardViolationCount=0`。
+- `evidenceRecoveryRate`、引用精度/覆盖、恢复成本。
+- `nextStepCompleteness`。
+- 连续 10 次压缩后 hard constraints/artifact/failure signature 逐字可审计。
+
+## 8. 成本指标
+
+- 每步真实 token/费用、缓存命中、摘要成本、压缩频率。
+- `WAPE/P95 APE/budgetMissRate`。
+- `NetCompactionValue` 与回收期。
+- 成本曲线按 1k 步解释，不只给总量。
+
+## 9. 禁止的虚假指标
+
+- 估算当账单。
+- 累计 token 当价值。
+- 缓存命中率当质量。
+- 压缩字符差当净节省。
+- 测试全绿当正确性证明。
+
+
+---
+
+> **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。
+

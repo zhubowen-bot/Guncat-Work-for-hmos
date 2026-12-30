@@ -1,0 +1,68 @@
+const crypto = require('crypto');
+const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/gen_vectors.js', 'utf8');
+const crcFn = src.match(/function crc32Iso\(buf\) \{[\s\S]*?\n\}/)[0];
+const headerFn = src.match(/function makeHeader\([\s\S]*?\n\}/)[0];
+const chainFn = src.match(/function chain\([\s\S]*?\n\}/)[0];
+eval(crcFn); eval(headerFn); eval(chainFn);
+function hex(b) { return Buffer.from(b).toString('hex'); }
+
+const txnId = '000102030405060708090a0b0c0d0e0f';
+const p1 = Buffer.from('{"convId":"c1","kind":"user","text":"hello"}', 'utf8');
+const ph = crypto.createHash('sha256').update(p1).digest('hex');
+const gen = Buffer.alloc(32);
+const p2 = Buffer.from('{"chainAnchor":"' + hex(gen) + '","payloadHash":"' + ph + '","recordSeqs":[1],"txnId":"' + txnId + '"}', 'utf8');
+const h1 = makeHeader(1, p1, 1767100000000, txnId, 0, 0, 10);
+const c1 = chain(gen, h1, p1);
+const h2 = makeHeader(2, p2, 1767100000001, txnId, 1, 1, 255);
+const c2 = chain(c1, h2, p2);
+const f1 = Buffer.concat([h1, p1, c1]);
+const f2 = Buffer.concat([h2, p2, c2]);
+const cases = [];
+const mut = (name, buf, expect) => cases.push({ name, hex: hex(buf), expect });
+
+cases.push({
+  name: 'base',
+  frame1: hex(f1), frame2: hex(f2), chain1: hex(c1), chain2: hex(c2),
+  payload1: p1.toString(), payload2: p2.toString(),
+  payload1Crc32: (crc32Iso(p1) >>> 0).toString(16).padStart(8, '0'),
+  payload2Crc32: (crc32Iso(p2) >>> 0).toString(16).padStart(8, '0')
+});
+
+for (const cut of [1, 31, 32, 63, 64, 64 + p1.length, 64 + p1.length + 31]) {
+  mut('frame1_truncate_' + cut, f1.subarray(0, cut), 'no-commit');
+}
+let x = Buffer.from(f2); x[64] ^= 1; mut('frame2_payload_flip', x, 'bad-commit');
+x = Buffer.from(f2); x[32] ^= 1; mut('frame2_headerCrc_flip', x, 'bad-frame');
+x = Buffer.from(f2); x[36] ^= 1; mut('frame2_payloadCrc_flip', x, 'bad-frame');
+x = Buffer.from(f2); x[x.length - 1] ^= 1; mut('frame2_chain_flip', x, 'bad-chain');
+
+const p2a = JSON.parse(p2.toString()); p2a.recordSeqs = [1, 3];
+const p2aBuf = Buffer.from(JSON.stringify(p2a));
+const h2a = makeHeader(2, p2aBuf, 1767100000001, txnId, 1, 1, 255);
+mut('frame2_bad_recordSeqs', Buffer.concat([h2a, p2aBuf, chain(c1, h2a, p2aBuf)]), 'bad-commit-binding');
+
+const p2b = JSON.parse(p2.toString());
+p2b.payloadHash = p2b.payloadHash.replace(/^./, p2b.payloadHash[0] === '0' ? '1' : '0');
+const p2bBuf = Buffer.from(JSON.stringify(p2b));
+const h2b = makeHeader(2, p2bBuf, 1767100000001, txnId, 1, 1, 255);
+mut('frame2_bad_payloadHash', Buffer.concat([h2b, p2bBuf, chain(c1, h2b, p2bBuf)]), 'bad-commit-binding');
+
+const p2c = JSON.parse(p2.toString()); p2c.chainAnchor = '00'.repeat(32);
+const p2cBuf = Buffer.from(JSON.stringify(p2c));
+const h2c = makeHeader(2, p2cBuf, 1767100000001, txnId, 1, 1, 255);
+mut('frame2_bad_chainAnchor', Buffer.concat([h2c, p2cBuf, chain(c1, h2c, p2cBuf)]), 'bad-commit-binding');
+
+const p3 = Buffer.from('{"convId":"c1","kind":"user","text":"stale"}', 'utf8');
+const h3 = makeHeader(3, p3, 1767100000002, 'ffeeddccbbaa99887766554433221100', 0, 0, 10);
+const c3 = chain(c2, h3, p3);
+cases.push({
+  name: 'frame2_then_stale_frame3',
+  frame2: hex(f2),
+  staleFrame3: hex(Buffer.concat([h3, p3, c3])),
+  expect: 'frame2_commit_stale_quarantined'
+});
+
+const out = { format: 'gctx-journal-vectors', version: 1, crc32: 'CRC-32/ISO-HDLC', chain: 'sha256', frames: cases };
+fs.writeFileSync(__dirname + '/17-journal-vectors.json', JSON.stringify(out, null, 2));
+console.log('written', cases.length, 'cases');

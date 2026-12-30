@@ -1,0 +1,87 @@
+# 设计决策 01：事实源从全量快照改为追加日志
+
+时间：2026-12-30 UTC
+状态：v2 结构性修订；取代 v1 第 7 节“每事务全量代次快照”的物理模型
+触发：对 Codex rollout recorder 的源码取证 + 对 Guncat 全量快照写放大的量化
+
+## 1. 决策
+
+**唯一事实源是每个会话的 append-only 上下文日志；会话列表/UI 状态是物化快照；checkpoint 是日志里的一条不可变记录。**
+
+不采纳：
+- 继续把 `guncat_conversations.json` 全量数组作为上下文事实源（当前实现）。
+- v1 的“每次压缩/工具步都生成全量代次文件”（写放大不可接受）。
+
+## 2. 证据
+
+Codex：
+- RolloutRecorder 只追加 JSONL；`persist_rollout_items` 把 `[Compacted, WorldState, TurnContext, SettingsApplied]` 作为同一批记录追加（core/src/session/mod.rs:5774-5780, 6162-6187）。
+- 压缩安装在 state 锁内先替换内存历史、构造 CompactedItem，再一次性追加；恢复只信任带 replacement_history 的最新 compaction（rollout_reconstruction.rs:64-92, 564-579）。
+- 后台 writer 有独立队列、flush ack、失败保留缓冲、文件 sync_data + 目录 sync_all（rollout/src/recorder.rs:2005-2030, 2054-2101）。
+
+Guncat：
+- 当前每次工具步骤都可能触发全量序列化；StorageManager 800ms 合并只是降低频率，不降低单次全量成本。
+- 主存档与 JSONL 无事务关联，且主存档 JSON 与日志各有事实，互相矛盾无法裁决。
+- 无 fsync 主路径；`RetainedWorkspaces` 已有 fsyncSync 可用先例。
+
+## 3. 新的逻辑/物理分层
+
+| 层 | 内容 | 写入 | 作用 |
+|---|---|---|---|
+| Context Journal | 每会话一个分段日志 `ctx/<convId>/<segment>.log` | 只追加、顺序号、校验、fsync | 唯一事实 |
+| Materialized Snapshot | 会话列表 + UI 投影 + 当前 checkpoint 索引 | 原子 rename，低频 | 启动加速，可由日志重建 |
+| Audit Journal | `sessions/<convId>.jsonl` | 只追加 | 审计/检索，不是事实；带 seq/generation |
+| Blob Store | 大工具输出/图片/音频 | 内容寻址、去重 | 日志只存引用 |
+
+### 3.1 Journal 记录类型
+
+`SessionCreated/SessionDeleted/HistoryAppended/InputQueued/InputSampled/CompactionCommitted/RollbackApplied/ModelSwitched/ProtocolSwitched/CheckpointInvalidated/SnapshotMaterialized/RecoveryPerformed`。
+
+每条记录信封：`magic, schemaVersion, seq, eventId, ts, convId, runId?, executionId?, historyVersion, resetVersion, inputRevision, txnId, prevHash, payloadHash, payload`。
+
+### 3.2 提交点
+
+一个事务 = 一条或多条记录连续追加 + 最后一条 `TxnCommitted(txnId, recordSeqs, payloadHash)`。只有完整的 commit 记录使事务生效。没有 commit 的尾部记录是未决候选，恢复时忽略/隔离。
+
+普通聊天消息可以单条 `HistoryAppended + TxnCommitted` 合并为一条自提交记录，避免每步两条；压缩事务必须包含 `CompactionCommitted` 与新的 replacement 引用，且作为一个原子批次。
+
+### 3.3 物化快照
+
+- 快照不是事实；快照里必须有 `appliedSeq`、`journalId`、`stateHash`。
+- 启动：读取最新有效快照，校验 `appliedSeq` 之后逐条回放日志；快照损坏只损失性能，不丢事实。
+- 写入：低频（会话切换、后台、每 N 个已提交事务、压缩后），原子 rename；失败不阻塞事实日志。
+
+### 3.4 日志分段与截断
+
+- 活跃段只追加；达到阈值（如 8 MiB 或 N 条）滚动新段。
+- 截断只能在“物化快照已覆盖该 seq 且 fsync 成功”后进行；保留最近一个完整段用于快速恢复。
+- 压缩不能截断被引用的证据原文：被替换的旧历史仍需通过审计日志/工作区/检索恢复；证据本体保留策略独立。
+
+## 4. 为什么这比全量代次更适合移动端
+
+以一个 200 步任务、平均每步 2KB 新内容、100 个会话、活跃会话 5MB 为例：
+- 全量快照：每步写 5MB，200 步 = 1GB 写入；即使合并到 20 次，也 100MB。
+- 追加日志：每步约 2KB + 压缩时一次 replacement（可能几百 KB），总量约 1MB 量级；差 2 个数量级。
+- 闪存寿命、主线程序列化、切后台耗时都显著改善。
+
+注：这是设计估算，需要后续 benchmark 用真实工具输出分布校准。
+
+## 5. 对 v1 其他章节的影响
+
+- `CheckpointChain` 不再内嵌在 Conversation.contextState；改为日志中不可变记录，UI 只存引用。
+- `CommitProtocol` 的接口改为 `appendBatch(records, txn)` + `materialize()` + `recover()`。
+- 故障注入矩阵从“文件 rename 断点”扩展为“记录写/commit marker/fsync/段滚动/快照 rename”断点。
+- 隐私清理：删除会话 = 追加 `SessionDeleted` + 删除 blob；旧日志段需要显式安全擦除，不可只靠 rename。
+
+## 6. 需要进一步验证
+
+1. ArkTS 单文件追加写 + `fsyncSync` 的实际耗时与耗电；是否支持目录 fsync，不支持时如何降级。
+2. 文本 append 的原子性：短写/半行检测，是否需要记录长度前缀 + 校验和。
+3. 多会话并发写同一日志目录的文件句柄策略（现有 MAX_OPEN_FILES=8 可借鉴）。
+4. 快照频率与启动回放时间的权衡。
+
+
+---
+
+> **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。
+

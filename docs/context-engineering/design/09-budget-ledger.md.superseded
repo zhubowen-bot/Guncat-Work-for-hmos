@@ -1,0 +1,120 @@
+# 设计 09：统一预算账本与成本口径
+
+时间：2026-12-30 UTC
+状态：设计草案。已吸收 09 号成本模型与 Codex 估算/截断实现。
+
+## 1. 三本账分离
+
+1. **上下文账**：模型窗口里实际占多少 token/字符，决定压缩/裁剪。
+2. **计费账**：provider usage 与金额，决定真实成本。
+3. **价值账**：目标/证据/验证等能力产出，决定是否值得。
+
+三者可关联，但不能互相冒充。估算值永远不能覆盖 provider_reported。
+
+## 2. 账本记录
+
+每次请求尝试一条 `BudgetLedgerEntry`，核心字段：
+
+```
+{ sessionId, turnId, stepIndex, attemptIndex, requestId, parentRequestId,
+  requestKind: main|summary|title|subagent|repair|chat,
+  provider, model, protocol, priceVersion, billingBand,
+  requestChars, estimate, usage, usageSource,
+  shape, contextBefore, contextAfter,
+  checkpointId, cachePrefixHash, cacheHitRate,
+  finishReason, retryCount, overflow, compactionId,
+  toolOutputRawChars, toolOutputInjectedChars, spillCount,
+  success, errorCode }
+```
+
+`attemptIndex` 是计费最小单位；重试、失败、后台摘要都独立记录。
+
+## 3. 上下文估算
+
+### 3.1 统一分桶
+
+按 UTF-8 字节/4 上取整作为基础；对中文、代码、JSON、base64、工具结果分别校准系数。
+
+```
+E = ceil(Σ_b chars_b * ratio_b + fixedProtocolTokens)
+```
+
+- `b ∈ {cjk, latin, json, code, base64, toolResult, reasoning, media}`。
+- `ratio_b` 从同请求真实 usage 校准，样本不足回退基础值。
+- `estimated` 与 `provider_reported` 分列。
+
+### 3.2 前缀 + 增量
+
+保留现有锚点思想，但改为分桶增量：
+
+```
+E = P_anchor + E_prefix_delta + Σ_b ratio_b * Δchars_b
+```
+
+- 锚点必须带 `requestFingerprint` 与 `coveredItemCount`。
+- 前缀被 prune/summary/trim/rollback 改写时，锚点不可直接沿用。
+- 压缩安装后重算 usage 并写入日志。
+
+### 3.3 请求 shape
+
+必须在请求前生成：
+
+`systemChars/toolSchemaChars/messageChars/toolArgsChars/toolResultChars/reasoningChars/imageChars/protocolWrapperChars/messageCount/toolCount/imageCount/languageBuckets`
+
+请求后用真实 `JSON.stringify(body).length` 对账；差异归因到 shape 分类。
+
+## 4. 媒体与工具输出估算
+
+- 文本：UTF-8 字节/4。
+- 图片：默认固定开销；`detail=original` 按真实 patch，上限 10k；file image 用已准备尺寸。
+- 音频：inline 用专用估算；file 用时长。
+- 工具调用：`name + namespace + arguments`。
+- 工具结果：`body + call_id + name + namespace`；序列化余量按 1.2 计入。
+- 工具输出截断：保留 newest suffix，媒体原子区间，截断后 metadata/annotations 同步。
+
+## 5. 预算决策
+
+```
+BudgetDecision {
+  activeTokens, scopeTokens, fullLimit, scopeLimit,
+  remaining, triggerReason, overBudget,
+  categories, estimated, upperBound
+}
+```
+
+- `fullLimit` 与 `scopeLimit` 分开；`scope` 可只算当前窗口。
+- `overBudget` 同时检查 token 与硬字符上限；保留现值。
+- 预算触发与压缩前后使用同一口径；触发事件带完整快照。
+
+## 6. 成本
+
+- 每次请求记录 prompt/output/cache hit/write/cost/duration。
+- 压缩调用单独归集并入对应 checkpoint；后台压缩不安装也计费。
+- `NetCompactionValue = 后续输入节省 + 缓存收益 - 摘要调用 - 重建/恢复成本 - 信息损失惩罚`。
+- 未做反事实对照前，不宣称“压缩一定省钱”。
+
+## 7. 校准与验收
+
+指标：
+
+`WAPE、P95 APE、Bias、budgetMissRate、underRate、missingUsageRate`
+
+按协议、语言、工具类型、上下文长度分桶；预算安全优先看低估尾部和漏判率。
+
+校准规则：
+
+1. 只用当前请求之前的样本；禁止未来真值泄漏。
+2. 缺 usage/中断/重试/协议切换样本不进普通比例更新。
+3. 与现单锚点基线比较，至少两项显著改善且任一协议不退化。
+
+## 8. 现有口径收敛
+
+- `PromptBudget` 的中文 1 字=1 token 与 `ContextCheckpointLogic.estimateTokens` 的 chars/2 不一致；新账本落地后两者退役，保留迁移对照。
+- `lastWorkPromptTokens/Chars` 从 ViewModel 迁入 BudgetLedger。
+- `requestChars` 保留真实序列化口径，同时新增请求前 shape 估算对照。
+
+
+---
+
+> **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。
+

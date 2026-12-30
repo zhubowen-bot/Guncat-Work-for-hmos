@@ -1,0 +1,49 @@
+# Guncat Work 上下文工程研究档案
+
+本目录是 Guncat Work 长期 Agent 工作记忆／上下文子系统的研究与设计档案。原始资料来自上一阶段 Codex 可视化目录
+`C:\Users\a1519\.codex\visualizations\2026\12\30\01a2c630-7dcb-74d0-9595-cbabbfec1323`，已完整复制到工作树
+`docs/context-engineering/` 下；原始目录未删除。
+
+## 当前状态（2026-12-30，接续轮）
+
+- 阶段：**调研、架构设计、对抗审查与宿主验证模型**。尚未进入应用内核实现，没有修改 `entry/src/main/ets/`。
+- 工作树：`refactor/context-engineering`。候选实现检查点 `b08e26d` 仅作取证材料，不是验收基线。
+- 存储路线：`design/21-storage-route-decision.md` 已裁决采用**每会话独立 HarmonyOS RDB/SQLite store + 单写者 actor +
+  `txn_ledger` + 显式闭包 GC + 每会话加密/密钥销毁擦除**，放弃自建帧日志（design/13 §9/§10 作废）。
+- `design/22-coherent-v5-architecture.md` 是 v5 总体架构候选稿（已纳入 `research/29-32` 的硬规则与纠错）；下一阶段写
+  `design/23`（关系 schema 与命令转移表）与 `design/24`（WorkingState/压缩协议/预算）并做独立对抗审查。
+- `design/13-coherent-v4-architecture.md` 是上一阶段主线候选（v4，自建 Journal 路线），已标注 superseded，正文保留。
+
+## 目录
+
+| 路径 | 内容 |
+| --- | --- |
+| `design/` | 目标架构演进稿（00-12 已被上一阶段标为 superseded；13 为 v4 主线候选；18-20 为并行稿/收敛与成本稿） |
+| `research/` | 源码取证、对照研究、对抗审查、协议证明、迁移与验证设计、阶段交接 |
+| `research/27-stage-conclusion-handoff.md` | 上一阶段交接报告（最新） |
+| `research/26-handoff-to-next-model.md` | 上一阶段前序交接报告 |
+| `research/29-rdb-platform-evidence.md` | 本轮：HarmonyOS RDB/SQLite 事务地基证据 |
+| `research/30-codex-context-evidence.md` | 本轮：Codex 上下文源码机制独立核验 |
+| `research/31-adversarial-v4-rdb.md` | 本轮：v4 迁移到 RDB 的对抗反例与硬规则 |
+| `research/32-guncat-integration-forensics.md` | 本轮：目标工作树现有调用链、存储与测试载体取证 |
+| `research/33-rdb-host-probe.md`（待写） | 宿主 SQLite 探针说明；当前结果见 `evidence/lab/rdb_host_crash_probe.result.txt` |
+| `design/21-storage-route-decision.md` | 存储路线裁决（RDB 取代自建 Journal；含证据、提交协议、去留清单、待验证项） |
+| `design/22-coherent-v5-architecture.md` | v5 总体架构候选（RDB 事务内核、状态机、压缩/WorkingState、恢复、GC/擦除、验证） |
+| `evidence/lab/` | 宿主验证实验（当前含 Node 内置 SQLite 的真实崩溃/CAS/写锁探针与结果） |
+| `ocla.txt` / `ocla.html`、`cookbook_evidence.md` | 上一阶段保留的参考资料 |
+| `evidence_review.py`、`test_evidence_review.py` | 上一阶段保留的证据复核脚本 |
+
+## 阅读顺序
+
+1. `research/27-stage-conclusion-handoff.md`（上一阶段结论与禁止回退的裁决）
+2. `design/13-coherent-v4-architecture.md`（v4 全套逻辑设计；存储协议章节将被 v5 替换）
+3. `research/29-rdb-platform-evidence.md`、`evidence/lab/rdb_host_crash_probe.result.txt`（存储地基证据）
+4. `research/31-adversarial-v4-rdb.md`（迁移反例与硬规则）
+5. `research/30-codex-context-evidence.md`、`research/32-guncat-integration-forensics.md`（对照与集成接缝）
+6. 下一步产生的存储决策记录与 v5 架构（见目录新增文件）
+
+## 约束
+
+- 所有历史文档保留，可标 `superseded`，不删除。
+- 当前不修改主工作区 `docs/goal-objective.md`，不触碰 PR，不推送。
+- 研究文档中的源码行号以工作树 `refactor/context-engineering` 为准。

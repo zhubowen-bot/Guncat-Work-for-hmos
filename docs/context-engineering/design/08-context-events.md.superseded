@@ -1,0 +1,126 @@
+# 设计 08：ContextEvent 协议与审计投影
+
+时间：2026-12-30 UTC
+状态：事件协议草案。
+
+## 1. 原则
+
+- 事件是事实，不是调试输出。
+- 每个事件必须能归入因果链，并可聚合成本。
+- 事件本身不进模型 prompt；模型只看投影。
+
+## 2. 事件信封
+
+```ts
+class ContextEvent {
+  eventId: string
+  ts: number
+  convId: string
+  runId: string
+  executionId: number
+  historyVersion: number
+  appendSeq: number
+  resetVersion: number
+  inputRevision: number
+  projectionEpoch: number
+  checkpointId: string
+  txnId: string
+  causationId: string
+  correlationId: string
+  type: string
+  payload: Record<string, Object>
+  payloadHash: string
+}
+```
+
+## 3. 事件类型与载荷
+
+### 3.1 生命周期
+
+- `context.session.created/opened/recovered/deleted`
+- `context.run.started/finished/aborted/stale_rejected`
+
+### 3.2 历史
+
+- `context.history.appended {itemId, kind, sequence, sourceMessageId, chars}`
+- `context.history.projected {projectionEpoch, itemCount, requestFingerprint, estimatedTokens}`
+- `context.history.trimmed {itemIds, reason, before, after, atomicGroups}`
+- `context.history.rollback_applied {numTurns, boundary, removedItems}`
+
+### 3.3 投递
+
+- `context.input.queued {itemId, sequence, queueOrder, inputRevision}`
+- `context.input.sampled {coveredMaxSequence, requestFingerprint, responseId}`
+- `context.input.retained {itemId, reason, sequence}`
+- `context.input.dropped {itemId, reason, stage}`
+
+### 3.4 压缩
+
+- `context.compaction.started {trigger, baseCAS, reason}`
+- `context.compaction.attempt {attempt, model, protocol, inputItems, droppedItems, promptTokens, outputTokens, cacheHit, cacheWrite, cost, duration}`
+- `context.compaction.candidate {candidateId, summaryHash, workingMemoryRevision, replacementHash}`
+- `context.compaction.validated {result, failures[]}`
+- `context.compaction.committed {txnId, checkpointId, before, after, retained, dropped, manifestRef}`
+- `context.compaction.installed {checkpointId, projectionEpoch}`
+- `context.compaction.rejected {reason, staleFields[]}`
+- `context.compaction.failed {stage, error, attempts, cost}`
+- `context.compaction.superseded {by}`
+
+### 3.5 预算
+
+- `context.budget.snapshot {categories, activeTokens, scopeTokens, fullLimit, scopeLimit, remaining, triggerReason}`
+- `context.budget.calibration {requestId, estimated, actual, bucket, ratio, error}`
+- `context.budget.trigger {reason, threshold, actual}`
+
+### 3.6 持久化
+
+- `context.persistence.intent/staged/committed/aborted/unknown/recovered`
+- 载荷含 `txnId, firstSeq, lastSeq, bytes, fsyncMs, errorCode`
+
+### 3.7 恢复
+
+- `context.recovery.started/decided/replayed/mismatch/finished`
+- 载荷含 `snapshotSeq, fromSeq, discardedTxns, fallback, stateHash, decisions`
+
+### 3.8 协议
+
+- `context.protocol.binding_invalidated {itemId, protocol, reason, oldEpoch, newEpoch}`
+- `context.protocol.model_switched {from, to, affectedItems}`
+- `context.protocol.protocol_switched {from, to, affectedItems}`
+
+### 3.9 工作记忆
+
+- `context.memory.delta_received {baseRevision, ops}`
+- `context.memory.reconciled {accepted, rejected, reasons}`
+- `context.memory.evicted {family, ids, reason, completeness}`
+- `context.memory.stale {factId, source, reason}`
+
+## 4. 审计投影
+
+`sessions/<convId>.jsonl` 只包含从已提交事件派生的记录；每行带 `seq, eventId, txnId, type, ts, payloadHash`。审计投影可落后于事实日志；检索必须过滤 `seq <= appliedAuditSeq`。
+
+## 5. 必答问题与事件映射
+
+| 问题 | 事件/字段 |
+|---|---|
+| 压缩前多大、后多大、省多少 | `compaction.committed.before/after` |
+| 保留/丢弃什么 | `retained/dropped` + manifest refs |
+| 用哪个模型、耗时、调用、费用 | `compaction.attempt.*` |
+| 安装了哪个 checkpoint | `compaction.installed.checkpointId` |
+| 重启恢复是否一致 | `recovery.finished.stateHash/mismatch` |
+| 为什么裁剪 | `history.trimmed.reason` + `budget.trigger` |
+| 工具输出怎么处理 | `history.appended` + `budget.snapshot.categories` |
+| 成本花在哪里 | 按 requestKind/attempt 聚合 attempt 事件 |
+
+## 6. 不变量
+
+- INV-E1：每个压缩/失败/回滚/恢复都有事件。
+- INV-E2：事件 payloadHash 可校验；审计投影缺行不影响事实。
+- INV-E3：事件因果链可从 `causationId/correlationId` 还原。
+- INV-E4：成本事件与 usage 账本对账；缺 usage 明确 `unknown`。
+
+
+---
+
+> **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。
+
