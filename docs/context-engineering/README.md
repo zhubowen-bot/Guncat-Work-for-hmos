@@ -51,11 +51,13 @@
 | `research/42-codex-core-deep-read-and-v6-direction.md` | **Round 8 主线直接深读 Codex 源码 + v6 精简架构方向**（四层分离/CompactedItem replacement_history/RetainedContext/输入队列/工具/回滚/rollout reconstruction 对照 v5 过度设计） |
 | `design/30-lean-v6-architecture.md` | **Lean v6 主线候选**：不可变转录 + 精确 replacement_history 检查点 + host-owned bounded RetainedContext + 最小输入/副作用围栏；取代 v5 作为主线；待反例与验证，未开工 |
 | `design/31-lean-v6-precise-architecture.md` | **Lean v6 精确规范（v6.1，现行主线候选）**：补齐 thread_state/CAS、投影显式向量顺序、suffix 边界、fork 继承/raw 展开、replacement 唯一构造、pending 两类、Memory Facts 预算与 pinned 约束、模型协议切换、token 估算与 usage 分层、审计读模型、CommitUnknown 恢复协议；回应 research/43 的 P0/P1，仍待复审与验证，未开工 |
-| `design/32-lean-v6-precise-architecture-v62.md` | **Lean v6.7 精确架构（现行主线候选）**：合并 47/48/49/50/51/52 号反例关闭——在 v6.6 基础上把 external GC 从 RecoverStore 单事务剥离为独立 `ResumeGc` 内部命令与 `internal:gc` ledger（stateDigest 排除 file_state/external_path，维护删除不使无关已提交事务 INVALIDATED；corruption/other 禁删）、ForkThread 预算预检、tombstone reason ≤8KiB、pointer 行不依赖模型可见 item id；红队 52 复核 P0=0；仍待红队复核 v6.7 与验证，未开工 |
+| `design/32-lean-v6-precise-architecture-v62.md` | **Lean v6.8 精确架构（现行主线候选）**：合并 47/48/49/50/51/52/53 号反例关闭——在 v6.7 基础上统一 §8 Cleanup/ResumeGc/stateDigest 三处文本（payload 行保留 pending_delete→ResumeGc 置 deleted；RecoverStore 不 unlink；freed_bytes 口径）、ResumeGc 加入 storage readonly 允许矩阵并明确 corruption/other 禁删、pinned 指针加 24 字符锚点、readonly 双向 CHECK、ForkThread 预算预检与 estimateProjection 同源、retained_item_ids 语义统一、fact_pruned reason 8KiB code 检查；并新增 `research/54` 实查 Guncat 工具回执（无通用 verified_fact/artifact_hint 回执契约）；红队 53 复核 P0=0；仍待红队复核 v6.8 与验证，未开工 |
 | `research/43-v6-adversarial-review.md` | 红队对 Lean v6 方向稿的独立反例攻击（6 P0 + 13 P1 + 9 P2；非通过证书） |
 | `research/44-codex-turn-tools-revert-evidence.md` | Codex turn 请求构造/工具顺序/revert/阈值/RetainedContext 真实定位的只读源码取证（662 行） |
 | `research/45-v6-self-attack-notes.md` | 主线对 v6 的自我攻击（checkpoint 顺序语义/fork sequence/回滚工作记忆/notes 可靠性等结构性缺口） |
 | `research/46-v6-corrections-from-codex44.md` | 44 号取证对 design/30 的纠错（RetainedContext 不是主模型记忆；pending 顺序；revert/阈值/工具批次为 Guncat 增强等） |
+| `research/54-guncat-tool-receipts-evidence.md` | Guncat 工具回执/FileObservation 实查：ToolExecResult.meta 仅 edit diff/select_artifact artifacts，无通用 verified_fact/artifact_hint 回执；FileObservation 进程内 Map 非持久证据 |
+| `research/53-v6-7-adversarial-review.md` | 红队对 v6.7（design/32）复审：P0=0，3 个 P1（§8 Cleanup 旧文本矛盾、ResumeGc 未入 readonly 允许矩阵、§11 门禁）+ 残余 P2；v6.8 据此修订 |
 | `research/52-v6-6-adversarial-review.md` | 红队对 v6.6（design/32）复审：P0=0，2 个 P1（external GC 与 RecoverStore 单事务/postDigest 冲突、§11 门禁）+ 残余 P2；v6.7 据此修订 |
 | `research/51-v6-5-adversarial-review.md` | 红队对 v6.5（design/32）复审：P0=0，3 个 P1（§5 BeginRun 旧 hasWork、external GC 未落 §7、§11 门禁）+ 残余 P2；v6.6 据此修订 |
 | `research/50-v6-4-adversarial-review.md` | 红队对 v6.4（design/32）复审：1 个新 P0（after_item user_message sampled → hasWork 假→NO_WORK）+ 3 P1（M_T2 pinned 重复、corruption readonly 被 Refresh 清掉、§11 门禁）；v6.5 据此修订 |
