@@ -51,11 +51,13 @@
 | `research/42-codex-core-deep-read-and-v6-direction.md` | **Round 8 主线直接深读 Codex 源码 + v6 精简架构方向**（四层分离/CompactedItem replacement_history/RetainedContext/输入队列/工具/回滚/rollout reconstruction 对照 v5 过度设计） |
 | `design/30-lean-v6-architecture.md` | **Lean v6 主线候选**：不可变转录 + 精确 replacement_history 检查点 + host-owned bounded RetainedContext + 最小输入/副作用围栏；取代 v5 作为主线；待反例与验证，未开工 |
 | `design/31-lean-v6-precise-architecture.md` | **Lean v6 精确规范（v6.1，现行主线候选）**：补齐 thread_state/CAS、投影显式向量顺序、suffix 边界、fork 继承/raw 展开、replacement 唯一构造、pending 两类、Memory Facts 预算与 pinned 约束、模型协议切换、token 估算与 usage 分层、审计读模型、CommitUnknown 恢复协议；回应 research/43 的 P0/P1，仍待复审与验证，未开工 |
-| `design/32-lean-v6-precise-architecture-v62.md` | **Lean v7.1 精确架构（现行主线候选）**：合并 47/48/49/50/51/52/53/55/56/57 号反例关闭——在 v7.0 基础上 M_T2 pinned 指针覆盖任意保留源 item（user_message 与 ask_user_question function_call_output）、ResumeGc 对已 deleted id 幂等跳过而未知/非 pending 整批拒绝、payloads 增 gc_run_id 用于 freed_bytes 跨 gc_runs 归集（维护列不进 stateDigest）、PinConstraint(b) 明确 callUid/result_status/双源/截断校验；红队 57 复核 P0=0；仍待红队复核 v7.1 与验证，未开工 |
+| `design/32-lean-v6-precise-architecture-v62.md` | **Lean v7.2 精确架构（现行主线候选）**：合并 47/48/49/50/51/52/53/55/56/57/58 号反例关闭——在 v7.1 基础上 Cleanup 仅选 `referenced` 且无引用者转 pending_delete 并首次写 gc_run_id（绝不重选 pending_delete/deleted，deleted 永不回退，removed_payload_ids 不累积历史行）、ResumeGc freed_bytes 按 payload.size_bytes 在首次 pending→deleted 转变计入一次（ENOENT/CommitUnknown 重试不少计）、返回 skippedDeleted、stateDigest 排除 gc_run_id；红队 58 复核 P0=0；仍待红队复核 v7.2 与验证，未开工 |
 | `research/43-v6-adversarial-review.md` | 红队对 Lean v6 方向稿的独立反例攻击（6 P0 + 13 P1 + 9 P2；非通过证书） |
 | `research/44-codex-turn-tools-revert-evidence.md` | Codex turn 请求构造/工具顺序/revert/阈值/RetainedContext 真实定位的只读源码取证（662 行） |
 | `research/45-v6-self-attack-notes.md` | 主线对 v6 的自我攻击（checkpoint 顺序语义/fork sequence/回滚工作记忆/notes 可靠性等结构性缺口） |
 | `research/46-v6-corrections-from-codex44.md` | 44 号取证对 design/30 的纠错（RetainedContext 不是主模型记忆；pending 顺序；revert/阈值/工具批次为 Guncat 增强等） |
+| `research/59-v7-evidence-matrix.md` | v7.1 开工前证据矩阵（逐条六/七条标准：已证/未证/阻塞项；红队循环 43→58 P0 收敛 6→0 不等于执行证明；诚实结论当前无开工自信） |
+| `research/58-v7-1-adversarial-review.md` | 红队对 v7.1（design/32）复审：P0=0，2 个 P1（Cleanup 重选 pending_delete/deleted 破坏 gc_run_id 幂等与 freed 归集、§11 门禁）+ 残余 P2；v7.2 据此修订 |
 | `research/57-v7-0-adversarial-review.md` | 红队对 v7.0（design/32）复审：P0=0，3 个 P1（M_T2 pinned 未覆盖 AskUser 源、ResumeGc 已 deleted id 破坏幂等重试、§11 门禁）+ 残余 P2；v7.1 据此修订 |
 | `research/56-v6-9-adversarial-review.md` | 红队对 v6.9（design/32）复审：P0=0，3 个 P1（AskAnswer 无法被 Pin/R_user 保留、INV-G1 残留、§11 门禁）+ 残余 P2；v7.0 据此修订 |
 | `research/55-v6-8-adversarial-review.md` | 红队对 v6.8（design/32）复审：P0=0，3 个 P1（§8 残留“及其 payload”短语、verified_answer 未覆盖、§11 门禁）+ 残余 P2；v6.9 据此修订 |

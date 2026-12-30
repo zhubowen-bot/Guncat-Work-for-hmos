@@ -1,4 +1,4 @@
-# 54 — Guncat 工具回执/FileObservation 实查：对 v6.8 §11.3（verified_fact / artifact_hint）的源码证据
+# 54 — Guncat 工具回执/FileObservation 实查：对 v6.8+ §11.3（verified_answer / verified_fact / artifact_hint）的源码证据
 
 时间：2026-12-31 UTC（Round 20）
 范围：只读 `entry/src/main/ets/`；不改应用代码，不构建。
