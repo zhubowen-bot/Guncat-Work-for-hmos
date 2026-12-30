@@ -2,7 +2,7 @@
 
 时间：2026-12-31 UTC（Round 24）
 性质：验证工程设计文档；**不创建任何代码/测试目录、不构建、不运行**。用户此前的叫停仍有效：只有用户明确许可后才可建立验证工程（不是生产内核）。
-目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.9）与 `research/59-v7-evidence-matrix.md`。
+目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.10）与 `research/59-v7-evidence-matrix.md`。
 核心原则：**测试的目的不是证明正常路径能跑，而是主动寻找使架构失效的反例；每个不变量至少有一个“违反它时应被检测/拒绝”的负向用例；故障注入应覆盖每个持久化断点；确定性可复现；验证器/Oracle 不得与实现共享同一套可信假设。**
 
 ---
@@ -203,6 +203,13 @@ ScriptedTurn {
 - windowEstimate 单次加总：baseBlocks+hostBlock+historyBlocks+pending 各计一次；构造 base6k/host3k/visible15k/pending1k 场景断言 total=25k 不重复；projectVisible 只返回 historyBlocks；projectedTokens 复用 estimateProjection。
 - BLOCKED_REASONING_UNBOUND/PROJECTION_UNAVAILABLE：Prepare/Arm/Record/UpdateHost/Fork 全入口返回/失败分支一致；Arm 保持 prepared 不发请求；Record 已收响应→failed_validation(error_code)+response_hash+usage；UpdateHost/Fork 不写状态。
 - RecordToolResult staging：call1 图片完成、call2 仍 executing 时崩溃→恢复后封口从 tool_attachment_staging 重建 attachment；aborted/unknown 无附件；storage_pressure soft 与 hard/readonly 下省略 external 只写 `attachmentOmittedByStorage=true` mark/文本，无 staging/item，`fullPayloadOmittedByStorage` 仅文本 full payload。
+
+
+## 9d. v7.10 新增反例回归（来自 red-team 67）
+- staging 保护：call1 tool image 完成但 batch open（call2 executing）→CleanupOldCheckpoints/ResumeGc 不得删其 external payload（payload_refs owner_table='tool_attachment_staging'）；随后 call2 完成或取消封口可重建 attachment 并读取成功；aborted/unknown 不消费 staging/不建附件。
+- sealToolBatch 多路径：RecordToolResult、CancelRun、ResolveToolOutcome（success/failure/abandoned）、RecoverStore、Cancel→Resolve、RecoverStore→Resolve、多 completed calls 带 tool images 时封口结果一致（outputs+attachments 按 ordinal，staging consumed_txn，幂等不再建）；重复封口无重复。
+- 幂等先于 observations：同 response_hash 重试携带新 usageObservations/usage 不得再入账；同 rawUsageHash 跨入口幂等；partial 在 final 之后不覆盖；RecordCompactionResult STALE/容量失败/非 armed/迟到分支 usage/response_hash 持久化。
+- stateDigest 含 tool_attachment_staging（consumed 布尔）；旧 v7_state_digest_4 固定向量测试。
 
 
 ---
