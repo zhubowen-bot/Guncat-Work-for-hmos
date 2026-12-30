@@ -77,9 +77,10 @@ estimateTokens(text):
 - 启用条件：样本数 ≥ `MIN_SAMPLES=8`，且取最近 `WINDOW=64` 条（按 commit_seq 新→旧）；取**中位数** ratio（抗异常）或截尾均值（20% trim）；clamp 到 [0.5, 2.0]；`calibrationVersion='cal_v1'`。
 - 使用：
   - 若 ratio > 1（低估）：`calibrated = ceil(estimated * ratio * 1.03)`（再留 3% 安全余量）。
-  - 若 ratio ≤ 1（高估）：预算安全优先，仍使用 `estimated`（不因样本显示高估而下调，除非 ratio <0.5 且样本 ≥32 时取 max(estimated*0.9, estimated*ratio*1.05)?——v1 简化：ratio ≤1 时保持原估算，不向下校准，避免预算漏判）。
+  - 若 ratio ≤ 1（高估）：预算安全优先，仍使用 `estimated`（不向下校准，避免预算漏判）。
   - 记录 bucket key、ratio、samples、version 在 request_meta_json.calibrationBucket；无 bucket 则版本 `none`。
 - 异常样本排除：取消/失败/重试（usage 可能不具可比性）不进 bucket；协议/模型/语义请求 shape 不同不进同一 bucket；缺 usage 不进；压缩与 turn 分桶。
+- 默认 `safetyTokens = max(1024, floor(0.10 * contextWindowTokens))`（options 可覆盖≥0）；所有发送前硬门与 Arm 硬门使用 `safetyTokens`。Arm 硬门与 Prepare 预算使用同一 `estimatorVersion`；Arm 用 `actualEstimatedPromptTokens` 重新校验窗口（design/27 §3.3/§4.2）。
 - 预算安全指标：`budgetMissRate = count(completed response where usage_prompt > estimatedPromptTokens * 1.0? or actual prompt > threshold) / count`；更准确：`overBudgetRate = 实际 usage_prompt > 发送前估算` 的比例与低估尾部 P95；目标由 design/26 门槛定义（初始：校准后 overBudgetRate < 10%，且没有“实际 prompt 超过 contextWindow 导致 provider 硬拒绝”的漏判；漏判=0 是硬要求，靠 safetyTokens 与强制 provider 超限压缩兜底）。
 - `est_v1` 与校准的阈值/公式全部版本化；修改 estimator 需新版本并保留旧向量。
 
@@ -90,7 +91,8 @@ estimateTokens(text):
 - 粒度：每次模型调用尝试（turn/compaction）一行 `attempts`（含失败/unknown attempt，若调用已发出）。未发出（prepared→cancelled_pre_send/failed_pre_send）不入费（usage=0/成本=0，或 null 标未计费）。
 - 字段（已含于 design/23 attempts 或后续扩展）：`provider/model/protocol, kind, state, usage_prompt, usage_completion, usage_cached, usage_reasoning, cost_micros, price_version, duration_ms, created_at, finished_at, provider_request_id?`。
   - `usage_cached` 指命中缓存的输入 token（provider 口径）；若 provider 同时报告 cache write tokens 而无列，放 `request_meta_json.usageExtra`（不丢事实）。
-  - 缺失 usage（失败但已发出/unknown/取消）→ usage 字段 NULL + request_meta_json.usageStatus='unknown'，成本标 `cost_micros=NULL` 或 `costStatus='estimated'`；不得写 0 并声称免费。
+- 缺失 usage（失败但已发出/unknown/取消）→ usage 字段 NULL + request_meta_json.usageStatus='unknown'，成本标 `cost_micros=NULL` 或 `costStatus='estimated'`；不得写 0 并声称免费。
+- 失败/重试/unknown/摘要均在 attempts（compaction 用 job_id 关联）；摘要调用用量写在 compaction attempt 行；job.metrics_json 汇总 before/after/retryCount/usage/cost/duration/installed/reason（design/27 §4.2）。
 - 成本计算（`cost_micros` = 微美元/百万分之一货币单位；货币由 priceVersion 指定）：
   - 输入未缓存 tokens = usage_prompt - usage_cached（若 cached 字段义不同由 adapter 归一化）；缓存读取 tokens 按 cached 价；输出 tokens 按 output 价；reasoning tokens 若包含在 completion 内不重复计费（由 provider 口径说明写入 priceVersion 文档）。
   - `cost_micros = round((uncachedInput * inputPrice + cachedInput * cachedPrice + output * outputPrice) / 1e6)`（价格单位为 micros per 1M tokens? 统一：`priceInputMicrosPerMillionTokens`，公式 `round(tokens * price / 1e6)`）。

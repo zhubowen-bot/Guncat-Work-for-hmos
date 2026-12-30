@@ -3,6 +3,7 @@
 时间：2026-12-31 UTC（Round 2）
 状态：实现前规格候选；与 `design/22`、`design/23` 共同构成 v5。未经对抗复审与宿主模型验证前不授权写 ArkTS 应用内核。
 依据：`design/22` §8-§13、`design/23`、`research/25`（支持性边界）、`research/30`（Codex 核验）。
+**规范性修订**：`design/27-v5-spec-amendments-a.md §3/§4` 关闭 `research/33` 的 P0-3/4/5 与相关 P1；本文件与 design/27 冲突处（模型输出契约 `{schemaVersion,atoms,retire,summary}`、host atoms 由宿主合并/不要求模型输出、model atom retire、user_quote 长度分离、预算 0.50/0.12/0.25/模板余量、retained 在 state+summary 定后重算、maxAtoms/summaryMaxOutput 联动、availability v1 只读、UTF-16 单位）以 design/27 为准。
 
 ---
 
@@ -103,6 +104,8 @@
 
 ### 2.3 宿主派生事实（host atoms）
 
+**v1 生命周期（design/27 §3.1）**：host atoms 完全由宿主拥有——模型输出**不得包含** host atoms（`authority='host'` 或 id 以 `host:` 开头 → E_HOST_ATOM_FORBIDDEN）；校验器自动继承 base host atoms、合并新派生 host atoms，并按每 family 上限 `maxHostAtomsPerFamily=6`/总上限 `maxHostAtomsTotal=12`（由 stateAlloc 推导）按 source seq 新→旧保留；超出者由宿主退役并记 `retiredHostAtoms` 于 manifest metrics；新 verification 同 subject 取代旧 host atom；模型不能阻止 host 退役。model atoms 通过输出 `retire:[{id,reason}]` 退役（仅 authority=model），退役记录进 metrics；user_quote atoms 不可退役/修改/被 supersede。
+
 在 `RecordCompactionOutput` 校验前，宿主基于 committed view 计算本次范围 `(covered_from..safeCut]`（及必要元数据）的确定性事实 `HostFact[]`：
 - `deriveHostAtoms(view, job)` 的输入只含已提交表：tool_calls（terminal）、tool_batches（sealed）、inputs、attempts（completed turn）与本范围 tool_result items。
 - 第一版确定性规则（可版本化扩展 `hostFactsVersion`）：
@@ -118,27 +121,8 @@
 
 ### 3.1 模型输出 JSON（strict）
 
-```json
-{
-  "schemaVersion": 1,
-  "summary": "可选：<= summaryTokenBudget 的交接叙述，模型未经宿主验证的观点",
-  "atoms": [
-    {
-      "id": "a_1",
-      "family": "hardConstraints",
-      "text": "不要删除旧文档",
-      "status": "active",
-      "authority": "model",
-      "refs": [{"itemId": "item-uuid", "quote": "不要删除旧文档"}],
-      "supersedes": [],
-      "reason": null
-    }
-  ]
-}
-```
-
-- 顶层只允许 `schemaVersion`, `summary`, `atoms`（未知字段 → E_UNKNOWN_FIELD）。`atoms` 是**完整新快照**的模型可见原子列表（含所有继承 atom + 新增 atom）；host atoms 可不出现在模型输出，校验器将宿主派生 atomic 合并（若模型输出中带 host atom 但字段不符 → E_HOST_ATOM_CHANGED；若模型未包含 base host atom，视为由宿主合并，不算 dropped）。
-- `authority` 输出必须为 `model`（模型不得写 user_quote/host）；宿主按 §3.4 条件升级。
+- 顶层只允许 `schemaVersion`, `atoms`, `retire`, `summary`（未知字段 → E_UNKNOWN_FIELD；`retire` 适用于 base 中 authority='model' 的 atom，user_quote 不可退役/supersede/改状态；host atoms 完全由宿主继承/退役/合并，模型输出 host atom → E_HOST_ATOM_FORBIDDEN）。`atoms` 是**所有未退役的继承 user_quote/model atom + 新增候选**的列表；除 `retire` 外缺失任一继承非宿主 atom → E_BASE_ATOM_DROPPED。示例 atom：`{"id":"a_1","family":"hardConstraints","text":"不要删除旧文档","status":"active","authority":"model","refs":[{"itemId":"item-uuid","quote":"不要删除旧文档"}],"supersedes":[],"reason":null}`。
+- `authority` 输出必须为 `model`（模型不得写 user_quote/host）；宿主按 §3.2 step5 条件升级；**host atoms 不由模型输出**（宿主合并）。
 - `refs` 只需 `itemId` + `quote`（offset/quoteHash 可省略，宿主计算并回填；若提供则必须匹配）。
 - 输出大小上限：rawOutput 的估算 token 必须 ≤ `summaryMaxOutputTokens`（options；默认 min(4096, summaryContextWindowTokens - 预算输入估算)，且受 provider max output 约束）；超过 → E_TOO_LARGE。
 - 校验严格 JSON：先 trim 首尾空白；允许外层恰好一对 ```json/``` 围栏则剥离（记录 normalization='fence'），否则直接 parse；任何 parse 失败 → E_JSON。禁止尾随内容。
@@ -148,14 +132,14 @@
 输入：`{candidateText, baseState(empty if none), baseManifest, job, branchItems, payloadTextById(preloaded), hostAtoms, limits(options)}`。
 返回：`{ok:true, finalSnapshot, summaryText, stateHash, retainedSeqs, metrics, normalizedCandidate}` 或 `{ok:false, errors:[{code, path, detail}]}`。任一错误 → 整个候选失败（不部分安装）。
 
-1. **解析与大小**：E_JSON / E_TOO_LARGE；未知顶层字段 E_UNKNOWN_FIELD；`schemaVersion!==1` → E_SCHEMA。`atoms` 必须数组，长度 ≤ `maxAtoms`（options，默认 160；按模型窗口/预算定，不按固定字符截断）。
+1. **解析与大小**：E_JSON / E_TOO_LARGE；顶层只允许 `schemaVersion, atoms, retire, summary`（未知字段 E_UNKNOWN_FIELD；模型禁止字段/ authority='host'/host: id → E_HOST_ATOM_FORBIDDEN/E_MODEL_FORBIDDEN_FIELD）；`schemaVersion!==1` → E_SCHEMA。`atoms`/`retire` 必须数组；limits 只从 `job.options_json`（Prepare 固化）读取，不做固定字符截断。`maxAtoms` 默认按 design/27 §3.3 推导（约 18 而非 160）。
 2. **基础 schema**：每个 atom 必填 id/family/text/status/authority/refs；字段类型；id 正则；family/status/authority 枚举；文本非空且估算 token ≤ `maxAtomTextTokens`（默认 160）；refs 数组 1..`maxRefsPerAtom`（默认 6）；quote 非空且长度 ≤480；reason 长度 ≤400。错误 E_SCHEMA/E_ATOM_TEXT_TOO_LONG/E_TOO_MANY_REFS。
 3. **ID 唯一与继承集合**：
    - 输出中 id 重复 → E_DUP_ID。
-   - base atoms（所有 family，含 host/user_quote/model）：每个 base id 必须出现在输出中；缺失 → E_BASE_ATOM_DROPPED（模型可在输出中逐字复制 host atom；不得改动其字段/状态）。宿主派生器本次新增的 host atom 在步骤 6 追加，不要求模型预知。
+   - base atoms：**非宿主（user_quote/model）的每个 base id 必须出现在输出中，除非 authority='model' 且在 `retire:[{id,reason}]` 中**；缺失 → E_BASE_ATOM_DROPPED；user_quote 不得 retire/改状态/supersede。**host atoms 不来自模型输出**（模型出现 host atom → E_HOST_ATOM_FORBIDDEN）；宿主自动继承/合并/退役（步骤 6），不要求也不允许模型输出 host atoms。
    - inherited atom：family/text/authority/refs（canonical）必须与 base 相同 → 否则 E_IMMUTABLE_CHANGED；sourceEventId 不属模型字段，忽略/必须无。
    - inherited atom 的 status 检查：base status≠active → 输出必须相同（E_ILLEGAL_STATUS）；active→resolved 仅当 base.authority='model'；active→superseded 仅当 base.authority='model' 且 supersededBy 指向一个存在于输出的新 atom 且该新 atom.supersedes 包含 base.id、reason 非空（否则 E_ILLEGAL_SUPERSEDE/E_BAD_SUPERSEDE）。
-   - 新 atom（id 不在 base）：authority 必须为 `model`；createdVersion/updatedVersion/sourceEventId/supportStatus/provenanceValid 不得出现在模型输出（若出现非空 → E_UNKNOWN_FIELD 或 E_MODEL_FORBIDDEN_FIELD）；`supersedes` 只能引用 base ids 且最多…；被引用 base 必须满足上条 supersede 约束；`supersededBy` 新 atom 必须 null；`status` 新 atom 必须 `active`（E_ILLEGAL_STATUS）。
+   - 新 atom（id 不在 base 且非 host: 前缀）：authority 必须为 `model`；createdVersion/updatedVersion/sourceEventId/supportStatus/provenanceValid 不得出现在模型输出（出现 → E_MODEL_FORBIDDEN_FIELD）；`supersedes` 只能引用 base 中 authority='model' 的 ids；被引用 base 必须在 `retire` 或在本输出中 status='superseded' 且 supersededBy 指向该新 atom；`supersededBy` 新 atom 必须 null；`status` 新 atom 必须 `active`（E_ILLEGAL_STATUS）。
 4. **引用校验**（新 atom；继承 atom 的 refs 已在 base 验证过但仍复核可用性）：
    - 每个 ref：itemId 必须存在于本 branch 的 `branch_items` 且 seq ≤ safeCut；新 atom 的 ref item 必须在本次新范围 `[covered_from, safeCut]`（模型只看到该范围；继承 refs 可在更早前缀）；否则 E_REF_ITEM_INVALID。
    - payload 文本可用（inline 或 preloaded external；external 缺失 → E_REF_MISSING）。
@@ -164,18 +148,17 @@
    - 计算 quoteHash/offset 回填；refs 重复（同 itemId+quote）去重或拒绝 E_DUP_REF（选择拒绝更严格）。
 5. **family/authority 约束**：
    - 新 atom 的 family='verifications' → E_VERIFICATION_MODEL。
-   - 新 atom 的 family ∈ {objective, hardConstraints}：若 text 与引用中的某个 user_message（item.kind='user_message' 且 meta.sourceKind='user'）payload 的精确子串完全相等（即 text === quote）→ 宿主升级 `authority='user_quote', supportStatus='supported'`；否则 → E_CONSTRAINT_NOT_QUOTE（模型不得凭空写硬约束/目标；可放 findings）。继承的 model-authority hardConstraints 仍按模型陈述显示（若前次被误升级为 user_quote，须保持精确原文引用——升级只会发生在 text===quote 的用户消息）。
+   - 新 atom 的 family ∈ {objective, hardConstraints}：若 text 与引用中的某个 user_message（item.kind='user_message' 且 meta.sourceKind='user'）payload 的精确子串完全相等（即 text === quote）→ 宿主升级 `authority='user_quote', supportStatus='supported'`；否则 → E_CONSTRAINT_NOT_QUOTE（模型不得凭空写硬约束/目标；可放 findings/decisions）。**不存在 model-authority hardConstraints/objective**（design/27 §3.1）；`user_quote` atom 长度受独立 `maxUserQuoteTokens`（默认 480）与 `maxQuoteChars` 约束，不受 `maxAtomTextTokens`（默认 120，仅 model atom）限制。
    - family='decisions'：允许 model；若引用 user_message 且 text===quote 也升级 user_quote？决策通常由模型综合，保持 model 即可；只有 objective/hardConstraints 自动升级。
    - model atom 的 supportStatus 统一置 `unknown`（模型不能输出 supportStatus 字段）；provenanceValid=refs 全通过。
-6. **宿主事实合并**：把本次新派生的 `hostAtoms`（id 不在 base）追加进输出集合（同 id 冲突 → E_DUP_ID）；base 中已有 host/user_quote atom 已在步骤 3/4 校验必须存在且不可变（缺失 → E_BASE_ATOM_DROPPED，改坏 → E_HOST_ATOM_CHANGED/E_IMMUTABLE_CHANGED）。新 host atom 的 refs 同样执行引用校验（若无法生成合法 exact quote，派生器不应生成该事实）。
+6. **宿主事实合并（design/27 §3.1）**：**模型输出不得含 host atoms**（出现 authority='host' 或 id 以 `host:` 开头 → E_HOST_ATOM_FORBIDDEN）；宿主自动继承 base host atoms 并合并本次新派生 `hostAtoms`（id 冲突 → E_DUP_ID），执行宿主退役（每 family 上限 maxHostAtomsPerFamily=6/总上限 maxHostAtomsTotal=12、按 source seq 新→旧；记录 retiredHostAtoms；同 subject 新 verification 取代旧）。base 中非宿主（user_quote/model）atom 缺失 → E_BASE_ATOM_DROPPED（除非 authority=model 且在 `retire` 中）；被 retire 的 model atom 不得同时出现在 atoms 中；user_quote 不可 retire/supersede/改状态。新 host atom refs 同样引用校验（无法生成合法 exact quote 则派生器不生成）。
 7. **预算与大小**：
-   - 最终快照（含宿主字段）的规范 JSON 估算 token ≤ `stateTokenBudget`（options；默认 = handoffTokenBudget * 0.7，均由模型窗口配置推导，不是固定字符）；summary 文本估算 token ≤ `summaryTokenBudget`（默认 = min(floor(handoffTokenBudget * 0.20), 400)）。超限 → E_OVER_BUDGET。
-   - `retainedSeqs` 由宿主按 §4.2 选择；渲染 handoff packet 的估算 token ≤ `handoffTokenBudget`（options；默认 min(0.30 * effectiveWindow, 12000)）；否则 E_OVER_BUDGET（处理：重试时由 prompt 告知预算；不静默截断）。
+   - 预算按 `design/27 §3.3`：`stateAlloc=0.50*handoff`, `summaryAlloc=0.12*handoff`, `retainedAlloc=0.25*handoff`, `templateMargin=余量`；validator 只读 `job.options_json`（不接受调用方重传 options）。渲染后的 WorkingState 文本估算 ≤ stateAlloc、summary 渲染估算 ≤ summaryAlloc，否则 E_OVER_BUDGET；raw candidate 估算 ≤ summaryMaxOutputTokens，否则 E_TOO_LARGE。**先确定 state+summary 实际大小后，再以 `handoff - state - summary - 模板实测` 重算 retained 预算**选择 retained（§4.2），最终 packet 估算 ≤ 0.30*effectiveWindow/12000 上限的 handoffTokenBudget。maxAtoms/maxUserQuoteTokens/summaryMaxOutputTokens 与 budget 联动推导（design/27 §3.3）。
 8. **成功输出**：写 `version = base? base.version+1 : 1`、`branchId`、`createdByJobId`、`baseStateId`；`stateHash`；`retainedSeqs`；`metrics`（见 §6）。
 
 ### 3.3 校验器输出错误码表
 
-`E_JSON, E_SCHEMA, E_UNKNOWN_FIELD, E_TOO_LARGE, E_ATOM_TEXT_TOO_LONG, E_TOO_MANY_REFS, E_DUP_ID, E_DUP_REF, E_BASE_ATOM_DROPPED, E_IMMUTABLE_CHANGED, E_ILLEGAL_STATUS, E_ILLEGAL_SUPERSEDE, E_BAD_SUPERSEDE, E_MODEL_FORBIDDEN_FIELD, E_REF_EMPTY, E_REF_ITEM_INVALID, E_REF_MISSING, E_REF_QUOTE_MISMATCH, E_VERIFICATION_MODEL, E_CONSTRAINT_NOT_QUOTE, E_HOST_ATOM_CHANGED, E_OVER_BUDGET`。
+`E_JSON, E_SCHEMA, E_UNKNOWN_FIELD, E_TOO_LARGE, E_ATOM_TEXT_TOO_LONG, E_TOO_MANY_REFS, E_DUP_ID, E_DUP_REF, E_BASE_ATOM_DROPPED, E_IMMUTABLE_CHANGED, E_ILLEGAL_STATUS, E_ILLEGAL_SUPERSEDE, E_BAD_SUPERSEDE, E_MODEL_FORBIDDEN_FIELD, E_HOST_ATOM_FORBIDDEN, E_REF_EMPTY（空refs→E_SCHEMA/E_REF_EMPTY）, E_REF_ITEM_INVALID, E_REF_MISSING, E_REF_QUOTE_MISMATCH, E_VERIFICATION_MODEL, E_CONSTRAINT_NOT_QUOTE, E_OVER_BUDGET`。
 校验器返回全部 detect 到的错误（上限 32 条）并记录在 job.validation_json / attempt.error_message（截断显示错误细节，不在数据层硬切正文）。
 
 ### 3.4 压缩 prompt（`compaction_prompt_v1`）
@@ -187,8 +170,9 @@
 {
   "job": {"id":"...", "baseState": <base WorkingState or null>, "coveredFromSeq": 6, "coveredThroughSeq": 18, "branchId":"..."},
   "newItems": [{"itemId":"...", "seq":7, "kind":"user_message", "role":"user", "text":"..."} ...],
-  "hostFacts": [<已由宿主确定的事实（模型必须保留/不可矛盾）>],
-  "limits": {"maxAtoms":160, "maxRefsPerAtom":6, "maxAtomTextTokens":160, "summaryTokenBudget":400, "stateTokenBudget":3000, "handoffTokenBudget":4500, "maxQuoteChars":480},
+  "hostFacts": [<已由宿主确定的事实，只读参考；模型不要输出 host atom；不得与 host facts 矛盾>],
+  "limits": {"maxAtoms":18, "maxRefsPerAtom":3, "maxAtomTextTokens":120, "maxUserQuoteTokens":480, "maxQuoteChars":480, "maxHostAtomsPerFamily":6, "maxHostAtomsTotal":12, "summaryTokenBudget":..., "stateTokenBudget":..., "handoffTokenBudget":..., "summaryMaxOutputTokens":...},
+  "hostFactsNote": "host facts are host-owned; do not output host atoms; only non-host atoms in atoms",
   "outputSchemaVersion": 1
 }
 ```
@@ -210,21 +194,22 @@
 `desiredCut`：若存在最后一个 `user_message` seq U 且 U-1 ∈ C 且 U-1 > covered，则 `desiredCut=U-1`（保留最近一轮用户交互为原始 suffix）；否则 `desiredCut=head`。
 
 候选排序：先求 `F = { c ∈ C | covered < c ≤ head 且 renderPrompt(baseState, items(covered+1..c)) 估算 + summaryMaxOutputTokens ≤ summaryContextWindowTokens }`。若 `F` 为空 → `NO_CUT_FIT` → `BLOCKED_BUDGET`（不能因为输入超长而偷偷截断）。若 `F` 中存在 `c ≤ desiredCut` 的候选，取其中最大者；否则取 `F` 中最小者（理论上 desiredCut 本身合法且提示大小随 c 单调不减；此分支只处理 desiredCut 不可用/不合法时的确定性回退）。
-摘要输入预算校核：用 `baseState`（当前 manifest 对应 WorkingState，可空）+ `items(covered+1..c)` 渲染 prompt 后估算 token + `summaryMaxOutputTokens` ≤ `summaryContextWindowTokens`；同时 `c` 的范围 token 估算 > 0 且至少含 1 项。若 c==head 且 summary 输入预算能容纳整个 suffix → 一次覆盖到 head（suffix 空）。
+摘要输入预算校核（design/27 §3.3，保守上界、Prepare 不读文本）：`baseState` 渲染/序列化估算（可空=0）+ `items(covered+1..c)` 每项使用 `estimatePayloadUpperBound(meta)=ceil(sizeBytes/2)+8` 求和 + `summaryMaxOutputTokens` ≤ `summaryContextWindowTokens`；同时范围至少含 1 项。若 c==head 且预算容纳整个 suffix → 一次覆盖到 head（suffix 空）。orchestrator 构造实际 prompt 后若实测超窗 → `FailAttempt(pre_send)`（不走发送）。
 `tailKeepTokens` 仅作为 `desiredCut` 的辅助：若 U 不存在或 U-1 不合法，desiredCut=head。
 
 说明：
 - 普通 append 不会发生在 job running 期间（Prepare 阻塞新采样）；因此 `safeCut` 在 job 创建后不变；安装 CAS 仍校验 base 元组。
 - 如果第一次 job 后投影仍超阈值（因为 suffix 大），下一次 Prepare 会在新 manifest（covered=c）基础上再选新 safeCut，覆盖后续段，直到投影拟合或到 head 无新前缀可压 → 若仍超 → BLOCKED_BUDGET（在 head 全被覆盖且状态/保留超预算，说明 WorkingState/保留本身超预算，需要更小 handoff 策略/人工介入，不能用硬截断）。
 
-### 4.2 保留用户原话 `selectRetainedSeqs(view, branch, safeCut, options)`
+### 4.2 保留用户原话 `selectRetainedSeqs(view, branch, safeCut, finalSnapshot, retainedRemaining)`
 
-- 候选：`branch_items` 中 seq ∈ [1..safeCut] 且 item.kind='user_message' 且 meta.sourceKind='user'（系统注入不算用户原话；可另列）。
-- 从最新（最大 seq）向旧遍历；预算 `retainedTokenBudget`（options；默认 min(0.20*effectiveWindow, 6000)）：
+- **预算 = retainedRemaining = handoffTokenBudget - 渲染后的 state - summary - 模板标签实测**（design/27 §3.3；先定 state+summary，再选 retained；`retainedAlloc` 仅上界 `min(retainedAlloc, retainedRemaining)`? 实际可用 `retainedBudget = min(retainedAlloc, retainedRemaining)`；剩余大于 retainedAlloc 时不扩张；最终 packet 仍 ≤ handoff）。
+- 候选：`branch_items` 中 seq ∈ [1..safeCut] 且 item.kind='user_message' 且 meta.sourceKind='user'（系统注入不算用户原话；可另列）。**优先级：被 finalSnapshot 中 user_quote atom 引用的消息最高（整条放入若预算允许；否则该消息的精确约束仍由 atom text/quote 原文保存），其次按 seq 新→旧。**
+- 从最高优先级、最新向旧遍历；预算 `retainedBudget`：
   - 对每条 message，估算渲染 token；若 ≤ remaining → 加入 retained，remaining -= tokens；
-  - 若单条 > remaining 且它是**最新一条**用户消息（或 remaining 仍 ≥ 最小阈值）：按头尾保留（`headKeep + tailKeep` 目标 remaining）并显式记录 `truncated:true, originalTokens, keptTokens`；中间的省略用固定标记 `[truncated: <n> chars omitted; full message stored in history item <id>]`。若不是最新一条且放不下 → 跳过（记录 dropped count）。
+  - 若单条 > remaining 且它是**最新一条**用户消息：按头尾保留（目标 remaining，扣除截断标记估算）并显式记录 `truncated:true`；标记 `[truncated: <n> chars omitted; full message stored in history item <id>]`。若不是最新一条且整条放不下 → 跳过（记录 dropped count）；不存在“最小阈值”条件（P2-1 删除）。
   - 截断后的 retained 文本在 packet 中明确标注截断；不得声称是完整硬约束。WorkingState 的硬约束应引用原始 item（items 仍完整存在于存储，payload 未删除）。
-- 结果按 seq 升序存入 `manifests.retained_item_seqs_json`（元素 `{seq,itemId,truncated,keptTokens,originalTokens}` 或仅 seq + 单独 metrics）；第一版存数组对象。
+- 结果按 seq 升序存入 `manifests.retained_item_seqs_json`（数组对象 `{seq,itemId,truncated,keptTokens,originalTokens}`）。
 - 选择完全由宿主确定性执行（模型不能增删 retained 列表）；manifest 安装时同事务写入。
 - 旧 manifest 的 retained 不继承；每次按 1..safeCut 重新选择（同一策略版本下）。
 
@@ -306,20 +291,19 @@
 - `effectiveWindow = contextWindowTokens - maxOutputTokens - safetyTokens`。
 - `threshold = floor(effectiveWindow * autoCompactRatio)`；估算 ≥ threshold 或 provider 报上下文超限（force_compact）或 manual request → 触发压缩。
 - 默认预算推导（均可由 options 覆盖并记录）：
-  - `handoffTokenBudget = min(floor(0.30 * effectiveWindow), 12000)`；
-  - `stateTokenBudget = floor(handoffTokenBudget * 0.65)`；`summaryTokenBudget = min(floor(handoffTokenBudget * 0.20), 400)`；`retainedTokenBudget = floor(handoffTokenBudget * 0.25)`（之和可能略超 handoff 预算；最终以渲染 packet 总估算 ≤ handoffTokenBudget 的 final gate 为准，任一超限即校验失败，不截断）。
+  - 以 `design/27 §3.3` 为准：`handoffTokenBudget = min(floor(0.30 * effectiveWindow), 12000)`；`stateAlloc=floor(0.50*handoff)`、`summaryAlloc=floor(0.12*handoff)`、`retainedAlloc=floor(0.25*handoff)`、`templateMargin=handoff-stateAlloc-summaryAlloc-retainedAlloc`；`stateTokenBudget=stateAlloc`、`summaryTokenBudget=summaryAlloc`；`maxAtoms/summaryMaxOutputTokens/maxHostAtoms*` 按 design/27 §3.3 联动推导。options 归一化校验 `system+toolSchemas+handoff+256 <= threshold`，否则 E_OPTIONS。retained 预算在 state+summary 实际大小确定后重算（不固定 retainedAlloc）。
 - 估算 `estimateTokens(text)`（`est_v1`）：
   - 遍历 UTF-16 码点：CJK/全角/kana/hangul 等每码点 1 token；ASCII 字母数字/空白按 4 码点 = 1 token；其他符号 1 码点 = 0.5 token；总和向上取整；再加固定 overhead（每条消息 +4 tokens）。确定性、纯同步、Node/ArkTS 同源。
 - 外部 payload 在 Prepare（同步 reducer，不可读文件）的估算：`estimateExternalPayloadTokens(meta) = ceil(sizeBytes / 2) + 8`（UTF-8 最坏每字节 ≤1 token，/2 保守；CJK 常为 3 字节/token）。写请求后实际读取的外部文本若更大，由 provider usage/实际 body 长度审计；预算安全余量 `safetyTokens` 覆盖差额。packet/WorkingState/summary 均为 inline，不适用此近似。
 - 请求估算分段（attempt.request_meta_json）：
   `{estimatorVersion, estimatedPromptTokens, breakdown:{system, handoff, retained, suffix, toolSchemas, pendingInputs, messageOverhead}, semanticHash?, prefixFingerprint, providerShape}`。
 - `estimateProjection(view, branch, manifest, pendingInputs, options)`：按 §4.3 渲染 packet（若 manifest 存在）+ suffix item 文本逐项估算 + pending 输入文本 + system+toolSchemas（orchestrator 估算值）+ message overhead。该函数在 Prepare 中同步调用（需要 payload 文本；external 的 packet/suffix 文本预加载？Prepare 不能读外部文件。**解决**：Prepare 预算估算对 external payload 采用其 `sizeBytes` 的估算（或 preview + size 的保守 token 估算），不读文件；精确渲染在 orchestrator 构造最终发射时读文件；若实际文本大小与估算不同，Arm 时记录实际 body 长度但不影响历史；预算保守用 sizeBytes 上限。packet 文本始终 inline 生成（WorkingState/summary payload 是 inline，因为 validator 拒绝超 256KiB）。suffix external 项以 `sizeBytes` 估算。这样 reducer 全同步。**
-- 校准锚点（persisted implicitly）：从 `attempts` 中 kind='turn' 且 state='completed' 且 provider/model/protocol 匹配、usage_prompt 存在且 request_meta_json.estimatedPromptTokens 存在的记录，按桶（provider×model×protocol×requestKind×contextSizeBand：如 promptTokens 分 <16k/<64k/<256k/≥256k）计算 `ratio = usage_prompt / estimatedPromptTokens`；样本 ≥8 才启用，取 clamp 中位数/加权均值 [0.5, 2.0]；估算校正 `calibrated = round(est * ratio)`（保守：若 ratio>1 用 ratio*1.05，若 <1 用 1.0? 预算安全优先取较大值；详细 policy 在 design/25 冻结）。第一版 `est_v1` 可先用未校准 + safetyTokens 余量；校准公式版本化。
+- 校准锚点：按 `design/25 §2.2`（`cal_v1`）执行；safetyTokens 默认 `max(1024, floor(0.10*contextWindowTokens))`；external/上界证明与 UTF-16 规则见 design/27 §3.5。
 
 ### 5.2 预算与裁剪边界
 
 - 工具结果入库前裁剪（adapter 在提交 `RecordToolResult`/`CompleteAttempt` 前准备 PreparedPayload）：
-  - `toolInlineTokenBudget`（options 或默认 8k tokens）：结果文本估算 > 预算时，可见 payload = head + `\n[truncated <omittedChars> chars; full result ref payload:<fullPayloadId>]\n` + tail，head/tail 按 token 估算各分一半预算；full payload 走 external spill（size 可 >256KiB，但引用完整内容，不截断）；meta 记录 `{truncated:true, fullPayloadId, originalTokens, keptTokens}`。
+  - `toolInlineTokenBudget = min(8000, floor(0.15 * effectiveWindow))`（options 可降低但不高于上界）：结果文本估算 > 预算时，可见 payload = head + `\n[truncated <omittedChars> chars; full result ref payload:<fullPayloadId>]\n` + tail，head/tail 各分一半预算（扣除截断标记估算）；full payload **一律 external spill**（不内联双份大行）；meta 记录 `{truncated:true, fullPayloadId, originalTokens, keptTokens}`。
   - 模型输出正文/用户输入正文超 256KiB 走 external payload（不截断原文）；模型输出上限由 provider maxOutputTokens 约束。
 - 压缩：输出超限/校验失败 → 失败路径（不部分安装）；不固定字数截断 summary/WorkingState。
 - 历史/摘要/保留/工具输出/系统提示/工具 schema 全部计入统一估算；每次 attempt 记录前后估算与实际 usage。

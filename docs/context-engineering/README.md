@@ -15,7 +15,7 @@
 - `design/24-working-state-compaction-projection.md`：WorkingState 规范、模型输出契约、`validateCompactionCandidate` 校验顺序与错误码、`chooseSafeCut`/retained/`HistoryProjection` 渲染、`est_v1` 估算与预算。
 - `design/25-budget-cost-and-calibration.md`：上下文/计费/价值三账、`cal_v1` 校准、压缩净收益公式、反事实成本实验与审计回答映射。
 - `design/26-verification-matrix-and-host-model.md`：L0-L5 验证矩阵、确定性场景、故障注入点、长程/反事实门槛、协议 golden、进入内核实现前的验收条件与宿主模型实施顺序。
-- 独立对抗审查 `research/33-adversarial-v5-schema-review.md` 进行中；其 P0/P1 发现将回写 design/23-26 后再进入宿主可执行模型。
+- 独立对抗审查 `research/33-adversarial-v5-schema-review.md` 已回稿（5 P0 + 36 P1）；处置表见 `research/34-review-33-disposition.md`，规范性修订见 `design/27-v5-spec-amendments-a.md`（关闭 P0-1..5 与冻结前 P1，已同步回写 design/22-25）。`research/35-recheck-33-closure.md` 为独立复核结果；复核通过后进入宿主可执行模型，仍不改 ArkTS 内核。
 - `design/13-coherent-v4-architecture.md` 是上一阶段主线候选（v4，自建 Journal 路线），已标注 superseded，正文保留。
 
 ## 目录
@@ -37,6 +37,9 @@
 | `design/24-working-state-compaction-projection.md` | v5 WorkingState/压缩校验/投影/估算规格 |
 | `design/25-budget-cost-and-calibration.md` | v5 三本账/校准/反事实成本规格 |
 | `design/26-verification-matrix-and-host-model.md` | v5 系统级验证矩阵与验收门槛 |
+| `design/27-v5-spec-amendments-a.md` | **规范性修订 A**：关闭 research/33 的 P0/P1（冲突时以此为准） |
+| `research/33-adversarial-v5-schema-review.md` | v5 规格对抗审查（P0×5、P1×36、P2×35 及 14 条测试向量） |
+| `research/34-review-33-disposition.md` | 对 33 的逐条处置表 |
 | `evidence/lab/` | 宿主验证实验（当前含 Node 内置 SQLite 的真实崩溃/CAS/写锁探针与结果） |
 | `ocla.txt` / `ocla.html`、`cookbook_evidence.md` | 上一阶段保留的参考资料 |
 | `evidence_review.py`、`test_evidence_review.py` | 上一阶段保留的证据复核脚本 |

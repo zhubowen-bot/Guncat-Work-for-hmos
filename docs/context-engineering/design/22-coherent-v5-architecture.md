@@ -3,6 +3,7 @@
 时间：2026-12-31 UTC
 状态：架构候选稿（Round 1-2 起草中）。取代 `design/13-coherent-v4-architecture.md` 的存储/事务/保留章节；保留并简化其逻辑协议。不授权直接编码应用内核。
 依据：`design/21-storage-route-decision.md`、`research/29`、`research/31`、`research/30`、`research/32`（子代理回稿后校订）、宿主 SQLite 探针 `evidence/lab/rdb_host_crash_probe.result.txt`。
+**规范性修订**：`design/27-v5-spec-amendments-a.md` 关闭 `research/33` 的 P0/P1；与本文冲突处（effects 幂等、CommitUnknown 先恢复、WorkingState 生命周期/预算、PrepareSampling 条件、archived branch、availability v1、compaction 状态名、输出契约）以 design/27 为准。
 
 ---
 
@@ -102,18 +103,16 @@ submit(command) -> per-conversation actor queue
 ### 2.2 提交结果未知（Commit Outcome Unknown）
 
 1. `commit()` 抛错/连接异常：冻结队列，store 状态 `uncertain`；不派发 effects；禁止新写/发送/工具/GC。
-2. 丢弃疑似连接并重开 DB；按 `txnId` 查 `txn_ledger`（并校验 payloadHash）：
-   - 存在 → 按已提交处理：重新加载/重建视图，派发该命令对应的确定性 effects（或让上层按结果继续）。
-   - 不存在 → 按未提交处理：回滚视图（本就没改），返回失败。
-   - 存在但 payloadHash 不同 → 冲突，进入只读/告警，不执行。
+2. **任何重开先抢占新 `writer_epoch` 并执行 RecoverStore**（design/27 §2）；之后才用 `txn_ledger` 只回答“是否已提交”（存在且 payloadHash 相同=committed；不存在=未提交；不同=冲突只读/告警）。**禁止从 txn_ledger 重放任何外部 effects**（INV-C6）；调用方依据恢复后的 committed 状态决定后续，effects=[]。armed attempt 已转 delivery_unknown、executing tool 已转 unknown/只读 aborted、pending call 已 aborted→seal；不得再发送/启动它们。
 3. 无法打开、完整性检查失败、查询失败 → `storage_error` 只读态 + UI 明示；禁止自动重试写、禁止清库重建；提供备份恢复/导出路径。
 4. 恢复期不得再次执行同一命令；`txnId` 幂等兜底。禁止盲重试用新 txnId 重放已可能提交的业务命令（业务层唯一键：input.clientMessageId、attempt.requestId、tool(batch,call)、manifest/job id）。
 
 不变量：
 - **INV-C1**：命令要么完整提交并留痕，要么完全不生效；无半生效。
 - **INV-C2**：`uncertain` 期间不派发外部副作用、不接新写。
-- **INV-C3**：effects 只在提交成功后派发；效果失败作为新命令回来，不回滚已提交事实。
-- **INV-C4**：`txn_ledger` 与业务行、events 同事务；CommitUnknown 只由重开后的账本查询裁决。
+- **INV-C3**：effects 只在首次 committed 事务成功后派发（每条 effectId=txnId:index，dispatcher 去重）；任何 replayed/幂等/审计返回 effects=[]；效果失败作为新命令回来，不回滚已提交事实。
+- **INV-C6**：CommitUnknown 裁决后的动作/effects 只能来自恢复后的 committed 状态，不能来自 txn_ledger 重放（design/27 §1-§2）。
+- **INV-C4**：`txn_ledger` 与业务行、events 同事务；重开/恢复先于账本查询；CommitUnknown 后 **任何重开先抢新 epoch + RecoverStore**，然后才用账本回答是否已提交；决不重放 effects。
 
 ### 2.3 副作用守卫
 
@@ -168,7 +167,7 @@ submit(command) -> per-conversation actor queue
 - `branches` 行包含 `head_seq`、`version`、`epoch`、`current_manifest_id`、`delivered_seq`、`state(active|archived)`。
 - `branch_items` 的 `seq` 对每个 branch 必须连续 `1..headSeq`。
 - 追加历史项：`INSERT branch_items(seq=head+1)` + `UPDATE branches SET head_seq=head+1, version=version+1 WHERE id=? AND version=?`。
-- Fork：在事务内 `INSERT INTO branch_items SELECT newId, seq, item_id ... WHERE branch_id=parent AND seq<=forkSeq`，新 branch head=forkSeq，parent/old state=archived。
+- Fork：在事务内逐条 `INSERT INTO branch_items(branch_id,seq,item_id) VALUES(newId,seq,itemId)`（seq 1..forkSeq），同事务 `querySql SELECT COUNT(*)` 校验==forkSeq；新 branch head=forkSeq，parent/old state=archived（archived 仅允许为封闭其 open tool batch 追加结果，其余命令禁写；design/27 §3.4）。
 - 合法 fork 点：`forkSeq=0`；或前缀不留下悬空工具调用：
   - 最后一项 `user_message`（可重新生成/编辑前）；
   - 最后一项 `assistant_message` 且无 toolCalls（最终答复后）；
@@ -334,9 +333,9 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
   - `compaction_jobs`(id, conv, branch_id, base_version, base_epoch, base_manifest_id, covered_from_seq, covered_through_seq, head_seq_at_start, state='running', fail_count)；
   - summary `attempts`(kind='compaction', state='prepared', …)；
   - 返回 `SummaryPromptSpec`：当前 WorkingState 快照 + 被覆盖范围 `(旧覆盖+1 .. safeCut]` 的原始历史项 + 保留项选择 + 输出 schema/约束 + 模型选项。
-- Orchestrator 用协议适配器构建并 `SendArmed(summaryAttempt)`，发送；完成后调 `RecordCompactionOutput(jobId, attemptId, {rawOutput, usage, duration, ...})`。摘要 attempt 同样必须 prepared→armed→终态：prepared 未发送可安全重试；armed 无响应只记 summary_delivery_unknown（job failed；不阻塞常规采样，因为没有用户可见外部状态被改变，但费用可能重复，必须审计并由上限/用户控制重试）。
+- Orchestrator 用协议适配器构建并 `SendArmed(summaryAttempt)`，发送；完成后调 `RecordCompactionOutput(jobId, attemptId, {rawOutput, responseHash, usage, duration, ...})`。摘要 attempt 同样必须 prepared→armed→终态；prepared 可经 `FailAttempt(pre_send)`/Cancel/Recovery 转 failed_pre_send/cancelled_pre_send；armed 无响应统一 `state='delivery_unknown'`（kind='compaction'，error_class='recovered_summary_unknown'；job failed；**不阻塞常规采样**，费用可能重复需审计；不存在 `summary_delivery_unknown` 状态）。
 - 候选内容必须基于**原始历史项** + 上一份 WorkingState 更新；禁止“只把旧摘要再摘要”而丢失原始依据。若输入超出摘要模型上下文，按确定性分段（避免切在批次/引用中间），顺序折叠更新 WorkingState；每段都有原始项与状态版本；任一段失败则整个候选失败。
-- 摘要输出契约（详见 `design/24`）：严格 JSON {state, summary, citations...}；未知字段拒绝；引用必须指向允许范围内的 item id + 精确子串 quote；继承的原子必须保留或显式 `superseded` 并给理由；模型不得设置宿主权威字段/`supported`/`passed`。
+- 摘要输出契约（以 `design/24 §3` + `design/27 §3.1-3.2` 为准）：严格 JSON `{schemaVersion:1, atoms:[非宿主原子], retire:[{id,reason}], summary?}`；host atoms 由宿主合并（模型不得输出/修改/删除）；user_quote/model 继承原子必须保留（除非 authority=model 在 retire 中带理由退役）；引用精确子串 quote（UTF-16）；模型不得设置宿主权威字段/supportStatus/provenanceValid/verified。
 - 宿主校验通过后，`RecordCompactionOutput` 同事务安装：
   - 写入新 `working_states` 快照（parent=上一份，version+1）；
   - 写入 `manifests`（branch, covered_through_seq, parent_manifest, working_state_id, summary_payload, retained_item_seqs, quality='faithful', metrics_json）；
@@ -363,7 +362,7 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
 
 - **INV-K1**：manifest 只能由校验通过的候选安装；安装失败/校验失败/传输失败/取消/陈旧候选均不改变历史与旧 manifest/WorkingState。
 - **INV-K2**：一次至多一个运行中 compaction job；期间不产生新 turn attempt；手动压缩可在运行中排队但停在安全切点执行。
-- **INV-K3**：新 manifest `covered_through_seq > parent.covered_through_seq` 且 ≤ safeCut ≤ head_seq；parent 链同 branch 且版本连续。
+- **INV-K3**：新 manifest `covered_through_seq > parent.covered_through_seq` 且 ≤ safeCut ≤ head_seq；parent 链沿 lineage（祖先/父 branch 允许，design/27 §3.4）且版本连续。
 - **INV-K4**：摘要输出不得成为历史项；压缩不推进 delivered_seq；不推进输入投递证明。
 - **INV-K5**：WorkingState 中继承的硬约束/决策若被移除必须显式 superseded 并带理由与引用，否则校验失败。
 - **INV-K6**：所有压缩任务（成功/失败/取消/陈旧/超长输出/校验失败）必须记录模型、usage、cost、时长、前后 token 估算、覆盖范围、保留/丢弃项、失败原因、是否安装 manifest。
@@ -402,7 +401,7 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
 
 - **INV-W1**：模型输出永远不能把 atom.authority 设为 host/user/human，不能产生 `supported`/`verified=passed`。
 - **INV-W2**：所有 model atom 必须带通过宿主校验的 refs；无引用或引用失效的 claim 不得进入已安装 WorkingState（可标 `insufficient`/拒绝候选）。
-- **INV-W3**：availability 降级与其依赖 claim/verification 降级同事务。
+- **INV-W3（v1 修订）**：v5 第一版不做 WorkingState availability 降级；被已安装 manifest/WorkingState 引用的 payload 是永久根，GC 永不删除；external 缺失/行缺失 → `PROJECTION_UNAVAILABLE` 只读恢复（不静默降级/不继续压缩）。未来引入降级时须独立表+同事务级联。
 - **INV-W4**：WorkingState 只在压缩安装时更新；不在每个请求注入动态变化，保持前缀稳定。
 
 ---
@@ -429,7 +428,7 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
    - turn attempt `prepared` → `failed_pre_send`（未发送；历史中已物化输入保留）；
    - turn attempt `armed` → `delivery_unknown`（可能已发送；阻塞采样）；
    - compaction attempt `prepared` → cancelled_pre_send + job failed；
-   - compaction attempt `armed` → `summary_delivery_unknown`（记录；job failed；不阻塞常规采样；可下次重试压缩）。
+   - compaction attempt `armed` → `state='delivery_unknown'`（kind='compaction'，error_class='recovered_summary_unknown'；job failed；不阻塞常规采样；可下次重试压缩）。
    - tool calls `pending` → `aborted`；`executing` 且 intent=read_only → `aborted`；`executing` 其他 → `unknown`；`completed` 保持；
    - 若 batch 所有 calls terminal 且无 unknown → 自动封口（按 ordinal 追加 aborted 结果项，确定性）；
    - 所有 `running` compaction job（无 summary attempt 或尝试已终止）→ `failed`（或 stale），清进行中标记；保留 compact_requested/force_compact 以便后续重试（受 fail_count 限制）；
@@ -487,7 +486,7 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
 - 删除授权只来自一次已提交的 GC 清单：在 actor 内做短期一致读/受控闭包计算（根集合 + 显式引用边表/查询，记录闭包摘要），同一写事务 CAS `base_commit_seq/state_version` 后写 `gc_runs`、把待删对象标 `DELETING`、删除 DB 行；外部 spill 文件 unlink 在提交后执行并记 `blob_files` 状态（pending_delete→deleted），崩溃后启动重放未完成 unlink（幂等）。
 - 保护/运行根：所有活跃与归档 branch 的历史项、manifest/WorkingState/证据引用、accepted 未物化输入、进行中 compaction job 的前缀与候选、armed/delivery_unknown/cancelled_unknown attempts、open tool batches 与 call 回执/结果、recovery 审计保留、开销/导出需求、已分配但未引用 blob。候选作废/未知裁决前不得删其依赖对象。
 - `gc_runs` 记录：runId、base_commit_seq、策略版本、闭包根集合/摘要、每个被删对象（payload id/hash/size/kind/引用）、释放字节、跳过/冲突原因、失败信息；任何删除无此审计 = 状态机错误。
-- 删除 payload 同事务降级依赖证据/原子/验证（INV-W3）；若发现仍被引用 → 跳过并记录冲突，不删除。
+- 删除 payload 同事务校验无任何 `payload_refs` 引用与被安装 WorkingState/历史引用；仍有引用 → 跳过并记录，不删除（v1 不做 availability 降级，见 INV-W3）。
 - 配额计入 DB+WAL（默认上限 512MB，自动 checkpoint 100 页）+SHM+blob+备份；WAL 接近上限（14800047）先处理游标泄漏/空闲 checkpoint，再进入 `storage_pressure`；不关闭 synchronous、不无限调大 WAL、不在满盘时 VACUUM；压力下不静默裁证据/日志，只能阻塞/只读并提示归档导出。
 
 ### 13.2 隐私擦除（要求在设计中，实现后置但不可违背）
@@ -525,7 +524,7 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
 - `Edit/Regenerate` = RollbackTo + AcceptInput（新 clientMessageId）/ BeginRun；不存在原地改消息。
 - 回滚只影响会话上下文；已执行的文件/命令/网络副作用不撤销；返回/事件含固定提示文案。
 - 未裁决 delivery unknown / tool unknown 不因 rollback 消失，仍阻塞新采样直到用户裁决。
-- 跨 branch 引用/证据不自动继承；WorkingState 继承仅限覆盖 ≤forkSeq 的 manifest 快照；旧 branch 的证据/verification 只作审计，不在新 branch 复活。所有事实/投递/evidence/verification/artifact/tool batch/attempt 带 branch_id（及 lineage_id），查询按 branch 命名空间，禁止“最新一行”替代。
+- 继承快照（覆盖 ≤forkSeq 的 manifest）的 atoms/refs/verification 仅在其 refs 指向 `forkSeq` 以内共享前缀 item 时保持有效；fork 之后的历史/attempt/tool batch/evidence/verification 不继承（只作旧 branch 审计）；不是“旧 branch 的全部证据都不继承”。所有事实/投递/evidence/verification/artifact/tool batch/attempt 带 branch_id（及 lineage_id），查询按 branch 命名空间，禁止“最新一行”替代。
 
 ---
 
@@ -568,8 +567,9 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
 | INV-C1 | 命令全有或全无；无半生效 |
 | INV-C2 | uncertain 期间无新写、无副作用 |
 | INV-C3 | effects 仅在提交成功后派发；效果失败不回滚已提交事实 |
-| INV-C4 | txn_ledger 与业务行/events 同事务；CommitUnknown 只由账本裁决；同 txnId 不同 payloadHash 冲突拒绝 |
+| INV-C4 | txn_ledger 与业务行/events 同事务；CommitUnknown 后先重开/epoch/RecoverStore 再查账本回答是否已提交；决不重放 effects（INV-C6）；同 txnId 不同 payloadHash 冲突拒绝 |
 | INV-C5 | 保持 writer_epoch/fencing；旧 execution/旧 epoch 回调只审计不写历史；句柄失效重开执行恢复 sweep |
+| INV-C6 | CommitUnknown 后的动作/effects 只来自恢复后的 committed 状态，禁止从 txn_ledger 重放 effects |
 | INV-H1 | 每 branch `branch_items.seq` 连续 1..head；items 不可变、payload 单份 |
 | INV-H2 | 合法 fork 点不产生悬空工具调用/不完整批次 |
 | INV-H3 | 真实历史顺序 assistant(calls)→results(ordinal)；results 只在封口追加 |
@@ -588,7 +588,7 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
 | INV-T4 | 工具成功≠验证通过 |
 | INV-K1 | manifest 仅由校验通过的候选安装；失败路径不改历史/旧 manifest/WorkingState |
 | INV-K2 | 同时至多一个 compaction job；期间不产生 turn attempt |
-| INV-K3 | 新 manifest 覆盖严格递增、≤safeCut；parent 同 branch 连续 |
+| INV-K3 | 新 manifest 覆盖严格递增、≤safeCut；parent 沿 lineage 连续（可跨祖先/父 branch 继承） |
 | INV-K4 | 压缩不产生历史项、不推进 delivered_seq/输入投递证明 |
 | INV-K5 | 继承硬约束/决策不可静默删除；需显式 supersede+理由+引用 |
 | INV-K6 | 所有压缩任务记录完整审计（前后大小/模型/usage/cost/耗时/保留丢弃/结果） |
