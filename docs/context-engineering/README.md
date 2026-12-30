@@ -51,12 +51,13 @@
 | `research/42-codex-core-deep-read-and-v6-direction.md` | **Round 8 主线直接深读 Codex 源码 + v6 精简架构方向**（四层分离/CompactedItem replacement_history/RetainedContext/输入队列/工具/回滚/rollout reconstruction 对照 v5 过度设计） |
 | `design/30-lean-v6-architecture.md` | **Lean v6 主线候选**：不可变转录 + 精确 replacement_history 检查点 + host-owned bounded RetainedContext + 最小输入/副作用围栏；取代 v5 作为主线；待反例与验证，未开工 |
 | `design/31-lean-v6-precise-architecture.md` | **Lean v6 精确规范（v6.1，现行主线候选）**：补齐 thread_state/CAS、投影显式向量顺序、suffix 边界、fork 继承/raw 展开、replacement 唯一构造、pending 两类、Memory Facts 预算与 pinned 约束、模型协议切换、token 估算与 usage 分层、审计读模型、CommitUnknown 恢复协议；回应 research/43 的 P0/P1，仍待复审与验证，未开工 |
-| `design/32-lean-v6-precise-architecture-v62.md` | **Lean v7.3 精确架构（现行主线候选）**：合并 47/48/49/50/51/52/53/55/56/57/58/60 号反例关闭——在 v7.2 基础上统一 freed_bytes 为账面口径（external size_bytes=写入时 stat 的实际文件字节，首次 pending_delete→deleted 计一次，ENOENT/CommitUnknown 重试同口径；§7/§8/§10 一致）、payloads CHECK 禁止 referenced+非 NULL 并设 file_state/size_bytes NOT NULL、gc_runs 终值与初始事件口径、INV-R1 stateDigest v7.3、§11.3 pin 校验错误码、更新 research/59 证据矩阵（v7.3/13 轮/58+60/hdc 证据/既有 test 澄清）；红队 60 复核 P0=0；仍待红队复核 v7.3 与验证，未开工 |
+| `design/32-lean-v6-precise-architecture-v62.md` | **Lean v7.4 精确架构（现行主线候选）**：合并 47/48/49/50/51/52/53/55/56/57/58/60/61 号反例关闭——在 v7.3 基础上同步 P2（gc_run_id 排除全量同步、payloads gc_run_id 指向同事务 gc_runs 校验、ENOENT 账面口径说明、§9 gc_runs 终值口径、stateDigest v7.4、§11.6 更新）；红队 61 复核：**P0=0，非门禁 P1=0，仅剩 §11 用户/证据门禁 P1 + P2**；仍未开工 |
 | `research/43-v6-adversarial-review.md` | 红队对 Lean v6 方向稿的独立反例攻击（6 P0 + 13 P1 + 9 P2；非通过证书） |
 | `research/44-codex-turn-tools-revert-evidence.md` | Codex turn 请求构造/工具顺序/revert/阈值/RetainedContext 真实定位的只读源码取证（662 行） |
 | `research/45-v6-self-attack-notes.md` | 主线对 v6 的自我攻击（checkpoint 顺序语义/fork sequence/回滚工作记忆/notes 可靠性等结构性缺口） |
 | `research/46-v6-corrections-from-codex44.md` | 44 号取证对 design/30 的纠错（RetainedContext 不是主模型记忆；pending 顺序；revert/阈值/工具批次为 Guncat 增强等） |
-| `research/59-v7-evidence-matrix.md` | v7.1 开工前证据矩阵（逐条六/七条标准：已证/未证/阻塞项；红队循环 43→58 P0 收敛 6→0 不等于执行证明；诚实结论当前无开工自信） |
+| `research/59-v7-evidence-matrix.md` | v7.4 开工前证据矩阵（逐条六/七条标准：已证/未证/阻塞项；红队循环 43→61 共 14 轮 P0 收敛 6→0、61 后仅剩 §11 门禁 P1；不等于执行证明；诚实结论当前无开工自信） |
+| `research/61-v7-3-adversarial-review.md` | 红队对 v7.3（design/32）复审：P0=0；仅 1 条 P1 属 §11 用户/证据门禁，无新的非门禁技术性 P0/P1；核实 research/59 诚实性与 hdc 证据；v7.4 仅同步 P2 文字/版本 |
 | `research/60-v7-2-adversarial-review.md` | 红队对 v7.2（design/32）复审：P0=0，2 个 P1（freed_bytes 两套口径、§11 门禁）+ 残余 P2；核对 research/59 证据矩阵诚实但滞后并指出 hdc/PATH 证据需补；v7.3 据此修订 |
 | `research/58-v7-1-adversarial-review.md` | 红队对 v7.1（design/32）复审：P0=0，2 个 P1（Cleanup 重选 pending_delete/deleted 破坏 gc_run_id 幂等与 freed 归集、§11 门禁）+ 残余 P2；v7.2 据此修订 |
 | `research/57-v7-0-adversarial-review.md` | 红队对 v7.0（design/32）复审：P0=0，3 个 P1（M_T2 pinned 未覆盖 AskUser 源、ResumeGc 已 deleted id 破坏幂等重试、§11 门禁）+ 残余 P2；v7.1 据此修订 |
