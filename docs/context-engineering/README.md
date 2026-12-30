@@ -15,7 +15,7 @@
 - `design/24-working-state-compaction-projection.md`：WorkingState 规范、模型输出契约、`validateCompactionCandidate` 校验顺序与错误码、`chooseSafeCut`/retained/`HistoryProjection` 渲染、`est_v1` 估算与预算。
 - `design/25-budget-cost-and-calibration.md`：上下文/计费/价值三账、`cal_v1` 校准、压缩净收益公式、反事实成本实验与审计回答映射。
 - `design/26-verification-matrix-and-host-model.md`：L0-L5 验证矩阵、确定性场景、故障注入点、长程/反事实门槛、协议 golden、进入内核实现前的验收条件与宿主模型实施顺序。
-- 独立对抗审查 `research/33` → 修订 A `design/27` → 复核 `research/35` → 修订 B `design/28`（关闭 P0-N1）→ 复核 `research/37`（**无新 P0**）→ 修订 C `design/29`（关闭 P1-A..H 与漂移）。处置表 `research/34`、`research/36`、`research/38`。待 `v5-spec-attack` 复核修订 C；核心状态机/effects/恢复可在宿主模型先行，validator/prompt/预算/容量检查按 design/29 实现。
+- 独立对抗审查 `research/33` → 修订 A `design/27` → 复核 `research/35` → 修订 B `design/28`（关闭 P0-N1）→ 复核 `research/37` → 修订 C `design/29` → 复核 `research/39`（**无 P0**；P1-B/C/D/G/H 机械残余）→ Round 6 收口（design/29/22/23/24/25/28 同步，research/40）。规格冻结进入宿主可执行模型实现阶段；剩余 P2 登记不阻塞第一版。
 - `design/13-coherent-v4-architecture.md` 是上一阶段主线候选（v4，自建 Journal 路线），已标注 superseded，正文保留。
 
 ## 目录
@@ -45,6 +45,8 @@
 | `research/35-recheck-33-closure.md` | 对 34 处置的独立复核（1 新 P0 + 6 残余 P1） |
 | `research/37-recheck-35-closure.md` | 对修订 B 的独立复核（无新 P0；P1-A..H） |
 | `research/38-review-37-disposition.md` | 对 37 的逐条处置表 |
+| `research/39-recheck-37-closure.md` | 对修订 C 的独立复核（无 P0；P1-B/C/D/G/H partial） |
+| `research/40-review-39-disposition.md` | Round 6 对 39 的收口处置表 |
 | `evidence/lab/` | 宿主验证实验（当前含 Node 内置 SQLite 的真实崩溃/CAS/写锁探针与结果） |
 | `ocla.txt` / `ocla.html`、`cookbook_evidence.md` | 上一阶段保留的参考资料 |
 | `evidence_review.py`、`test_evidence_review.py` | 上一阶段保留的证据复核脚本 |

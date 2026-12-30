@@ -28,31 +28,35 @@ threshold = floor(effectiveWindow * autoCompactRatio)   // 默认 0.85
 // 摘要模型输出可用上限（不再引用未定义的 inputReserve）
 summaryModelMaxOutput = options.summaryModelMaxOutputTokens ?? 16384
 summaryContextWindow = options.summaryContextWindowTokens ?? contextWindow
-availSummaryOut = min(summaryModelMaxOutput, floor(0.50 * summaryContextWindow), 16384)  // options 可用更小值覆盖
-// handoff 自动夹取（默认值，不再开局 E_OPTIONS）
-handoffDefault = min(floor(0.30*effectiveWindow), 12000,
-                     floor((availSummaryOut - 1024) / 1.12),
-                     threshold - systemPromptTokens - toolSchemaTokens - 256)
-if handoffDefault < 1024 -> E_OPTIONS_COMPACTION (只影响压缩分支，不阻塞 turn)
-handoff = options.handoffTokenBudget ?? handoffDefault; require 1024 <= handoff <= handoffDefault
+availSummaryOut = options.summaryMaxOutputTokens ?? min(summaryModelMaxOutput, floor(0.50 * summaryContextWindow), 32768)
+require availSummaryOut <= min(summaryModelMaxOutput, floor(0.50*summaryContextWindow), 32768)
+// handoff 可配置范围：允许 options 在 [1024, handoffMax] 内提高
+handoffMax = min(floor(0.45*effectiveWindow), 24000,
+                 floor((availSummaryOut - 1024) / 1.12),
+                 threshold - systemPromptTokens - toolSchemaTokens - 256)
+handoffDefault = min(floor(0.30*effectiveWindow), 12000, handoffMax)
+if handoffMax < 1024 -> E_OPTIONS_COMPACTION (只影响压缩分支，不阻塞 turn)
+handoff = options.handoffTokenBudget ?? handoffDefault
+require 1024 <= handoff <= handoffMax
+// 向下取整后复验：若 2*stateAlloc+summaryAlloc+1024 > availSummaryOut 或 system+tools+handoff+256 > threshold，
+// 则 handoff-- 直到满足；若 <1024 -> E_OPTIONS_COMPACTION
 stateAlloc = floor(0.50 * handoff); summaryAlloc = floor(0.12 * handoff); retainedAlloc = floor(0.25 * handoff)
 templateMargin = handoff - stateAlloc - summaryAlloc - retainedAlloc
-// stateAlloc 子配额
-userQuoteCap = floor(0.40 * stateAlloc); hostCap = floor(0.15 * stateAlloc); modelCap = stateAlloc - userQuoteCap - hostCap  // 0.45*stateAlloc
+userQuoteCap = floor(0.40 * stateAlloc); hostCap = floor(0.15 * stateAlloc); modelCap = stateAlloc - userQuoteCap - hostCap
 summaryMaxOutputTokens = availSummaryOut
-require: 2*stateAlloc + summaryAlloc + 1024 <= summaryMaxOutputTokens  // 否则 E_OPTIONS_COMPACTION（handoffDefault 夹取已保证；options 覆盖 handoff 时须校验）
-require: systemPromptTokens + toolSchemaTokens + handoff + 256 <= threshold   // 否则 E_OPTIONS_COMPACTION
+require 2*stateAlloc + summaryAlloc + 1024 <= summaryMaxOutputTokens
+require systemPromptTokens + toolSchemaTokens + handoff + 256 <= threshold
 ```
 
-- 产品容量明文：在默认 handoff ≤12000、stateAlloc≤6000 下，`userQuoteCap` 默认 ≤2400 tokens（handoff 更大时按 0.40*stateAlloc 增长；可在 options 显式提高 handoff 直至窗口/输出模型允许的上限）。永久 user_quote 约束总量超过 `userQuoteCap` 时，Prepare 返回确定性 `BLOCKED_STATE_CAPACITY`（不建 job/不写 ledger/不计次/不置 compact_blocked），UI 明确提示“提高 handoff/换更大窗口或输出模型/回滚归档会话”；v1 不自动移除用户约束。此上限是显式产品约束（非隐藏死锁）。
+- 产品容量明文：默认 handoff≤12000、stateAlloc≤6000 下 `userQuoteCap`≤2400 tokens；options 可把 handoff 提高到 handoffMax（1M 窗口/32k 摘要输出时最大 stateAlloc=12000→userQuoteCap=4800；小窗口/小输出模型时 handoffMax 较小）。永久 user_quote 约束总量超过 `userQuoteCap` 时，Prepare 返回确定性 `BLOCKED_STATE_CAPACITY`（不建 job/不写 ledger/不计次/不置 compact_blocked），UI 明确提示“提高 handoff（在 handoffMax 内）/换更大窗口或输出模型/回滚归档会话”；v1 不自动移除用户约束。此上限是显式产品约束（非隐藏死锁）。
 - 摘要模型小输出（如 4096）：`handoffDefault` 自动夹到 `(4096-1024)/1.12=2742`，对应 stateAlloc=1371、summaryMaxOutput=4096，无需 E_OPTIONS 开局失败；若用户显式传过大 handoff 才 E_OPTIONS_COMPACTION。
 - `summaryMaxOutputTokens` 与 chooseSafeCut 无循环依赖：它只由摘要模型/上下文/16384 上限决定；chooseSafeCut 用 `promptInputEstimate + summaryMaxOutputTokens <= summaryContextWindowTokens` 求可行 cut。
 
 ### 2.2 容量检查的可实现路径（P1-B）
 
-- `working_states` 新增列（安装时由 validator 计算并写入）：`user_quote_tokens INTEGER NOT NULL`、`host_tokens INTEGER NOT NULL`、`model_tokens INTEGER NOT NULL`、`total_tokens INTEGER NOT NULL`（均为 packet 渲染口径的 token）。
+- `working_states` 新增列（安装时由 validator 计算并写入；§4.13 step1 INSERT 必须显式写四列，不得依赖 DEFAULT 0）：`user_quote_tokens`、`host_tokens`、`model_tokens`、`total_tokens`（均为 packet 渲染口径的 token）。
 - Prepare 的 base 容量检查只读 base manifest → working_states 行的这四列（无需 payload 文本、无需预加载）：
-  - 若 `user_quote_tokens > userQuoteCap` 或 `host_tokens > hostCap` 或 `total_tokens > stateAlloc` → 只读返回 `BLOCKED_STATE_CAPACITY`（不建 job、不写 ledger、不计任何 fail_count、不置 blocked；保留 flags）。
+  - **只硬阻塞不可退役 base**：若 `user_quote_tokens > userQuoteCap` 或 `user_quote_tokens + min(host_tokens, hostCap) > stateAlloc` → 只读返回 `BLOCKED_STATE_CAPACITY`（不建 job、不写 ledger、不计任何 fail_count、不置 blocked；保留 flags）。`host_tokens > hostCap` 由宿主退役、`model_tokens > modelCap` 由模型 retire 在 validator 处理，不在此硬阻塞（避免换小 handoff 时 model/host 可退役却被永久阻塞）。
   - 否则正常建 job；base 四列用于 baseSnapshot 渲染估算/审计。
 - 若 base manifest 指向的 working_states 行缺失 → 只读 PROJECTION_UNAVAILABLE 错误（不继续压缩）。
 
@@ -92,11 +96,11 @@ require: systemPromptTokens + toolSchemaTokens + handoff + 256 <= threshold   //
 
 ## 5. P1-G：CommitUnknown 作废判定（只限被恢复改写的对象）
 
-- 每个 committed txn 的 `txn_ledger.result_json` 小信封记录 `{ok, code, ids..., attemptStateAfter?, jobStateAfter?, manifestId?, batchStateAfter?...}`（写入时的执行后状态）。
-- CommitUnknown → 重开→claim epoch→RecoverStore→查 ledger；比较“恢复后当前状态”与信封中记录的 `*StateAfter`：
-  - **完全相同** → 返回该业务结果（可从 committed 行确定性重建大对象；例如 Prepare 的 attempt 仍 prepared（罕见，RecoverStore 不改 active running? prepare turn 会被 recovery 改 failed_pre_send，故会不同；AcceptInput 仍 accepted 相同；RecordCompactionOutput installed/failed_validation/stale 终态 RecoverStore 不动，完全相同 → 返回 installed/reasons/stale 原结果，不误报 INVALIDATED）；effects=[]。
-  - **不同（被恢复改写）** → 返回 `{committed:true,recovered:true,invalidated:true,outcome:'RECOVERED_REQUIRES_NEW_RUN'|'RECOVERED_INVALIDATED',effects:[]}`；不重建陈旧 REQUEST_PLAN/SummaryPromptSpec；orchestrator 依据恢复后视图决定是否新 BeginRun/Prepare/Resolve。
-- 明确：RecordCompactionOutput 的 installed/failed_validation/rejected(stale) 结果有效且恢复不改写，必须原样返回（installed 返回 manifestId/installed；failed_validation 返回 reasons；stale 返回 STALE）；Prepare/SendArmed 等在 recovery 中变为 failed_pre_send/delivery_unknown 的返回 INVALIDATED。
+- 每个 committed txn 的 `txn_ledger.result_json` 小信封记录 `{ok, code, ids..., postDigest}`；`postDigest = sha256Hex(canonicalJson(affectedStateAfter))`，按命令类型冻结 `affected_digest_v1`：至少含 `{state_version, active_run_id, run_generation}`；attempt 命令含 attempt(id,state,wire_hash,response_hash,response_payload_id,resolution)；job 命令含 job(id,state,candidate_payload_id,error_class)+manifest(id,seq,covered_through_seq,working_state_id)；batch/call 命令含 batch(id,state)+本事务触达 calls 的 {batchId,callId:state,result_hash}；input/rollback 含对应行关键状态。
+- CommitUnknown → 重开→claim epoch→RecoverStore→查 ledger；用同一 `affected_digest_v1` 从恢复后视图重算 `currentDigest`：
+  - **完全相同** → 返回该业务结果（可从 committed 行确定性重建大对象；例如 AcceptInput 仍 accepted；RecordCompactionOutput installed/failed_validation/rejected(stale) 终态 RecoverStore 不改写 → 返回 installed/reasons/stale 原结果，不误报 INVALIDATED）；effects=[]。
+  - **不同（被恢复改写）** → 返回 `{committed:true,recovered:true,invalidated:true,outcome:'RECOVERED_REQUIRES_NEW_RUN'|'RECOVERED_INVALIDATED',effects:[]}`；不重建陈旧 REQUEST_PLAN/SummaryPromptSpec；orchestrator 依据恢复后视图决定是否新 BeginRun/Prepare/Resolve。例：BeginRun 提交后恢复清 active_run_id → digest 不同→INVALIDATED（不得当 run 仍 active）；BeginToolExecution 提交后恢复把 call 置 aborted/unknown（batch 仍 open）→ callStates 不同→INVALIDATED（不得执行已判 unknown 工具）；Prepare/SendArmed 变 failed_pre_send/delivery_unknown → INVALIDATED。
+- 回归向量：BeginRun CommitUnknown→INVALIDATED 且不视为 active；BeginToolExecution CommitUnknown→call 已 aborted/unknown、INVALIDATED 且不执行工具；RecordCompactionOutput installed/failed_validation/stale CommitUnknown→返回原终态结果。
 
 ---
 

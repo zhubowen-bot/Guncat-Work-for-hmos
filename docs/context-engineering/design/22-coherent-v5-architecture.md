@@ -5,6 +5,7 @@
 依据：`design/21-storage-route-decision.md`、`research/29`、`research/31`、`research/30`、`research/32`（子代理回稿后校订）、宿主 SQLite 探针 `evidence/lab/rdb_host_crash_probe.result.txt`。
 **规范性修订**：`design/27-v5-spec-amendments-a.md` 关闭 `research/33` 的 P0/P1；与本文冲突处（effects 幂等、CommitUnknown 先恢复、WorkingState 生命周期/预算、PrepareSampling 条件、archived branch、availability v1、compaction 状态名、输出契约）以 design/27 为准。
 **规范性修订 B（最高优先）**：`design/28-v5-spec-amendments-b.md` 关闭 `research/35` 残余（authority 回显、预算子配额、estimateProjectionUpperBound、预加载、payloadRefs、内部 txn epoch、job metrics、CommitUnknown 作废结果）；冲突处以 design/28 为准。
+**规范性修订 C（最高优先）**：`design/29-v5-spec-amendments-c.md` 关闭 `research/37/39` 的 P1（Turn/Compaction options 分离、handoffMax/容量停机、working_states 四列、postDigest 作废判定、漂移清理）；冲突处以 design/29 为准。
 
 ---
 
@@ -255,8 +256,8 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
   - 存回复 payload；追加 `assistant_message` 项（含 toolCalls 定义、模型/协议/reasoningBinding）；若含 calls：创建 `tool_batches`(open) + `tool_calls`(pending, intent)；若不含 calls：run 结束（active_run=null）。
   - attempt→completed、`response_id`/`response_hash`、usage/cost/duration 写入；branch.delivered_seq = max(delivered_seq, attempt.head_seq)；branch.version++。
   - 事件与审计（usage、覆盖、tool batch）。
-- `FailAttempt(attemptId, Failure)`：
-  - `pre_send`（传输层证明从未发出）：state=failed_pre_send；run 失败结束；不推进 delivered_seq。
+- `FailAttempt(attemptId, Failure)`（按 design/27 §4.2 + design/28/29）：
+  - `pre_send`：旧 state 允许 prepared/armed（prepared 确定未发）→ state=failed_pre_send；turn 清 active_run；compaction job failed、prepared/未发送不计 fail_count（recovered_prepared 也不计）、保留 flags；不推进 delivered_seq。
   - `response`（收到服务端错误响应）或无工具执行的成功消费错误：state=failed_response；记录 usage（若有）；若错误为上下文超限 → `force_compact=1`；run 失败结束。
   - `unknown`（armed 后超时/断连/崩溃等无法证明未送达）：state=delivery_unknown；run 失败/挂起（active_run=null）；不推进 delivered_seq；阻塞后续采样。
   - 任何 armed 后没有明确服务端响应/明确未发出的错误，一律 unknown（fail-closed）。
@@ -346,7 +347,7 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
 - 压缩期间前缀/blob/候选属于运行根，GC 不得回收；候选作废后才释放。
 - 模型/协议切换：compaction 输出的是模型无关的 WorkingState + 摘要文本；同一任务中若用户在摘要生成期间切换目标模型/协议，manifest 的逻辑内容不因此失效，但下一次 Prepare 必须用新 profile 重新计算预算（可能立即触发再压缩）；已存 assistant 的 reasoning binding 按 §10 能力矩阵默认 unbound。摘要模型/供应商仅记录于 job/manifest 供审计。
 - 失败路径：
-  - 传输失败（pre_send/response/unknown）：attempt/failed 记录；job→failed；`fail_count++`；若 < 上限（默认 2）保留请求标志，下次 Prepare 重试；≥ 上限置 `compact_blocked=1`，返回 `BLOCKED_COMPACTION_FAILED`，旧 manifest/历史完全不变。
+  - 传输失败（pre_send/response/unknown）：attempt/job 记录；**armed** 的失败 `compact_fail_count++`（prepared/pre_send 未发送不计），`capacity` 类失败走独立 capacity_fail_count 不动 compact_fail_count；若 < 上限保留请求标志，下次 Prepare 重试；≥ 上限置 `compact_blocked=1` 或 `capacity_blocked=1`，返回 `BLOCKED_COMPACTION_FAILED`/`BLOCKED_CAPACITY_RETRY_NEEDED`，旧 manifest/历史完全不变；所有终态写 job.metrics_json（design/28 §8）。
   - 校验失败：同上失败计数，记录具体 schema/引用/继承错误；不得部分安装。
   - 用户 `RetryCompaction` 清 compact_blocked/fail_count；orchestrator 重新 BeginRun/Prepare。
   - 确定性降级（degraded manifest）不是默认路径：若实现，必须 `quality='degraded'`、明示保留/丢弃清单与原因、不得声称完整交接；首版可以只阻塞 + 明确错误。
@@ -428,11 +429,11 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
 3. 抢占 `writer_epoch`（递增并提交），作废所有旧 execution/回调；然后运行恢复 sweep（一个事务，幂等）：
    - turn attempt `prepared` → `failed_pre_send`（未发送；历史中已物化输入保留）；
    - turn attempt `armed` → `delivery_unknown`（可能已发送；阻塞采样）；
-   - compaction attempt `prepared` → cancelled_pre_send + job failed；
+  - compaction attempt `prepared` → cancelled_pre_send + job failed(error_class='recovered_prepared'，写 metrics，**不递增 compact_fail_count/不置 blocked**、保留 flags；design/28 §8)；
    - compaction attempt `armed` → `state='delivery_unknown'`（kind='compaction'，error_class='recovered_summary_unknown'；job failed；不阻塞常规采样；可下次重试压缩）。
    - tool calls `pending` → `aborted`；`executing` 且 intent=read_only → `aborted`；`executing` 其他 → `unknown`；`completed` 保持；
    - 若 batch 所有 calls terminal 且无 unknown → 自动封口（按 ordinal 追加 aborted 结果项，确定性）；
-   - 所有 `running` compaction job（无 summary attempt 或尝试已终止）→ `failed`（或 stale），清进行中标记；保留 compact_requested/force_compact 以便后续重试（受 fail_count 限制）；
+  - 所有 `running` compaction job（无 summary attempt 或尝试已终止）→ `failed`（或 stale），写 metrics，清进行中标记；prepared 恢复不计次，armed summary unknown 计次；保留 compact_requested/force_compact 以便后续重试；
    - active_run 清空（不复活）；run_generation 保持不变（旧回调因 runId/attemptId 不匹配被拒绝）；
    - 记录 `recovery_runs`（动作清单、涉及的 attempt/call/job、决策理由、恢复前后状态摘要 hash）并对每会话写事件。
 4. 重建已提交视图（从表加载）；校验不变量（§17）；失败进入只读错误态。
@@ -466,7 +467,7 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
 ### 12.3 工具输出与 payload 边界
 
 - 工具结果入库前确定性裁剪：`toolInlineTokenBudget = min(8000, floor(0.15*effectiveWindow))`（options 可降低）；超过预算时保存 head/tail（各半、扣除截断标记估算）+ 明确截断标记 + 完整内容引用（full 一律 external spill），模型可见历史项只有有界摘要；完整内容仍可被审计/工具检索。
-- 任何 payload 文本/二进制单行保守阈值 ≤256KiB（UTF-8 字节；远低于官方 2MB 建议上限；SDK 另明示单字符串字段 8MB 截断/超 2MB 记录读失败）；超限写会话 spill 目录的不可变文件（写前 flush/fsync 若 API 可用），DB 只存相对路径、大小、hash、预览；spill 文件缺失 → 证据 unavailable，不伪装存在。
+- 任何 payload 文本/二进制单行保守阈值 ≤256KiB（UTF-8 字节；远低于官方 2MB 建议上限）；超限写会话 spill 目录的不可变文件（写前 flush/fsync 若 API 可用），DB 只存相对路径、大小、hash、预览；**已安装 manifest/WorkingState 引用的 payload 为永久根不删；external spill 缺失/行缺失 → `PROJECTION_UNAVAILABLE` 只读恢复（v1 不做 availability 降级/不伪装存在）**（design/27 §3.1/design/28）。新候选引用缺失 → E_REF_MISSING。
 - 外部 spill 文件在 DB 提交前写入；提交失败的文件由 GC 清理。DB 引用的文件不做自动覆盖；内容地址/唯一命名。
 - 所有裁剪/丢弃必须写事件/审计（原因、前后大小、引用）。
 

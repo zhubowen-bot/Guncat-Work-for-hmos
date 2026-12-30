@@ -39,7 +39,7 @@
 }
 ```
 
-- 分段估算来自 `design/24` 的 `estimateProjection` + 系统提示/工具 schema 估算（orchestrator 传入 `systemPromptTokens/toolSchemaTokens`；其估算同样用 `est_v1` 或外部给定并记录）。
+- 分段估算来自 `design/29 §4` 的 `estimateProjectionUpperBound`（上界、不读文本）+ 系统提示/工具 schema 估算（orchestrator 传入 `systemPromptTokens/toolSchemaTokens`；其估算同样用 `est_v1` 或外部给定并记录）。
 - `pendingInputs` 计入本次请求预算；不存在“未计入就发送”。
 - 发送前预算门：`estimatedPromptTokens + maxOutputTokens + safetyTokens <= contextWindowTokens`（硬门，不满足则不发送/先压缩/阻塞）；自动压缩阈值统一 `estimateProjectionUpperBound > thresholdTokens` 触发（见 design/24/29；`>` 单一口径）。
 - `estimatedPromptTokens` 不含 `maxOutputTokens`；`estimatedCompletionTokens` 预算上限为 `maxOutputTokens`，实际由 provider usage 记录。
@@ -180,6 +180,6 @@ NetCompactionValue =
 1. 真实 provider usage/cache 字段口径差异（Responses/Anthropic/Completions 各自 cached tokens 定义）需实测并版本化 adapter 归一化。
 2. `est_v1` 系数需真实模型样本校准；初始可只作保守预算，design/26 的反事实用同一估算器保证可比。
 3. 价值账当前指标偏结构；任务成功率 oracle 需在仿真中写明确规则（design/26）。
-4. 摘要模型与主模型窗口不同时默认预算推导（summaryContextWindowTokens/summaryMaxOutputTokens 缺省）需冻结默认值与 UI 可配置范围。
+4. 摘要模型窗口/输出默认推导已在 design/29 §2.1 冻结（summaryMaxOutputTokens=min(modelMax,0.5*context,32768) 默认16384；handoffMax/handoffDefault 自动夹取；UI 可配置范围待实现时定）。
 5. 成本字段扩展（billed_micros/cache_write_tokens/provider_request_id）需 schema 迁移策略；迁移前放 request_meta_json.usageExtra。
 6. 性能/存储开销：每 attempt 记录完整 breakdown 与小 JSON 对 WAL/尺寸影响需真机基准。

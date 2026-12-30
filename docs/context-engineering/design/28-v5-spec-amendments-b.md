@@ -35,6 +35,8 @@
 
 ## 2. P1-N1：预算分配 v2（不可退役 base 不被挤压）
 
+> **已由 design/29 §2 修订 C 覆盖**：本节旧公式（inputReserve、userQuoteCap 0.40/0.20/0.40、handoff≤handoffDefault、base 硬阻塞含 total/host、E_OPTIONS）作废。执行以 design/29 §2/§4 为准：handoffDefault/handoffMax 自动夹取；子配额 0.40/0.15/0.45；只硬阻塞不可退役 base（user_quote>cap 或 user_quote+min(host,hostCap)>stateAlloc）；working_states 四列；capacity 独立计数/停机。
+
 ### 2.1 归一化（Prepare 冻结到 job.options_json）
 
 ```
@@ -70,6 +72,8 @@ modelCap     = stateAlloc - userQuoteCap - hostCap    // 0.40 * stateAlloc
 ---
 
 ## 3. P1-N2：atom/ref 预算按最坏渲染推导
+
+> **已由 design/29 §3 修订 C 覆盖**：quoteDisplayChars=60（CJK 最坏 60 tokens/ref）；perModelAtomBudget=120+2*60+24=264；modelCap=0.45*stateAlloc → maxAtoms=floor(modelCap/264)（默认10）；host perAtom=164、hostCap=0.15*stateAlloc → maxHostTotal=5/perFamily=2；stateJson+summary+512≤summaryMaxOutputTokens。本文旧 60/9/6 等数值作废。
 
 - WorkingState 在 **handoff packet 渲染** 中的 ref quote 仅显示前 `quoteDisplayChars=120` UTF-16 code units（超出加省略号与 quoteHash 短标识；完整 quote 仍保存在 WorkingState JSON 结构/payload 中）；结构 JSON 用于 stateHash/输出校验。
 - 预算度量两个量：
@@ -128,6 +132,8 @@ estimateProjectionUpperBound(view, branch, manifest, pendingInputs, options):
 
 ## 7. P1-22：内部事务 txnId 与 actor_epoch 定义
 
+> **修订 C 收口**：recover txnId 唯一 `internal:recover:<epoch>:<seq>`（seq 来自 meta.recover_attempt_seq 递增，事务回滚 seq 不变）；所有 ledger 行 `actor_epoch <= meta.writer_epoch`；init(0)/claim(新 epoch)/recover(当前) 如本文所述。
+
 - **init 事务**：`txnId = 'internal:init:1:<conversationId 派生>'`，`actor_epoch = 0`；初始化写 `meta.writer_epoch='0'`、`meta.schema_version='1'`、根 branch/conversation_state，写 `txn_ledger`（command_type='init', actor_epoch=0）+ event；`PRAGMA user_version=1`。
 - 打开/恢复时的 **claim 事务**：先读当前 `writer_epoch=E`，在一个事务内 `UPDATE meta writer_epoch=E+1`；`txnId='internal:claim:'+ (E+1)`（确定性），`actor_epoch=E+1`，写 ledger/event。此后的业务/恢复命令 actor_epoch=E+1。
 - **recover 事务**：`txnId='internal:recover:'+epoch`（同 epoch 若崩溃重试同 txnId？恢复事务若未提交，下次重试同 epoch 同 txnId 可以；若已提交，第二次 sweep actions 空不写行）或 `internal:recover:<epoch>:<attempt_count>`；规范：每次 RecoverStore 尝试使用 `internal:recover:<epoch>:<seq>`，seq 从 meta.recover_attempt_seq 递增；若事务提交失败回滚，seq 未变，重试同 txnId 幂等。actor_epoch=epoch。
@@ -150,6 +156,8 @@ estimateProjectionUpperBound(view, branch, manifest, pendingInputs, options):
 ---
 
 ## 9. P1-N4：CommitUnknown 后结果重建的作废规则
+
+> **已由 design/29 §5 修订 C 覆盖**：以 `postDigest = sha256(canonicalJson(affectedStateAfter))` 判定；digest 相同返回原结果（含 RecordCompactionOutput installed/failed_validation/stale），不同（被 RecoverStore 改写，包括 active_run_id/call states）→ INVALIDATED。旧“简单规则（attempt 非 prepared/armed 一律 INVALIDATED）”作废。
 
 - CommitUnknown → 重开→claim epoch→RecoverStore→查 txn_ledger。若 txn 已提交但其业务对象被本次恢复作废（attempt 因 recovery 变为 failed_pre_send/cancelled_pre_send/delivery_unknown/rejected；job 变为 failed/cancelled/stale；batch/call 变为 aborted/unknown/sealed），**不得从陈旧 attempt/job 重建 REQUEST_PLAN/SummaryPromptSpec**；返回 `{committed:true, recovered:true, invalidated:true, outcome:'RECOVERED_REQUIRES_NEW_RUN'|'RECOVERED_INVALIDATED', effects:[]}`；orchestrator 重新评估：如需继续，新 BeginRun/Prepare 生成新 attempt/job（prepared 未发送则安全重建；armed 已转 delivery_unknown 必须用户 Resolve）。
 - 只有恢复后业务状态仍有效且未终态的对象（如 AcceptInput 已提交但未涉及执行；已 installed 的 manifest 仍有效；仍在 running 且 attempt 仍 prepared/armed 的 job——但 recover 会把 running job 都失败，故通常无）才允许按 §1.4 重建只读结果。简单规则：PrepareSampling/RecordCompactionOutput 的 txn 若其 attempt 在恢复后不在 prepared/armed，禁止重建计划；返回 INVALIDATED。
