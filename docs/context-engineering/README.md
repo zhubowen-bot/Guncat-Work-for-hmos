@@ -48,6 +48,7 @@
 | `research/39-recheck-37-closure.md` | 对修订 C 的独立复核（无 P0；P1-B/C/D/G/H partial） |
 | `research/40-review-39-disposition.md` | Round 6 对 39 的收口处置表 |
 | `research/41-readiness-audit.md` | **Round 7 自审与停手记录**：为何删除 host model 文件、当前证据缺口、Codex 源码直接核对、架构结构性批评与下一步 |
+| `research/42-codex-core-deep-read-and-v6-direction.md` | **Round 8 主线直接深读 Codex 源码 + v6 精简架构方向**（四层分离/CompactedItem replacement_history/RetainedContext/输入队列/工具/回滚/rollout reconstruction 对照 v5 过度设计） |
 | `evidence/lab/` | 宿主验证实验（当前含 Node 内置 SQLite 的真实崩溃/CAS/写锁探针与结果） |
 | `ocla.txt` / `ocla.html`、`cookbook_evidence.md` | 上一阶段保留的参考资料 |
 | `evidence_review.py`、`test_evidence_review.py` | 上一阶段保留的证据复核脚本 |
