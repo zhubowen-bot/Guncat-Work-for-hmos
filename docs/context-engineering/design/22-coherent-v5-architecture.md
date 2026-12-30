@@ -1,5 +1,7 @@
 # 设计 22 — 连贯的 v5 目标架构（RDB 事务内核）
 
+> **[SUPERSEDED AS MAINLINE — 2026-12-31 Round 9]** v5 规则体系已被 `design/30-lean-v6-architecture.md` 收敛取代，不再作为主线或开工依据；本文及 design/23-29 保留作为反例、细节与历史资料。v6 采用 Codex 式不可变转录 + 精确 replacement_history 检查点 + host-owned 有界 RetainedContext + 最小副作用围栏，删除 WorkingState 巨型 validator/子配额/补丁修订网。
+
 时间：2026-12-31 UTC
 状态：架构候选稿（Round 1-2 起草中）。取代 `design/13-coherent-v4-architecture.md` 的存储/事务/保留章节；保留并简化其逻辑协议。不授权直接编码应用内核。
 依据：`design/21-storage-route-decision.md`、`research/29`、`research/31`、`research/30`、`research/32`（子代理回稿后校订）、宿主 SQLite 探针 `evidence/lab/rdb_host_crash_probe.result.txt`。

@@ -6,7 +6,7 @@
 
 ## 当前状态（2026-12-30，接续轮）
 
-- 阶段：**调研、架构设计与自我证伪（spec 冻结暂停）**。用户 Round 7 明确叫停开工：宿主模型文件 `test/context-kernel-v5/` 已全部删除，不创建生产/验证代码；先证明架构合理性与工程最优性，达到真正自信后再开工。见 `research/41-readiness-audit.md`。
+- 阶段：**架构重设与自证（不开工）**。用户 Round 7 明确叫停开工：宿主模型文件 `test/context-kernel-v5/` 已全部删除，不创建生产/验证代码。Round 8-9 直接深读 Codex 源码后形成 **Lean v6 架构方向（design/30）**，取代 v5（design/22-29）作为主线候选；v5/22-29 保留作反例与细节资料。见 `research/41-readiness-audit.md`、`research/42-codex-core-deep-read-and-v6-direction.md`。
 - 工作树：`refactor/context-engineering`。候选实现检查点 `b08e26d` 仅作取证材料，不是验收基线。
 - 存储路线：`design/21-storage-route-decision.md` 已裁决采用**每会话独立 HarmonyOS RDB/SQLite store + 单写者 actor +
   `txn_ledger` + 显式闭包 GC + 每会话加密/密钥销毁擦除**，放弃自建帧日志（design/13 §9/§10 作废）。
@@ -49,6 +49,7 @@
 | `research/40-review-39-disposition.md` | Round 6 对 39 的收口处置表 |
 | `research/41-readiness-audit.md` | **Round 7 自审与停手记录**：为何删除 host model 文件、当前证据缺口、Codex 源码直接核对、架构结构性批评与下一步 |
 | `research/42-codex-core-deep-read-and-v6-direction.md` | **Round 8 主线直接深读 Codex 源码 + v6 精简架构方向**（四层分离/CompactedItem replacement_history/RetainedContext/输入队列/工具/回滚/rollout reconstruction 对照 v5 过度设计） |
+| `design/30-lean-v6-architecture.md` | **Lean v6 主线候选**：不可变转录 + 精确 replacement_history 检查点 + host-owned bounded RetainedContext + 最小输入/副作用围栏；取代 v5 作为主线；待反例与验证，未开工 |
 | `evidence/lab/` | 宿主验证实验（当前含 Node 内置 SQLite 的真实崩溃/CAS/写锁探针与结果） |
 | `ocla.txt` / `ocla.html`、`cookbook_evidence.md` | 上一阶段保留的参考资料 |
 | `evidence_review.py`、`test_evidence_review.py` | 上一阶段保留的证据复核脚本 |
