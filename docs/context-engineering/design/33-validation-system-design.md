@@ -2,7 +2,7 @@
 
 时间：2026-12-31 UTC（Round 24）
 性质：验证工程设计文档；**不创建任何代码/测试目录、不构建、不运行**。用户此前的叫停仍有效：只有用户明确许可后才可建立验证工程（不是生产内核）。
-目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.8）与 `research/59-v7-evidence-matrix.md`。
+目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.9）与 `research/59-v7-evidence-matrix.md`。
 核心原则：**测试的目的不是证明正常路径能跑，而是主动寻找使架构失效的反例；每个不变量至少有一个“违反它时应被检测/拒绝”的负向用例；故障注入应覆盖每个持久化断点；确定性可复现；验证器/Oracle 不得与实现共享同一套可信假设。**
 
 ---
@@ -195,6 +195,14 @@ ScriptedTurn {
 - ReadItemsPage visible/raw ordinal+thread_version（含 item_delivery hash）分页：ExcludeInput/abandon 后旧 cursor STALE；全量拼接等于 visible 列表；ReadTimeline group ordinal 方向验证。
 - usage_observations：ObserveUsage 流式 partial（message_start 输入）→ provider_final 合并重算一次；重复 rawUsageHash 幂等；RecordCompactionResult complete=false/非 stop/toolCalls/超长/STALE/容量失败均不得安装，但必须持久化 response_hash 与 usage；同响应重复调用 replayed 不重复计费；prepared/非 armed 迟到响应 only usage+event。
 - `.spill` 计入 storage usageBytes：500MB .spill 触发 soft/hard；Cleanup/ResumeGc 不删 .spill；hardLimit 下工具新写拒绝并 fullPayloadOmittedByStorage 审计。
+
+
+## 9c. v7.9 新增反例回归（来自 red-team 66）
+- 单实例绑定/不变量：INV-RC1 不含旧两项比较/“剥离后工具可用”句；旧 4.5.2 不存在。
+- CompleteAttempt/FailAttempt 批 usageObservations 与单 usage 等价且同 rawUsageHash 幂等；complete=false 不写完成历史但仍入账；FailAttempt 无单 usage 但有 observations 时也不漏。
+- windowEstimate 单次加总：baseBlocks+hostBlock+historyBlocks+pending 各计一次；构造 base6k/host3k/visible15k/pending1k 场景断言 total=25k 不重复；projectVisible 只返回 historyBlocks；projectedTokens 复用 estimateProjection。
+- BLOCKED_REASONING_UNBOUND/PROJECTION_UNAVAILABLE：Prepare/Arm/Record/UpdateHost/Fork 全入口返回/失败分支一致；Arm 保持 prepared 不发请求；Record 已收响应→failed_validation(error_code)+response_hash+usage；UpdateHost/Fork 不写状态。
+- RecordToolResult staging：call1 图片完成、call2 仍 executing 时崩溃→恢复后封口从 tool_attachment_staging 重建 attachment；aborted/unknown 无附件；storage_pressure soft 与 hard/readonly 下省略 external 只写 `attachmentOmittedByStorage=true` mark/文本，无 staging/item，`fullPayloadOmittedByStorage` 仅文本 full payload。
 
 
 ---
