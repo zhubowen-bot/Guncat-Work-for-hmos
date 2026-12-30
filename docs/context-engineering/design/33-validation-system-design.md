@@ -2,7 +2,7 @@
 
 时间：2026-12-31 UTC（Round 24）
 性质：验证工程设计文档；**不创建任何代码/测试目录、不构建、不运行**。用户此前的叫停仍有效：只有用户明确许可后才可建立验证工程（不是生产内核）。
-目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.10）与 `research/59-v7-evidence-matrix.md`。
+目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.11）与 `research/59-v7-evidence-matrix.md`。
 核心原则：**测试的目的不是证明正常路径能跑，而是主动寻找使架构失效的反例；每个不变量至少有一个“违反它时应被检测/拒绝”的负向用例；故障注入应覆盖每个持久化断点；确定性可复现；验证器/Oracle 不得与实现共享同一套可信假设。**
 
 ---
@@ -210,6 +210,11 @@ ScriptedTurn {
 - sealToolBatch 多路径：RecordToolResult、CancelRun、ResolveToolOutcome（success/failure/abandoned）、RecoverStore、Cancel→Resolve、RecoverStore→Resolve、多 completed calls 带 tool images 时封口结果一致（outputs+attachments 按 ordinal，staging consumed_txn，幂等不再建）；重复封口无重复。
 - 幂等先于 observations：同 response_hash 重试携带新 usageObservations/usage 不得再入账；同 rawUsageHash 跨入口幂等；partial 在 final 之后不覆盖；RecordCompactionResult STALE/容量失败/非 armed/迟到分支 usage/response_hash 持久化。
 - stateDigest 含 tool_attachment_staging（consumed 布尔）；旧 v7_state_digest_4 固定向量测试。
+
+
+## 9e. 红队 68 后状态（v7.10/v7.11）
+- v7.10 经 red-team 68 复核：P0=0、非门禁技术性 P1=0；仅剩 §11 门禁 P1。v7.11 仅 P2 字段/重复文本清理（FailAttempt responseHash、usage_observations.ignored_partial、RecordCompaction 幂等唯一顺序、sealToolBatch 旧句、工具 sha256 必需等）。
+- 后续任何验证实施前必须补齐 §11 门禁的用户裁决与真机/真实数据；本文件仍为只设计、不建代码。
 
 
 ---
