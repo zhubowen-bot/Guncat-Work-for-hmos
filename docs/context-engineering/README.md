@@ -6,7 +6,7 @@
 
 ## 当前状态（2026-12-30，接续轮）
 
-- 阶段：**调研、架构设计、对抗审查与宿主验证模型**。尚未进入应用内核实现，没有修改 `entry/src/main/ets/`。
+- 阶段：**调研、架构设计与自我证伪（spec 冻结暂停）**。用户 Round 7 明确叫停开工：宿主模型文件 `test/context-kernel-v5/` 已全部删除，不创建生产/验证代码；先证明架构合理性与工程最优性，达到真正自信后再开工。见 `research/41-readiness-audit.md`。
 - 工作树：`refactor/context-engineering`。候选实现检查点 `b08e26d` 仅作取证材料，不是验收基线。
 - 存储路线：`design/21-storage-route-decision.md` 已裁决采用**每会话独立 HarmonyOS RDB/SQLite store + 单写者 actor +
   `txn_ledger` + 显式闭包 GC + 每会话加密/密钥销毁擦除**，放弃自建帧日志（design/13 §9/§10 作废）。
@@ -15,7 +15,7 @@
 - `design/24-working-state-compaction-projection.md`：WorkingState 规范、模型输出契约、`validateCompactionCandidate` 校验顺序与错误码、`chooseSafeCut`/retained/`HistoryProjection` 渲染、`est_v1` 估算与预算。
 - `design/25-budget-cost-and-calibration.md`：上下文/计费/价值三账、`cal_v1` 校准、压缩净收益公式、反事实成本实验与审计回答映射。
 - `design/26-verification-matrix-and-host-model.md`：L0-L5 验证矩阵、确定性场景、故障注入点、长程/反事实门槛、协议 golden、进入内核实现前的验收条件与宿主模型实施顺序。
-- 独立对抗审查 `research/33` → 修订 A `design/27` → 复核 `research/35` → 修订 B `design/28`（关闭 P0-N1）→ 复核 `research/37` → 修订 C `design/29` → 复核 `research/39`（**无 P0**；P1-B/C/D/G/H 机械残余）→ Round 6 收口（design/29/22/23/24/25/28 同步，research/40）。规格冻结进入宿主可执行模型实现阶段；剩余 P2 登记不阻塞第一版。
+- 独立对抗审查 `research/33` → 修订 A `design/27` → 复核 `research/35` → 修订 B `design/28`（关闭 P0-N1）→ 复核 `research/37` → 修订 C `design/29` → 复核 `research/39` → Round 6 收口（research/40）。**Round 7 用户叫停开工**：当前规格仍是“待实现前再审视”的候选，不是开工许可；自审见 `research/41-readiness-audit.md`——需先做 Codex 深读与架构收敛，不再用补丁式修订自我认证。
 - `design/13-coherent-v4-architecture.md` 是上一阶段主线候选（v4，自建 Journal 路线），已标注 superseded，正文保留。
 
 ## 目录
@@ -47,6 +47,7 @@
 | `research/38-review-37-disposition.md` | 对 37 的逐条处置表 |
 | `research/39-recheck-37-closure.md` | 对修订 C 的独立复核（无 P0；P1-B/C/D/G/H partial） |
 | `research/40-review-39-disposition.md` | Round 6 对 39 的收口处置表 |
+| `research/41-readiness-audit.md` | **Round 7 自审与停手记录**：为何删除 host model 文件、当前证据缺口、Codex 源码直接核对、架构结构性批评与下一步 |
 | `evidence/lab/` | 宿主验证实验（当前含 Node 内置 SQLite 的真实崩溃/CAS/写锁探针与结果） |
 | `ocla.txt` / `ocla.html`、`cookbook_evidence.md` | 上一阶段保留的参考资料 |
 | `evidence_review.py`、`test_evidence_review.py` | 上一阶段保留的证据复核脚本 |
