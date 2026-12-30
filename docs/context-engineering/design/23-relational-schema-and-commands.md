@@ -55,7 +55,7 @@
   - reducer 可自行生成小型确定性系统 payload（aborted 结果、错误结果、系统占位），使用同步 `sha256Hex` 计算 contentHash。
   - 文本必须为 well-formed UTF-16（lone surrogate → E_SCHEMA）；长度/offset 以 UTF-16 code unit 计；quote 比较基于 JSON.parse 后的 JS 字符串；quoteHash = sha256Hex(utf8(quote))。
 - `PreloadedText`：RecordCompactionOutput 等校验需要读取**所有相关 item/state 文本（inline 从 DB 行、external 从文件）**时，actor 在
-  短只读事务/keyset 分页（≤500 行/页，ResultSet 立即 close）中读取并复制为纯对象，再进入写事务；键集合与资源上限见 `design/27 §3.5`
+  短只读事务/keyset 分页（≤500 行/页，ResultSet 立即 close）中读取并复制为纯对象，再进入写事务；键集合与资源上限见 `design/29 §5`（继承 refs 仅查元数据；新 refs 精确 quote）
   （超限 → BLOCKED_BUDGET）。预加载期间 actor 不交错处理其他命令；effect-gating 命令仍排队优先。缺失 external → E_REF_MISSING（已安装引用的缺失走只读 PROJECTION_UNAVAILABLE）。
 
 ### 1.4 哈希、规范 JSON、ID
@@ -103,6 +103,8 @@ CREATE TABLE conversation_state (
   force_compact INTEGER NOT NULL DEFAULT 0 CHECK (force_compact IN (0,1)),
   compact_blocked INTEGER NOT NULL DEFAULT 0 CHECK (compact_blocked IN (0,1)),
   compact_fail_count INTEGER NOT NULL DEFAULT 0 CHECK (compact_fail_count >= 0),
+  capacity_fail_count INTEGER NOT NULL DEFAULT 0 CHECK (capacity_fail_count >= 0),
+  capacity_blocked INTEGER NOT NULL DEFAULT 0 CHECK (capacity_blocked IN (0,1)),
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','storage_pressure','readonly')),
   state_version INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
@@ -241,6 +243,7 @@ CREATE TABLE compaction_jobs (
   error_class TEXT,
   error_message TEXT,
   fail_count_before INTEGER NOT NULL DEFAULT 0,
+  capacity_fail_before INTEGER NOT NULL DEFAULT 0,
   created_txn TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   finished_at INTEGER
@@ -255,6 +258,10 @@ CREATE TABLE working_states (
   version INTEGER NOT NULL CHECK (version >= 1),
   payload_id TEXT NOT NULL,
   state_hash TEXT NOT NULL,
+  user_quote_tokens INTEGER NOT NULL DEFAULT 0 CHECK (user_quote_tokens >= 0),
+  host_tokens INTEGER NOT NULL DEFAULT 0 CHECK (host_tokens >= 0),
+  model_tokens INTEGER NOT NULL DEFAULT 0 CHECK (model_tokens >= 0),
+  total_tokens INTEGER NOT NULL DEFAULT 0 CHECK (total_tokens >= 0),
   created_txn TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   UNIQUE (branch_id, version)
@@ -351,7 +358,7 @@ CREATE TABLE gc_runs (
   deleted_json TEXT NOT NULL,
   bytes_freed INTEGER NOT NULL CHECK (bytes_freed >= 0),
   skipped_json TEXT,
-  state TEXT NOT NULL DEFAULT 'completed',
+  state TEXT NOT NULL DEFAULT 'in_progress' CHECK (state IN ('in_progress','committed','failed')),
   completed_at INTEGER,
   created_txn TEXT NOT NULL,
   created_at INTEGER NOT NULL
@@ -375,6 +382,8 @@ CREATE INDEX idx_payload_refs_owner ON payload_refs(owner_table, owner_key);
 - `schema_version`（整数文本，与 `PRAGMA user_version` 保持一致）
 - `last_recovery_id`（可选）
 - `compaction_max_attempts`（整数文本；由 PrepareSampling 在 options 中归一化后写入 `[1,5]`，默认 2；FailAttempt/RecordCompactionOutput 使用该值判断是否置 compact_blocked）
+- `capacity_max_attempts`（整数文本；默认 2，范围 [1,5]；容量类失败计数到该值置 capacity_blocked）
+- `recover_attempt_seq`（整数文本；每次 RecoverStore 尝试递增；txnId=`internal:recover:<epoch>:<seq>`）
 
 ### 2.2 `ctx_catalog.db` DDL
 
@@ -499,12 +508,13 @@ SQL：`UPDATE conversation_state SET active_run_id=:runId, run_generation=run_ge
 
 ### 4.4 PrepareSampling
 
-输入 `{options: SamplingOptions}`（options 由 orchestrator 提供；归一化与 defaults 见 `design/27 §3.3/§4.1` 与 design/24/25）。pre：`CS.status='active'`；`HasUnresolvedTurnDelivery == false`（kind='turn' 且 state IN ('prepared','armed','delivery_unknown','cancelled_unknown') 不存在）；`NoOpenWork == false`（无 open batch、无 tool_calls IN ('pending','executing','unknown')）；无 running compaction job。若 `compact_blocked=1` → 返回 `BLOCKED_COMPACTION_FAILED`（不写状态/不写 ledger）。**compaction kind 的 delivery_unknown/cancelled_unknown 不阻塞**。
+输入 `{options: SamplingOptions}`（options 由 orchestrator 提供；归一化与 defaults 按 `design/29 §1-§2`：Turn 分支不做 handoff-fit 校验；只有 needsCompact 建 job 时归一化 compaction options 并可能 E_OPTIONS_COMPACTION）。pre：`CS.status='active'`；`HasUnresolvedTurnDelivery == false`（kind='turn' 且 state IN ('prepared','armed','delivery_unknown','cancelled_unknown') 不存在）；`NoOpenWork == false`（无 open batch、无 tool_calls IN ('pending','executing','unknown')）；无 running compaction job。若 `compact_blocked=1` → 返回 `BLOCKED_COMPACTION_FAILED`；若 `capacity_blocked=1` 且 needsCompact → 返回 `BLOCKED_CAPACITY_RETRY_NEEDED`（均只读返回不写状态/不写 ledger）。**compaction kind 的 unknown 不阻塞**。
 
 设 `B=active branch`，`M=current manifest`（可空），`covered= M? M.covered_through_seq : 0`，`head=B.head_seq`，`pending = inputs where state='accepted' order by accepted_seq`。
 
-**分支 1：需要压缩**（`needsCompact = compact_requested==1 OR (active_run!=null AND (force_compact==1 OR estimateProjectionUpperBound(...) > threshold))`）。**统一用 `>`；空闲且无 compact_requested 时绝不因 estimate 自动启动压缩**（返回 `NO_WORK`）。estimate 使用 `design/27 §3.3` 的保守上界（item 用 `ceil(sizeBytes/2)+8`，Prepare 不读文本）。
-- PrepareSampling 入口把 `options.compactionMaxAttempts` 归一化写入 `meta.compaction_max_attempts`（默认 2，范围 [1,5]；可在同一事务中作为 meta 更新）。
+**分支 1：需要压缩**（`needsCompact = compact_requested==1 OR (active_run!=null AND (force_compact==1 OR estimateProjectionUpperBound(...) > threshold))`）。**统一用 `>`；空闲且无 compact_requested 时绝不因 estimate 自动启动压缩**（返回 `NO_WORK`）。estimate 使用 `design/29 §4` 的字段级上界 `estimateProjectionUpperBound`（Prepare 不读文本）。
+- **仅在本分支**做 compaction options 归一化（design/29 §2.1）并写入 `meta.compaction_max_attempts`/`meta.capacity_max_attempts`；Turn 分支绝不因 handoff-fit E_OPTIONS 被阻断。
+- base 容量检查（design/29 §2.2）：读 base manifest→working_states 行的 `user_quote_tokens/host_tokens/model_tokens/total_tokens`；超 cap/stateAlloc → 只读返回 `BLOCKED_STATE_CAPACITY`（不建 job、不写 ledger、不计次、不置 blocked、保留 flags）。
 - `safeCut = chooseSafeCut(V, B, options)`（design/24 冻结算法；必须 ≥covered+1、≤head、合法边界）。若不存在（safeCut≤covered）：
   - 若 `compact_requested=1 AND active_run IS NULL AND force_compact=0 AND estimate <= threshold`：清 `compact_requested`（写事务+event compaction_noop）并返回 `NO_WORK`；否则返回 `BLOCKED_BUDGET`（保留 flags；只读返回不写 ledger/state_version）。
 - 创建：`jobId`、`attemptId`、`requestId`（均由 txnId 确定性派生）；job 行 `{state:'running', branch_id:B.id, base_manifest_id:M?.id, base_epoch:B.epoch, base_version:B.version, head_seq_at_start:head, covered_from_seq:covered+1, covered_through_seq:safeCut, attempt_id:attemptId, fail_count_before:CS.compact_fail_count, options_json:归一化 limits/budgets/summaryProfile/promptVersion/promptHash/policyVersion, metrics_json:{before 估算...}, prompt_version, prompt_hash, ...}`；attempt 行 `{kind:'compaction', state:'prepared', job_id:jobId, branch_id:B.id, branch_epoch:B.epoch, manifest_id:M?.id, head_seq:head, provider/model/protocol=归一化 summaryProfile, request_meta_json:{safeCut, covered, estimatorVersion, summaryProfile, limits...}}`；`meta.next_manifest_seq` 不变（安装时分配）。`options_json` 固化后 validator 只从 job 读取 limits/budgets，不接受调用方重传不同 options。
@@ -514,7 +524,7 @@ SQL：`UPDATE conversation_state SET active_run_id=:runId, run_generation=run_ge
 **分支 2：不压缩**：
 - 若 `CS.active_run_id IS NULL`：若 `compact_requested=1`（仅当 estimate≤threshold/force=0 才可能到达此分支）→ 清 flag 后 `NO_WORK`；否则 `NO_WORK`（只读返回，不写 ledger）。
 - 确定需要采样：active_run 存在且（`head` 项为 user_message 或 tool_result，或 pending 非空）。若 pending 为空且最后项为 assistant_message 且无 open batch → 没有可回答内容，返回 `NO_WORK`（不状态变化；orchestrator 应结束/重建 run）。
-- 预算：`estimateTokens(projection + pending + system + toolSchemas) ≤ threshold`（分支条件保证）。若不满足（例如 pending 输入巨大仍超阈值但无 safeCut 可压）→ `BLOCKED_BUDGET`。
+- 预算：`estimateProjectionUpperBound(...) ≤ threshold`（分支条件保证；使用 design/29 §4 上界）。若不满足 → `BLOCKED_BUDGET`；小窗口/大 tool schema 的普通 turn 仅受本条件与 Arm 硬门约束，不受 compaction handoff-fit 影响。
 - 物化全部 pending（按 accepted_seq）：对每条：itemId=确定性派生 id(txnId,'item',i)；payload_id=input.payload_id；INSERT items(id,'user_message',payload_id, meta={v:1,inputId,sourceKind: input.kind}, created_txn, now)；在 branch 追加：`seq=B.head_seq+1+i`；INSERT branch_items；UPDATE inputs SET state='materialized', materialized_branch_id=B.id, materialized_item_id=itemId, materialized_seq=seq WHERE id=? AND state='accepted'（assert 1 每条）。
 - 更新 `branch.head_seq = head + pending.length`、`branch.version = B.version + 1`（CAS `WHERE id=? AND version=B.version`；assert 1）。
 - 创建 turn attempt：`{kind:'turn', state:'prepared', branch_id:B.id, run_id:CS.active_run_id, branch_epoch:B.epoch, manifest_id:M?.id, head_seq:newHead, materialized_input_ids_json:[...], provider/model/protocol/options, request_meta_json:{estimatorVersion, modelProfile:{provider,model,protocol,contextWindowTokens,maxOutputTokens,safetyTokens,autoCompactRatio}, estimatedPromptTokens, sectionBreakdown, thresholdTokens, pendingCount}}`。
@@ -644,8 +654,8 @@ pre（**幂等检查最先于 job.state 检查**）：attempt 存在且 kind='co
   - 若 terminal（cancelled_unknown/delivery_unknown/failed_*/rejected/abandoned）→ 写 late_response 审计事件，返回 `LATE_RESPONSE`（不改历史/manifest/job）；
   - 若 job 已终态（failed/cancelled/stale）→ 记录审计事件返回 `JOB_TERMINAL`。
 - 校验 base（与校验/安装同一写事务）：job.branch active 且 `B.epoch==job.base_epoch` 且 `B.head_seq==job.head_seq_at_start` 且 `B.current_manifest_id==job.base_manifest_id`。若不符：事务内 `attempt.state='rejected'`、`response_hash=responseHash`、`response_payload_id=rawPayload`、job.state='stale'、finished、event `compaction_stale`、写 job.metrics；返回 `STALE`（不安装 WorkingState/manifest；raw output payload 保留审计）。
-- 否则运行纯同步校验器 `validateCompactionCandidate(rawText, V, job, preloadedText)`（design/24 + design/27 §3 冻结规则；预加载在事务前完成，见 design/27 §3.5）。校验结果含 `reasons[]`、`workingStateSnapshot`（canonical JSON + stateHash）、`retainedSeqs[]`、`summaryText`、`metrics`。
-- 校验失败（design/28 §2.2）：事务内 INSERT raw payload（审计）；`UPDATE attempts SET state='failed_validation', response_id=?, response_hash=?, response_payload_id=?, error_class=?, error_message=?, finished_at=? WHERE id AND state='armed'`（assert 1）；`UPDATE compaction_jobs SET state='failed', validation_json=?, metrics_json=?, error_class=?, error_message=?, finished_at=? WHERE id AND state='running'`（assert 1）。**若错误集合全为容量类 {E_OVER_BUDGET,E_STATE_CAPACITY,E_TOO_LARGE} → error_class='capacity'，不递增 compact_fail_count、不置 compact_blocked，保留 flags，返回 `CAPACITY_REJECTED`**；否则 error_class='validation'，`CS.compact_fail_count = job.fail_count_before+1`，若 `>= meta.compaction_max_attempts` → `compact_blocked=1`；events `compaction_failed_validation`；返回 `INVALID{reasons}`。
+- 否则运行纯同步校验器 `validateCompactionCandidate(rawText, V, job, preloadedText)`（design/24 + design/28 §1-§5 + design/29 §2-§4 冻结规则；预加载在事务前完成，见 design/29 §5）。校验结果含 `reasons[]`、`workingStateSnapshot`（canonical JSON + stateHash）、`retainedSeqs[]`、`summaryText`、`metrics`、四类 token 计数（写入 working_states 新列）。
+- 校验失败（design/28 §8 + design/29 §2.3）：事务内 INSERT raw payload（审计）；`UPDATE attempts SET state='failed_validation', response_id=?, response_hash=?, response_payload_id=?, error_class=?, error_message=?, finished_at=? WHERE id AND state='armed'`（assert 1）；`UPDATE compaction_jobs SET state='failed', validation_json=?, metrics_json=?, error_class=?, error_message=?, finished_at=? WHERE id AND state='running'`（assert 1）。**若错误集合全为容量类 {E_OVER_BUDGET,E_STATE_CAPACITY,E_TOO_LARGE} → error_class='capacity'、不递增 compact_fail_count/不置 compact_blocked，但 `CS.capacity_fail_count = job.capacity_fail_before + 1`（job 创建时记录），达到 meta.capacity_max_attempts → `CS.capacity_blocked=1`；保留 flags；返回 `CAPACITY_REJECTED`**（orchestrator 不得自动重试）。否则 error_class='validation'，`CS.compact_fail_count = job.fail_count_before+1`，若 `>= meta.compaction_max_attempts` → `compact_blocked=1`；events `compaction_failed_validation`；返回 `INVALID{reasons}`。
 - 校验通过：事务内：
   1. INSERT payloads（working_state snapshot JSON、summary text、raw output optional）；INSERT working_states(id, branch_id=B.id, created_by_job_id=jobId, parent_state_id = base manifest? base manifest.working_state_id : NULL, version = parent version+1 or 1, payload_id, state_hash, created_txn, now)。
   2. manifestId=ids.new('manifest'); manifestSeq=meta.next_manifest_seq; INSERT manifests(id, seq, branch_id=B.id, parent_manifest_id=job.base_manifest_id, covered_through_seq=job.covered_through_seq, working_state_id, summary_payload_id, retained_item_seqs_json, compaction_job_id=jobId, summary_model, summary_provider, quality='faithful', metrics_json, created_txn, now)；meta.next_manifest_seq++。
@@ -708,7 +718,7 @@ pre（**幂等检查最先于 job.state 检查**）：attempt 存在且 kind='co
 1. `StoreRegistry` 用 convId 取/生成 storeName（`ctx_<convId>.db`），从 KeyStore/HUKS 取每会话 key；若 catalog 中该 conv 为 deleting/erased → 拒绝打开（执行擦除续作/拒绝复活）。
 2. `getRdbStore(config{name, securityLevel, encrypt:true, cryptoParam, allowRebuild:false})`。
 3. 读取 `PRAGMA user_version`（或 `store.version`）+ `sqlite_master` 表集合（querySql，读完 close），三态判据（design/27 §5.3）：
-   - 无任何表且 user_version=0：初始化——**逐条 execute** 每个 `CREATE TABLE IF NOT EXISTS`/`CREATE INDEX IF NOT EXISTS`（execute 不支持多语句）；随后（若 DDL-in-tx 真机支持，单事务；否则两阶段逐条提交）seed meta（仅当 meta 为空）+ 初始化 writer_epoch=1 + 根 branch（id 由初始化 txnId 确定性派生，lineage_id=同 id, fork_seq=0, head_seq=0, version=0, epoch=1, state='active', delivered_seq=0）+ conversation_state(id=1, active_branch_id=根, state_version=0, ...) + 写 txn_ledger/event + `execute('PRAGMA user_version = 1')`；commit。**DDL-in-tx 未真机验证（T16）；必须实现两阶段 fallback 与三态检测**。
+   - 无任何表且 user_version=0：初始化——**逐条 execute** 每个 `CREATE TABLE IF NOT EXISTS`/`CREATE INDEX IF NOT EXISTS`（execute 不支持多语句）；随后（若 DDL-in-tx 真机支持，单事务；否则两阶段逐条提交）seed meta（仅当 meta 为空）+ 初始化 `writer_epoch=0`（design/28 §7；打开后 claim 事务递增为 1）+ 根 branch（id 由初始化 txnId 确定性派生，lineage_id=同 id, fork_seq=0, head_seq=0, version=0, epoch=1, state='active', delivered_seq=0）+ conversation_state(id=1, active_branch_id=根, state_version=0, ...) + 写 txn_ledger（txn_id='internal:init:1:<derived>', actor_epoch=0）/event + `execute('PRAGMA user_version = 1')`；commit。**DDL-in-tx 未真机验证（T16）；必须实现两阶段 fallback 与三态检测**。
    - 表全部存在且 user_version∈{0,1}：若 user_version=0 且 seed 完整 → 补写 user_version=1+meta.schema_version；若 seed 为空 → seed；若 user_version=1 且 seed 缺失 → 只读 `SCHEMA_PARTIAL`；若部分表存在/缺失 → 只读 `SCHEMA_PARTIAL`（不 CREATE、不重建、不修复）。
    - user_version>CURRENT 或 meta.schema_version 与 user_version 不一致 → 只读 `SCHEMA_MISMATCH`/只读（以 user_version 为主）；不写。
 4. `quick_check`（可配置频率）；失败→storage_error 只读。
@@ -771,7 +781,7 @@ pre（**幂等检查最先于 job.state 检查**）：attempt 存在且 kind='co
 13. accepted-but-unmaterialized inputs 不被任何 manifest.covered_through 覆盖（它们无 materialized_seq）；每次 turn Prepare 后无 pending accepted 输入（全部 materialized/cancelled）在不变量层验证（除被阻塞未发送时）。
 14. 无未终态 attempt/job/batch 引用不存在的 payload/item/branch；payload 引用计数一致（GC 删除后无悬挂引用）。
 15. txn_ledger.txn_id 唯一；events.txn_id 均存在于 ledger（含 init/claim/recover/审计事务）；每个业务变更命令恰有一行 ledger；幂等/只读/冲突不写业务 ledger（冲突审计可另写）。
-16. state_version 单调只增；actor_epoch 与 meta.writer_epoch 一致。
+16. state_version 单调只增；所有 ledger 行 `actor_epoch <= meta.writer_epoch`（历史行保留旧 epoch；init=0/claim=新/recover/业务=当前）；当前命令信封 actorEpoch == meta.writer_epoch。
 17. GC：每次 payload/blob 删除存在对应 gc_runs 记录；blob_files pending_delete 仅由 MarkBlobDeleted 转 deleted；无 referenced 文件缺失（若缺→证据 missing/只读，不删引用）。
 
 ---

@@ -3,6 +3,7 @@
 时间：2026-12-31 UTC（Round 4）
 性质：**规范性修订**。覆盖 `design/22-27` 中与本文冲突的文字；与 `design/27` 同为唯一规范，冲突时以本文为准。对应 `research/35-recheck-33-closure.md`。
 状态：实现前规格；复核由 `research/36-recheck-35-closure.md` 跟踪。
+**修订 C 覆盖声明**：`design/29-v5-spec-amendments-c.md` 覆盖本文 §2（预算 v3：handoff 自动夹取、去 inputReserve、userQuoteCap/hostCap/modelCap 0.40/0.15/0.45、working_states 四列容量、capacity 独立计数/停机）、§3（quoteDisplayChars=60、perAtom=264、maxAtoms=10、maxHost=5）、§4（字段修正 workingStates.payload_id / retained_item_seqs 解析）、§7（recover txnId 唯一、ledger 不变量）、§9（仅被恢复改写的对象 INVALIDATED；RecordCompactionOutput 终态返回原结果）。冲突处以 design/29 为准。
 
 ---
 

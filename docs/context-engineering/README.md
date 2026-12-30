@@ -15,7 +15,7 @@
 - `design/24-working-state-compaction-projection.md`：WorkingState 规范、模型输出契约、`validateCompactionCandidate` 校验顺序与错误码、`chooseSafeCut`/retained/`HistoryProjection` 渲染、`est_v1` 估算与预算。
 - `design/25-budget-cost-and-calibration.md`：上下文/计费/价值三账、`cal_v1` 校准、压缩净收益公式、反事实成本实验与审计回答映射。
 - `design/26-verification-matrix-and-host-model.md`：L0-L5 验证矩阵、确定性场景、故障注入点、长程/反事实门槛、协议 golden、进入内核实现前的验收条件与宿主模型实施顺序。
-- 独立对抗审查 `research/33-adversarial-v5-schema-review.md` 已回稿（5 P0 + 36 P1）；处置表见 `research/34-review-33-disposition.md`，规范性修订 A 见 `design/27-v5-spec-amendments-a.md`。复核 `research/35-recheck-33-closure.md` 发现新 P0-N1（继承 user_quote 回显）及若干残余 P1；规范性修订 B 见 `design/28-v5-spec-amendments-b.md`（已同步回写 design/22-25）。待 `v5-spec-attack` 复核修订 B；通过后进入宿主可执行模型，仍不改 ArkTS 内核。
+- 独立对抗审查 `research/33` → 修订 A `design/27` → 复核 `research/35` → 修订 B `design/28`（关闭 P0-N1）→ 复核 `research/37`（**无新 P0**）→ 修订 C `design/29`（关闭 P1-A..H 与漂移）。处置表 `research/34`、`research/36`、`research/38`。待 `v5-spec-attack` 复核修订 C；核心状态机/effects/恢复可在宿主模型先行，validator/prompt/预算/容量检查按 design/29 实现。
 - `design/13-coherent-v4-architecture.md` 是上一阶段主线候选（v4，自建 Journal 路线），已标注 superseded，正文保留。
 
 ## 目录
@@ -39,9 +39,12 @@
 | `design/26-verification-matrix-and-host-model.md` | v5 系统级验证矩阵与验收门槛 |
 | `design/27-v5-spec-amendments-a.md` | **规范性修订 A**：关闭 research/33 的 P0/P1（冲突时以此为准） |
 | `design/28-v5-spec-amendments-b.md` | **规范性修订 B（最高优先）**：关闭 research/35 的 P0-N1/P1-N1..N5/P1-15 等 |
+| `design/29-v5-spec-amendments-c.md` | **规范性修订 C（最高优先）**：关闭 research/37 的 P1-A..H（Turn/Compaction options 分离、预算 v3、容量停机、estimate 公式、CommitUnknown 作废、漂移清理） |
 | `research/33-adversarial-v5-schema-review.md` | v5 规格对抗审查（P0×5、P1×36、P2×35 及 14 条测试向量） |
 | `research/34-review-33-disposition.md` | 对 33 的逐条处置表 |
 | `research/35-recheck-33-closure.md` | 对 34 处置的独立复核（1 新 P0 + 6 残余 P1） |
+| `research/37-recheck-35-closure.md` | 对修订 B 的独立复核（无新 P0；P1-A..H） |
+| `research/38-review-37-disposition.md` | 对 37 的逐条处置表 |
 | `evidence/lab/` | 宿主验证实验（当前含 Node 内置 SQLite 的真实崩溃/CAS/写锁探针与结果） |
 | `ocla.txt` / `ocla.html`、`cookbook_evidence.md` | 上一阶段保留的参考资料 |
 | `evidence_review.py`、`test_evidence_review.py` | 上一阶段保留的证据复核脚本 |

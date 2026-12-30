@@ -18,7 +18,7 @@
 
 ## 1. 上下文账（Context Ledger）
 
-每次 turn/compaction attempt 的 `attempts.request_meta_json` 记录：
+每次 turn/compaction attempt 的 `attempts.request_meta_json` 记录（含 `payloadRefs: [{payloadId, kind}]` 结构化引用字段，design/28 §6）：
 
 ```json
 {
@@ -41,7 +41,7 @@
 
 - 分段估算来自 `design/24` 的 `estimateProjection` + 系统提示/工具 schema 估算（orchestrator 传入 `systemPromptTokens/toolSchemaTokens`；其估算同样用 `est_v1` 或外部给定并记录）。
 - `pendingInputs` 计入本次请求预算；不存在“未计入就发送”。
-- 发送前预算门：`estimatedPromptTokens + maxOutputTokens + safetyTokens <= contextWindowTokens`（硬门，不满足则不发送/先压缩/阻塞）；以及自动压缩阈值 `estimatedPromptTokens >= thresholdTokens` 触发压缩（见 design/24）。
+- 发送前预算门：`estimatedPromptTokens + maxOutputTokens + safetyTokens <= contextWindowTokens`（硬门，不满足则不发送/先压缩/阻塞）；自动压缩阈值统一 `estimateProjectionUpperBound > thresholdTokens` 触发（见 design/24/29；`>` 单一口径）。
 - `estimatedPromptTokens` 不含 `maxOutputTokens`；`estimatedCompletionTokens` 预算上限为 `maxOutputTokens`，实际由 provider usage 记录。
 - Provider 报告 usage 写入 attempts：`usage_prompt, usage_completion, usage_cached, usage_reasoning`（列名见 design/23）；缓存写入 tokens 若 provider 有则放 request_meta_json.usageExtra 或后续 schema 扩展（v1 不强制）。
 - 上下文中每类内容占多少：breakdown + manifest metrics（前后）回答；压缩节省 = `before.projectedPromptTokens - after.projectedPromptTokens` 仅在相同 estimator/model profile 下比较，记 `savedEstimatedTokens`，不写“真实省了 X 元”。
@@ -65,7 +65,7 @@ estimateTokens(text):
 - `isCJKOrFullwidth`: Unicode blocks CJK Unified Ideographs (4E00–9FFF, 3400–4DBF, extensions), Hiragana/Katakana (3040–30FF), Hangul syllables (AC00–D7AF), fullwidth forms (FF00–FFEF), CJK punctuation (3000–303F). 具体区间表版本化在 `est_v1.ts` 中并测试。
 - 序列化/结构 overhead：渲染消息每条 +4；JSON 结构（packet 标签、字段）按实际渲染文本估算；不使用启发式“角色 token”。
 - 估算单位：整数 tokens；所有预算比较用向上取整的保守值；`chars` 仅作辅助统计，不用于决策。
-- 文本外部 payload：Prepare 同步路径用 `estimateExternalPayloadTokens(meta)=ceil(sizeBytes/2)+8`（保守），实际发送时若读取文本（base64/图片另计）由 orchestrator 在 Arm 前重新估算并记录 `actualBodyBytes`；**若实际估算 > contextWindow 硬门，Arm 前必须阻断并触发 force_compact/错误，不得发送**。设计：orchestrator 在构造 FinalEmission 后调用 `kernel.checkBudgetForEmission`? 为保持 reducer 同步，ArmAttempt 命令携带 `actualEstimatedPromptTokens` 与 `actualBodyBytes`，SendArmed reducer 校验 `actual + maxOutput + safety <= contextWindow` 且 `actual <= projectionEstimateUpperBound`? 至少校验硬门；若超出 → 拒绝 `ARM_BUDGET_EXCEEDED`（attempt 保持 prepared，可重新 Prepare/压缩）。**将此规则补入 design/23 的 SendArmed 前置与命令参数：`actualEstimatedPromptTokens`、`actualBodyBytes`。**
+- 文本外部 payload：Prepare 同步路径统一使用 `U(sizeBytes)=ceil(sizeBytes/2)+8` 上界（design/29 §4）；实际发送时 orchestrator 读取实际文本并重新估算（base64/图片另计），在 Arm 前记录 `actualEstimatedPromptTokens/actualBodyBytes`；SendArmed reducer 校验硬门 `actual + maxOutput + safety <= contextWindow`，超出 → 拒绝 `ARM_BUDGET_EXCEEDED`（attempt 保持 prepared，orchestrator 调 FailAttempt(pre_send) 或重新 Prepare/压缩，不发送）。
 - 复杂性：对长文本 O(n) 遍历，按需分块；Node/ArkTS 同源测试向量（ASCII/CJK/emoji/组合字符/超长）。
 
 ### 2.2 校准锚点（`cal_v1`）

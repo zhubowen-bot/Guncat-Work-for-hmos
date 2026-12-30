@@ -217,7 +217,7 @@ submit(command) -> per-conversation actor queue
 1. 若 `compact_blocked=1` → 返回 `BLOCKED_COMPACTION_FAILED`。
 2. 计算当前投影 + 待处理输入 + 系统/工具 schema 估算的 prompt token 与预算阈值（threshold = (window - maxOutput - safety) × autoCompactRatio）。**需要压缩的条件**：`compact_requested=1`，或 `active_run 非空 AND (force_compact=1 OR estimate > threshold)`。空闲且无 compact_requested 时不会仅因 estimate 自动启动压缩（返回 NO_WORK）。
    - 若存在可压缩的新前缀（`chooseSafeCut` 成功）→ 创建 compaction job + summary attempt（`prepared`），返回 `COMPACTION_REQUIRED(jobId, attemptId, SummaryPromptSpec)`；本命令不物化输入、不建 turn attempt。
-   - 若无新前缀可压/摘要输入预算不足且 estimate 仍超阈值或 force_compact → 返回 `BLOCKED_BUDGET`，不发送；不得回退到固定字数硬切。手动压缩在无新内容且不超预算时清除 `compact_requested` 并返回 `NO_WORK`。
+   - 若无新前缀可压/摘要输入预算不足且 estimate 仍超阈值或 force_compact → 返回 `BLOCKED_BUDGET`，不发送；不得回退到固定字数硬切。手动压缩仅在 `active_run IS NULL` 且无新内容且不超预算时清除 `compact_requested` 并返回 `NO_WORK`（design/29 §1/§2）。
 3. 若无 active_run 且无 pending 输入且无 compact_requested → `NO_WORK`。
 4. 若无 active_run → 清除（已满足的）`compact_requested` 后 `NO_WORK`。
 5. 否则：把全部 pending accepted 输入物化并追加进分支；创建 turn attempt `prepared`（记录 branch/epoch/manifest/head_seq = 物化后的 head、runId、modelProfile、投影/预算 breakdown、materialized input ids），返回 `REQUEST_PLAN(attemptId, projectionRef, options)`。
@@ -350,7 +350,7 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
   - 校验失败：同上失败计数，记录具体 schema/引用/继承错误；不得部分安装。
   - 用户 `RetryCompaction` 清 compact_blocked/fail_count；orchestrator 重新 BeginRun/Prepare。
   - 确定性降级（degraded manifest）不是默认路径：若实现，必须 `quality='degraded'`、明示保留/丢弃清单与原因、不得声称完整交接；首版可以只阻塞 + 明确错误。
-- 取消：`CancelCompaction` 将 prepared summary attempt→cancelled_pre_send、armed→cancelled_unknown（kind=compaction，不阻塞常规采样？需记录；见 §8.4），job→cancelled，清请求标志；旧状态不变。
+- 取消：`CancelCompaction` 将 prepared summary attempt→cancelled_pre_send、armed→cancelled_unknown（kind=compaction，**不阻塞常规采样**；仅审计债务；job→cancelled + metrics（design/28 §8），清请求标志；旧状态不变。
 
 ### 8.3 安装后的投影与保留
 
@@ -465,7 +465,7 @@ delivery_unknown/cancelled_unknown --ResolveDeliveryUnknown--> abandoned (+ reso
 
 ### 12.3 工具输出与 payload 边界
 
-- 工具结果入库前确定性裁剪：超过 `toolInlineTokenBudget`（默认 8k tokens，可配置）时保存 head/tail + 明确截断标记 + 完整内容引用（payload 或外部 spill），模型可见历史项只有有界摘要；完整内容仍可被审计/工具检索。
+- 工具结果入库前确定性裁剪：`toolInlineTokenBudget = min(8000, floor(0.15*effectiveWindow))`（options 可降低）；超过预算时保存 head/tail（各半、扣除截断标记估算）+ 明确截断标记 + 完整内容引用（full 一律 external spill），模型可见历史项只有有界摘要；完整内容仍可被审计/工具检索。
 - 任何 payload 文本/二进制单行保守阈值 ≤256KiB（UTF-8 字节；远低于官方 2MB 建议上限；SDK 另明示单字符串字段 8MB 截断/超 2MB 记录读失败）；超限写会话 spill 目录的不可变文件（写前 flush/fsync 若 API 可用），DB 只存相对路径、大小、hash、预览；spill 文件缺失 → 证据 unavailable，不伪装存在。
 - 外部 spill 文件在 DB 提交前写入；提交失败的文件由 GC 清理。DB 引用的文件不做自动覆盖；内容地址/唯一命名。
 - 所有裁剪/丢弃必须写事件/审计（原因、前后大小、引用）。
