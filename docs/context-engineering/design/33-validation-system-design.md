@@ -2,7 +2,7 @@
 
 时间：2026-12-31 UTC（Round 24）
 性质：验证工程设计文档；**不创建任何代码/测试目录、不构建、不运行**。用户此前的叫停仍有效：只有用户明确许可后才可建立验证工程（不是生产内核）。
-目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.13）与 `research/59-v7-evidence-matrix.md`。
+目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.14）与 `research/59-v7-evidence-matrix.md`。
 核心原则：**测试的目的不是证明正常路径能跑，而是主动寻找使架构失效的反例；每个不变量至少有一个“违反它时应被检测/拒绝”的负向用例；故障注入应覆盖每个持久化断点；确定性可复现；验证器/Oracle 不得与实现共享同一套可信假设。**
 
 ---
@@ -234,6 +234,15 @@ ScriptedTurn {
 - fork 三列：继承复制 summary_format/sections/raw payload id 并写 payload_refs（T2 checkpoint）；raw 派生三列 NULL；stateDigest v5 确定。
 - Cleanup 闭包：checkpoint summary_raw_payload_id、失败 attempt response_payload_id、S_new payload 的 payload_refs 保护后 Cleanup/ResumeGc 不 MISSING；ReadAuditCompaction 可读 raw/sections/validation errors。
 - 错误码枚举：summary_contract_invalid:<firstCode> 进入 Record error_code；STALE 优先于契约 invalid；firstCode 顺序按 §3.6.2；重放同 response_hash 不重复 usage。
+
+
+## 9h. v7.14 摘要契约第二轮回归（来自 red-team 72）
+- 近空绕过：goal/next_steps 写 `- none observed.`/`[unverified]`/`.`/`-`/`ok` 均必须 invalid；task complete 时 decisions/findings/artifacts 仅 `[unverified]`/`-` 必须 invalid；合法无 findings 的 `- none observed` 不得被 step6 marker 规则误拒（none 行豁免 marker 检查）；non-canonical none（带句点）→placeholder_not_allowed；canonical none 与其他内容混用 invalid。
+- 单一输出变量：`summaryMaxOutputTokens(plan)=min(profile ??8192, floor(0.15*window), 8192)`；profile 131072/1M→8192；profile 200→BLOCKED_SUMMARY_WINDOW；32k/8192→4800；checkpoint/Arm/Record/§4.8 全部同值；动态 `minSummaryOutputTokens=512+requiredPinnedRefTokens`，32 pinned 长 id 场景按计算下限阻断或要求更大输出。
+- hint 闭合：hint 来源仅同 base_checkpoint/generation/head 的最新 failed_validation summary_contract_invalid attempt；有 hint 先算 `summaryPromptEstimate`（含 hint+alias）与 maxOutput；放不下则确定性省略 hint 重算，再放不下→BLOCKED_SUMMARY_WINDOW；plan_json/planHash/request_digest 覆盖 hint/alias 差异；同一输入只有一种选择。
+- factAliasMap：supersede f1→f2、fork 多跳 f1→f2→f3、fork 后再 supersede 等场景 prompt 给出 old→active 映射；模型写 active id 通过、写旧 id 拒绝、alias null 必须省略/`[unverified]`；`fact_events('superseded', fact_id=new, related_fact_id=old)` 方向正确。
+- facts 冻结/驱逐：compaction prepared/armed 时任何 fact 创建/修改（含 host verified facts）都 BLOCKED；Record 前 active fact ids 集须等于 plan.memoryFactIds（变则 STALE）；安装预检禁止驱逐 summaryText 引用的 citedFactIds；驱逐其他 facts 后仍超→failed_validation(summary_fact_evicted/capacity) 不安装。
+- 错误码/顺序：`too_long`（输出 est > plan.summaryMaxOutputTokens）在 validator 之前，不归 summary_contract_invalid；validator 只返回结构/引用/字节 `too_large`；STALE 先于 complete/contract；raw payload payload_refs 生命周期/Cleanup 删除 checkpoint refs 但保留 attempt refs/items refs；ReadAuditCompaction 可读失败完整 reasons/summary 字段。
 
 
 ---
