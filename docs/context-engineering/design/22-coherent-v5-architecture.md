@@ -4,6 +4,7 @@
 状态：架构候选稿（Round 1-2 起草中）。取代 `design/13-coherent-v4-architecture.md` 的存储/事务/保留章节；保留并简化其逻辑协议。不授权直接编码应用内核。
 依据：`design/21-storage-route-decision.md`、`research/29`、`research/31`、`research/30`、`research/32`（子代理回稿后校订）、宿主 SQLite 探针 `evidence/lab/rdb_host_crash_probe.result.txt`。
 **规范性修订**：`design/27-v5-spec-amendments-a.md` 关闭 `research/33` 的 P0/P1；与本文冲突处（effects 幂等、CommitUnknown 先恢复、WorkingState 生命周期/预算、PrepareSampling 条件、archived branch、availability v1、compaction 状态名、输出契约）以 design/27 为准。
+**规范性修订 B（最高优先）**：`design/28-v5-spec-amendments-b.md` 关闭 `research/35` 残余（authority 回显、预算子配额、estimateProjectionUpperBound、预加载、payloadRefs、内部 txn epoch、job metrics、CommitUnknown 作废结果）；冲突处以 design/28 为准。
 
 ---
 

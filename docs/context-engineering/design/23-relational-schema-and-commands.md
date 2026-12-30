@@ -5,6 +5,7 @@
 依据：`design/21`、`design/22`、`research/29-32`。
 配套：`design/24`（WorkingState 输出契约、压缩 prompt、预算/投影算法）待写；本文件不重述逻辑目标。
 **规范性修订**：`design/27-v5-spec-amendments-a.md` 关闭 `research/33` 的 P0/P1；本文件与 design/27 冲突处，以 design/27 为准（命令信封 actorEpoch/幂等与 effects=[]、确定性 ID、CommitUnknown 先恢复、PrepareSampling 归一化、compaction_jobs/attempts 新列、payload_refs、UTF-16、archived branch 受控追加等）。
+**规范性修订 B（最高优先）**：`design/28-v5-spec-amendments-b.md` 关闭 `research/35` 残余（模型 authority 回显、原子子配额/容量、estimateProjectionUpperBound、预加载与继承 refs、payloadRefs 视图、内部 txn epoch、job 全终态 metrics、recovered_prepared 不计次、CommitUnknown 作废结果）；冲突处以 design/28 为准。
 
 ---
 
@@ -476,7 +477,7 @@ CREATE TABLE conversation_tombstones (
 
 ### 4.1 AcceptInput
 
-输入：`{clientMessageId, kind, payload: PreparedPayload, inputId?}`；pre：`CS.status='active'`；`clientMessageId` 不存在（若存在：payload hash 相同 → 幂等返回原 inputId；不同 → `CLIENT_MESSAGE_CONFLICT`）。
+输入：`{clientMessageId, kind, payload: PreparedPayload}`（**不接受调用方 inputId**；inputId 由 txnId 确定性派生）；pre：业务幂等最先：`clientMessageId` 已存在则 payload hash 相同 → replayed 返回原 inputId（effects=[]），不同 → CLIENT_MESSAGE_CONFLICT（独立审计事务）；否则 `CS.status='active'`。
 SQL：
 1. INSERT payloads (id, kind, storage, text_body/blob_body/external_path, content_hash, size_bytes, preview, created_txn, created_at)。若 external：INSERT blob_files(path, payload_id, 'referenced', ...)。
 2. seq = meta.next_input_seq；INSERT inputs(id, client_message_id, kind, payload_id, state='accepted', accepted_seq=seq, created_txn, created_at)。
@@ -555,15 +556,15 @@ pre（按 `design/27 §4.2`）：幂等键 `(attemptId, failureClass, errorClass
 新状态：`pre_send→failed_pre_send`；`response→failed_response`；`unknown→delivery_unknown`。
 SQL（同事务）：
 1. UPDATE attempts SET state=新状态, error_class=?, error_code=?, error_message=?, usage/cost/duration, finished_at=? WHERE id=? AND state=:oldState（pre_send: oldState IN ('prepared','armed')；response/unknown: oldState='armed'；assert 1）。
-2. 若 `kind='turn'`：UPDATE conversation_state SET active_run_id=NULL, force_compact=(force_compact OR contextOverflow) WHERE id=1 AND active_run_id=attempt.run_id（assert 1；若 contextOverflow 为真）。若 compaction：UPDATE compaction_jobs SET state='failed', error_class=?, error_message=?, finished_at=? WHERE id=job AND state='running'（assert 1）；`CS.compact_fail_count = job.fail_count_before + 1`；若 `>= meta.compaction_max_attempts` → `CS.compact_blocked=1`；否则保留 compact_requested/force_compact 供下次 Prepare 重试。**compaction 失败不改变 active_run_id**（若该 job 是 run 内自动压缩，run 仍 active；阻塞/重试由下一次 Prepare/BeginRun 语义处理）。
+2. 若 `kind='turn'`：UPDATE conversation_state SET active_run_id=NULL, force_compact=(force_compact OR contextOverflow) WHERE id=1 AND active_run_id=attempt.run_id（assert 1；若 contextOverflow 为真）。若 compaction：UPDATE compaction_jobs SET state='failed', error_class=?, error_message=?, metrics_json=?, finished_at=? WHERE id=job AND state='running'（assert 1；metrics 按 design/28 §8 含 before/install=false/reason/retryCount）；**计次规则按 design/28 §8**：prepared 的 pre_send（未发送）→不递增 compact_fail_count；armed 的传输失败/response/unknown → `CS.compact_fail_count = job.fail_count_before + 1`，达到 meta.compaction_max_attempts → `CS.compact_blocked=1`；保留 compact_requested/force_compact 供下次 Prepare 重试。**compaction 失败不改变 active_run_id**。
 3. 失败不推进 delivered_seq、不追加历史、不改 pending 输入。
 events `attempt_failed`（kind, state, error）。
 effects：UI 错误/状态；若 contextOverflow → orchestrator 可重启新 run→Prepare；若 unknown → 阻塞，UI 显示裁决入口。
 
 ### 4.8 ResolveDeliveryUnknown
 
-输入 `{attemptId, action:'abandon'|'retry_consent', note?, userId?}`；pre：`state IN ('delivery_unknown','cancelled_unknown')`（否则 `NOT_UNKNOWN`）；kind 任意（turn 或 compaction；compaction unknown 也需显式裁决清理审计）。
-SQL：`UPDATE attempts SET state='abandoned', resolution=?, error_message=COALESCE(error_message,'')||? , finished_at=? WHERE id=? AND state IN ('delivery_unknown','cancelled_unknown')`（assert 1；note 仅审计放 event，不拼接正文到错误字段，避免注入/超长——改用 event payload）。events `delivery_unknown_resolved`。不修改历史/delivered_seq；不自动创建新 attempt；不创建新 unknown。
+输入 `{attemptId, action:'abandon'|'retry_consent', note?, userId?}`；pre（幂等最先，design/27 §1.3）：attempt 已 `state='abandoned'` 且 `resolution==action` → `replayed:true,effects:[]` 返回；已 abandoned 但不同 resolution → 独立审计事务 + `ALREADY_RESOLVED`（不覆盖）；否则须 `state IN ('delivery_unknown','cancelled_unknown')`（否则 `NOT_UNKNOWN`）；kind 任意（turn 或 compaction；compaction unknown 也需显式裁决清理审计）。
+SQL：`UPDATE attempts SET state='abandoned', resolution=?, finished_at=? WHERE id=? AND state IN ('delivery_unknown','cancelled_unknown')`（assert 1；note 仅写 event payload，不拼接到 error_message）。events `delivery_unknown_resolved`。不修改历史/delivered_seq；不自动创建新 attempt；不创建新 unknown。
 effects：若 `retry_consent` → orchestrator 可 BeginRun + PrepareSampling（新 attempt）；`abandon` → UI 允许继续。
 
 ### 4.9 CancelRun
@@ -572,7 +573,7 @@ effects：若 `retry_consent` → orchestrator 可 BeginRun + PrepareSampling（
 SQL（同事务，按顺序）：
 1. turn attempts：prepared→cancelled_pre_send（finished_at）；armed→cancelled_unknown（error_class='cancelled'）；`UPDATE ... WHERE id=? AND state=...`（assert 1）。（若 attempt 属于旧 run? active run 只一个；处理所有 prepared/armed turn attempts 保险。）
 2. 所有 `tool_batches.state='open'`：对其 calls：pending→aborted(reason='user_cancelled'，result_status='aborted_user_cancelled'，result payload 确定性创建，finished)；executing 且 intent='read_only'→aborted(reason='readonly_interrupted'，status='aborted_readonly_interrupted')；executing 其他→unknown(resolved_by=null，finished)；completed 保持。然后若 batch 无 pending/executing/unknown（全 completed/aborted）→ 封口（§4.12 的 seal 逻辑）。
-3. 任何 running compaction job（如有）：job→cancelled，finished；其 attempt：prepared→cancelled_pre_send；armed→cancelled_unknown（kind=compaction，不阻塞常规采样）；**清 compact_requested+force_compact；不碰 compact_blocked/fail_count**。
+3. 任何 running compaction job（如有）：job→cancelled，metrics_json（design/28 §8：before/installed=false/reason='cancelled'），finished；其 attempt：prepared→cancelled_pre_send；armed→cancelled_unknown（kind=compaction，不阻塞常规采样）；**清 compact_requested+force_compact；不碰 compact_blocked/fail_count**。
 4. `UPDATE conversation_state SET active_run_id=NULL, compact_requested=0, force_compact=0 WHERE id=1 AND state_version=:prev`（assert 1；不强制 active_run_id=:runId，因为 prepared attempt 场景/规范化由前置断言保证；若 runId 非空则必须与 active_run_id 匹配）。
 events `run_cancelled` + 明细；返回 cancel 摘要（unknown attempts/calls 列表）。
 后置：无 prepared/armed turn attempt；unknown 仍阻塞；aborted 结果确定性；若 open batch 全 terminal 已封口。
@@ -644,7 +645,7 @@ pre（**幂等检查最先于 job.state 检查**）：attempt 存在且 kind='co
   - 若 job 已终态（failed/cancelled/stale）→ 记录审计事件返回 `JOB_TERMINAL`。
 - 校验 base（与校验/安装同一写事务）：job.branch active 且 `B.epoch==job.base_epoch` 且 `B.head_seq==job.head_seq_at_start` 且 `B.current_manifest_id==job.base_manifest_id`。若不符：事务内 `attempt.state='rejected'`、`response_hash=responseHash`、`response_payload_id=rawPayload`、job.state='stale'、finished、event `compaction_stale`、写 job.metrics；返回 `STALE`（不安装 WorkingState/manifest；raw output payload 保留审计）。
 - 否则运行纯同步校验器 `validateCompactionCandidate(rawText, V, job, preloadedText)`（design/24 + design/27 §3 冻结规则；预加载在事务前完成，见 design/27 §3.5）。校验结果含 `reasons[]`、`workingStateSnapshot`（canonical JSON + stateHash）、`retainedSeqs[]`、`summaryText`、`metrics`。
-- 校验失败：事务内 INSERT raw payload（审计）；`UPDATE attempts SET state='failed_validation', response_id=?, response_hash=?, response_payload_id=?, error_class='validation', error_message=?, finished_at=? WHERE id AND state='armed'`（assert 1）；`UPDATE compaction_jobs SET state='failed', validation_json=?, metrics_json=?, error_class='validation', error_message=?, finished_at=? WHERE id AND state='running'`（assert 1）；`CS.compact_fail_count = job.fail_count_before+1`；若 `>= meta.compaction_max_attempts` → `compact_blocked=1`；events `compaction_failed_validation`；返回 `INVALID{reasons}`。
+- 校验失败（design/28 §2.2）：事务内 INSERT raw payload（审计）；`UPDATE attempts SET state='failed_validation', response_id=?, response_hash=?, response_payload_id=?, error_class=?, error_message=?, finished_at=? WHERE id AND state='armed'`（assert 1）；`UPDATE compaction_jobs SET state='failed', validation_json=?, metrics_json=?, error_class=?, error_message=?, finished_at=? WHERE id AND state='running'`（assert 1）。**若错误集合全为容量类 {E_OVER_BUDGET,E_STATE_CAPACITY,E_TOO_LARGE} → error_class='capacity'，不递增 compact_fail_count、不置 compact_blocked，保留 flags，返回 `CAPACITY_REJECTED`**；否则 error_class='validation'，`CS.compact_fail_count = job.fail_count_before+1`，若 `>= meta.compaction_max_attempts` → `compact_blocked=1`；events `compaction_failed_validation`；返回 `INVALID{reasons}`。
 - 校验通过：事务内：
   1. INSERT payloads（working_state snapshot JSON、summary text、raw output optional）；INSERT working_states(id, branch_id=B.id, created_by_job_id=jobId, parent_state_id = base manifest? base manifest.working_state_id : NULL, version = parent version+1 or 1, payload_id, state_hash, created_txn, now)。
   2. manifestId=ids.new('manifest'); manifestSeq=meta.next_manifest_seq; INSERT manifests(id, seq, branch_id=B.id, parent_manifest_id=job.base_manifest_id, covered_through_seq=job.covered_through_seq, working_state_id, summary_payload_id, retained_item_seqs_json, compaction_job_id=jobId, summary_model, summary_provider, quality='faithful', metrics_json, created_txn, now)；meta.next_manifest_seq++。
@@ -659,7 +660,7 @@ pre（**幂等检查最先于 job.state 检查**）：attempt 存在且 kind='co
 
 ### 4.14 CancelCompaction
 
-输入 `{jobId}`；pre job running；attempt prepared→cancelled_pre_send；armed→cancelled_unknown；job→cancelled；finished；`CS.compact_requested=0, force_compact=0`（clear; fail_count 不变）；events。
+输入 `{jobId}`；pre job running；attempt prepared→cancelled_pre_send；armed→cancelled_unknown；job→cancelled + metrics_json（design/28 §8）；finished；`CS.compact_requested=0, force_compact=0`（clear; fail_count 不变）；events。
 
 ### 4.15 GC / 回收（RunGc）
 
@@ -680,10 +681,10 @@ pre（**幂等检查最先于 job.state 检查**）：attempt 存在且 kind='co
 1. `UPDATE attempts SET state='failed_pre_send', error_class='recovered_prepared', finished_at=? WHERE kind='turn' AND state='prepared'`（rowcount 记审计）；
    `UPDATE attempts SET state='delivery_unknown', error_class='recovered_armed', finished_at=? WHERE kind='turn' AND state='armed'`；
    compaction prepared → cancelled_pre_send；compaction armed → delivery_unknown（error_class='recovered_summary_unknown'；job 随后 failed；**不阻塞 turn Prepare/BeginRun**）。
-2. jobs running→failed（error_class='recovered'，finished_at），其 attempt 状态按上步（若已处理则已不是 running? attempt id）。若 job running 但 attempt 已终态 → job failed 对应。
+2. jobs running→failed（finished_at；若来自 compaction prepared → error_class='recovered_prepared'，**不递增 compact_fail_count、不置 compact_blocked**，保留 compact_requested/force_compact；若 armed → error_class='recovered_summary_unknown'，按传输失败计次并可能 blocked；若 attempt 已终态则 error_class='recovered'）；**所有 job 终态写 metrics_json（design/28 §8；含 before/retryCount/installed=false/reason）**。若 job running 但 attempt 已终态 → job failed 对应。
 3. tool calls：`pending→aborted`（result_status='aborted_not_started'，创建确定性 aborted payload，finished）；`executing AND intent='read_only'→aborted`（'aborted_readonly_interrupted'）；`executing AND intent!='read_only'→unknown`（finished，finished_txn）。
 4. 对每个 open batch：若所有 calls terminal（completed/aborted，无 pending/executing/unknown）→ 封口子程序（按 ordinal 追加）；若有 unknown → 保留 open（阻塞）。
-5. `UPDATE conversation_state SET active_run_id=NULL WHERE id=1`（保持 compact_requested/force_compact；job failure 步骤统一更新 `CS.compact_fail_count=job.fail_count_before+1`，达到 meta.compaction_max_attempts → `compact_blocked=1`）。
+5. `UPDATE conversation_state SET active_run_id=NULL WHERE id=1`（保持 compact_requested/force_compact；仅 armed-summary-unknown 的 job 在失败步骤递增 `CS.compact_fail_count=job.fail_count_before+1`，达到 meta.compaction_max_attempts → `compact_blocked=1`；recovered_prepared 不递增）。
 6. 汇总 actions（哪些 attempt/call/job 改变，schema 见 design/27 §5.5）写 recovery_runs（id, started_txn, actions_json≤16KiB, pre_digest, post_digest, actor_epoch, finished_at, created_at）+ events；actions 为空时不写 recovery_runs 行（幂等二次启动无新行）。
 7. `meta.writer_epoch` 已由 actor 在打开时递增并记录（单独事务或同一恢复事务；保证先递增后 sweep）。
 8. 第二次启动 sweep 无动作时不写任何行。
@@ -741,6 +742,7 @@ pre（**幂等检查最先于 job.state 检查**）：attempt 存在且 kind='co
   toolBatches: Map<id,ToolBatch>,
   toolCalls: Map<batchId, Map<callId,ToolCall>>,
   blobFiles: Map<path,BlobFile>,
+  payloadRefs: Map<payloadId, Array<{ownerTable:string, ownerKey:string, kind:string}>>,  // design/28 §6：GC 闭包与引用校验来源
   lastCommitSeq: number,
   stateDigest(): string
 }
