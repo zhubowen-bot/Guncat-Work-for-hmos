@@ -2,7 +2,7 @@
 
 时间：2026-12-31 UTC（Round 24）
 性质：验证工程设计文档；**不创建任何代码/测试目录、不构建、不运行**。用户此前的叫停仍有效：只有用户明确许可后才可建立验证工程（不是生产内核）。
-目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.11）与 `research/59-v7-evidence-matrix.md`。
+目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.12）与 `research/59-v7-evidence-matrix.md`。
 核心原则：**测试的目的不是证明正常路径能跑，而是主动寻找使架构失效的反例；每个不变量至少有一个“违反它时应被检测/拒绝”的负向用例；故障注入应覆盖每个持久化断点；确定性可复现；验证器/Oracle 不得与实现共享同一套可信假设。**
 
 ---
@@ -215,6 +215,15 @@ ScriptedTurn {
 ## 9e. 红队 68 后状态（v7.10/v7.11）
 - v7.10 经 red-team 68 复核：P0=0、非门禁技术性 P1=0；仅剩 §11 门禁 P1。v7.11 仅 P2 字段/重复文本清理（FailAttempt responseHash、usage_observations.ignored_partial、RecordCompaction 幂等唯一顺序、sealToolBatch 旧句、工具 sha256 必需等）。
 - 后续任何验证实施前必须补齐 §11 门禁的用户裁决与真机/真实数据；本文件仍为只设计、不建代码。
+
+
+## 9f. v7.12 摘要契约与 Codex 测试补齐（research/69）
+
+- **SummaryContract 校验用例**：缺/多 BEGIN/END、END 后有多余文本、fenced code 包裹、section 缺失/重复/乱序、section 只有空白、非允许占位、引用不存在 `[item:id]`/`[fact:id]`、findings 无任何 evidence marker、artifacts 含绝对路径/`..`、output 估算 > summaryMaxOutputTokens、`finishReason=length` 截断、toolCalls 非空——全部必须 invalid 且不安装、持久化 response_hash/raw payload/usage/events，旧历史/facts/flags 不变；同 response_hash 重复→replayed 不重复计费；新 attempt 由新 Prepare 生成且 compactions_in_run 受限；`lastSummaryValidationErrors` 出现在重试 prompt 但 plan/items 不变。
+- **schema/审计**：checkpoint summary_format/summary_sections_json/summary_raw_payload_id 写入且 stateDigest 含之；summary_raw_payload 可从 payload store 读取；旧 checkpoint（无 summary_format）不得出现在 v7 全新库测试；summary markers 只在 raw payload；S_new 不含 markers 只含规范 sections。
+- **Codex 测试补充到矩阵**（research/69 §2）：compaction 失败/重启保留 history+usage；连续两次压缩/压缩→resume→fork 保留历史视图；切小窗口模型/恢复触发压缩与 hash 变更、失败回退；压缩中中断网络保留 prompt；多轮 auto compact limit；加密/未报告 reasoning token 预算；global/project instructions 在压缩/切模型/恢复后刷新；`manual_compact_twice_preserves_latest_user_messages` 映射 R_user/raw_tail 连续压缩。
+- **差异确认**：Codex 会截断超长用户消息，v7 不截断（需产品确认）；Codex 无 pre/post-compaction hooks，v7 v1 不做 hooks。
+- **execution_digest 提案（research/70）**：若采纳，测试 240+ no-note Oracle、失败/中止/产物/验证台账的派生/预算/截断 incomplete/fork/恢复；目前仅提案，未进 v7 契约。
 
 
 ---
