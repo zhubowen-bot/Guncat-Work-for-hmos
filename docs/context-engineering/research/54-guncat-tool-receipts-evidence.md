@@ -42,3 +42,10 @@
 - 是否改造 Guncat 工具层以产出统一 `artifact_receipt`/`verification_receipt`（属于应用代码改动，当前用户明确未授权开工；不在 docs 轮次实施）。
 - `verified_fact` 的准入策略：没有工具回执时，是否允许用户显式确认生成 `verified_answer`/pin（`verified_answer` 来自 request_user_input 类工具 Q/A 的宿主捕获，现有工具是否存在此类工具尚未在本文核实；若不存在，则同样为空）。
 - 未来启用 verified_fact/artifact_hint 前，需要用真实工具回执样本与对抗用例验证（伪路径、hash 不匹配、工作区外路径、重启后证据丢失）。
+
+## 补充（Round 21）：`verified_answer` / `ask_user_question` 实查
+
+- Guncat 有 `ask_user_question` 工具（`entry/src/main/ets/service/HarnessTools.ts:527-554` `toolAskUser`；`PromptBuilder.ts`/`AgentLoopService.ts` 工具说明；`AskUserBridge.ts` UI 桥）。
+- 但 `toolAskUser` 只通过 `AskUserBridge.ask(...)` 等待 `AskAnswer{selections,note}`，随后把答案格式化到 `ToolExecResult.output` 字符串（`[ask_user_question] 用户已回答:\n问题:...\n选择:...\n补充:...`），`meta` 为空，不落持久结构化回执，也不直接关联 tool result item 的 source id。
+- `AskUserBridge` 是进程级静态 Map（`pending/resolvers/timers`），不是持久证据；重启/取消丢失，答案通过 output 文本与会话记录进入转录。
+- 结论：v6.9 中 `verified_answer` **默认不自动产生**（同 verified_fact/artifact_hint）；要自动创建，需在 AskUser/HarnessTools 捕获结构化 Q/A+来源 item 的适配器（属应用代码改动，未授权）。`ask_user_question` 的 Q/A 仍会作为普通 tool output 进入 transcript；用户约束/答复只能由显式 `PinConstraint` 或模型 `save_note` 持久为 Memory Facts。
