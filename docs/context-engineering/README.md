@@ -51,13 +51,14 @@
 | `research/42-codex-core-deep-read-and-v6-direction.md` | **Round 8 主线直接深读 Codex 源码 + v6 精简架构方向**（四层分离/CompactedItem replacement_history/RetainedContext/输入队列/工具/回滚/rollout reconstruction 对照 v5 过度设计） |
 | `design/30-lean-v6-architecture.md` | **Lean v6 主线候选**：不可变转录 + 精确 replacement_history 检查点 + host-owned bounded RetainedContext + 最小输入/副作用围栏；取代 v5 作为主线；待反例与验证，未开工 |
 | `design/31-lean-v6-precise-architecture.md` | **Lean v6 精确规范（v6.1，现行主线候选）**：补齐 thread_state/CAS、投影显式向量顺序、suffix 边界、fork 继承/raw 展开、replacement 唯一构造、pending 两类、Memory Facts 预算与 pinned 约束、模型协议切换、token 估算与 usage 分层、审计读模型、CommitUnknown 恢复协议；回应 research/43 的 P0/P1，仍待复审与验证，未开工 |
-| `design/32-lean-v6-precise-architecture-v62.md` | **Lean v7.5 精确架构（现行主线候选）**：47–61 号反例关闭（v7.4 P0=0/非门禁 P1=0，仅剩 §11 门禁）；v7.5 依据 `research/63` Guncat 实查补齐 §4.5 多模态/附件、推理 opaque 绑定、合成前缀哈希、`.spill`↔external payload、projection_report、stateDigest v7.5 与 INV-MM1/RC1/SP1；**v7.5 尚未红队复核，未开工** |
+| `design/32-lean-v6-precise-architecture-v62.md` | **Lean v7.6 精确架构（现行主线候选）**：v7.4 已完成 47–61 号反例关闭（P0=0，仅剩 §11 门禁）；v7.5 依据 `research/63` Guncat 实查补齐 §4.5 多模态/附件、推理 opaque 绑定、合成前缀哈希、`.spill`↔external payload、projection_report、INV-MM1/RC1/SP1；v7.6 依据 `research/62` Codex remote/WorldState 取证补齐 §4.6 最小 host context（host_context_snapshots/H_new/H_T2/UpdateHostContext）、§4.7 keyset 读分页、§4.8 usage-on-response、§11.8 范围重写与 §11 新裁决项（fork/revert、摘要降级、迁移）；**v7.5/v7.6 尚未红队复核，未开工** |
 | `design/33-validation-system-design.md` | **可执行验证体系设计（只设计、不建代码）**：验证 harness、确定性模型桩、故障注入断点矩阵、并发交错、300 步长程/语义 oracle/240+ 不写 note oracle、协议切换 golden、token 校准与反事实、性能/真机 RDB T 清单、再开工证据门控 |
 | `research/43-v6-adversarial-review.md` | 红队对 Lean v6 方向稿的独立反例攻击（6 P0 + 13 P1 + 9 P2；非通过证书） |
 | `research/44-codex-turn-tools-revert-evidence.md` | Codex turn 请求构造/工具顺序/revert/阈值/RetainedContext 真实定位的只读源码取证（662 行） |
 | `research/45-v6-self-attack-notes.md` | 主线对 v6 的自我攻击（checkpoint 顺序语义/fork sequence/回滚工作记忆/notes 可靠性等结构性缺口） |
 | `research/46-v6-corrections-from-codex44.md` | 44 号取证对 design/30 的纠错（RetainedContext 不是主模型记忆；pending 顺序；revert/阈值/工具批次为 Guncat 增强等） |
 | `research/59-v7-evidence-matrix.md` | v7.4 开工前证据矩阵（逐条六/七条标准：已证/未证/阻塞项；红队循环 43→61 共 14 轮 P0 收敛 6→0、61 后仅剩 §11 门禁 P1；不等于执行证明；诚实结论当前无开工自信） |
+| `research/62-codex-remote-worldstate-scope-evidence.md` | 只读 Codex remote compaction/WorldState/rollout pagination/legacy ThreadRolledBack/多模态推理取证（388 行）：opaque remote 可排除、文件级 rollout 可排除但需最小读分页、legacy 可排除但条件明确、WorldState 全套可延后但最小 host context 必须纳入；usage-on-response/摘要降级/fork/revert 差距 |
 | `research/61-v7-3-adversarial-review.md` | 红队对 v7.3（design/32）复审：P0=0；仅 1 条 P1 属 §11 用户/证据门禁，无新的非门禁技术性 P0/P1；核实 research/59 诚实性与 hdc 证据；v7.4 仅同步 P2 文字/版本 |
 | `research/63-guncat-context-callchain-evidence.md` | 只读实查 Guncat 现有上下文/压缩调用链：buildWorkLoopMessages/compactWorkHistoryIfNeeded 全在 ChatViewModel；Conversation JSON 合并写 + 无 RDB txn；固定 1M/0.85/2M chars/16000 字符保留/12 keep；自动失败兜底裁剪；多模态/思考签名/合成前缀/spill 接入缺口（→ v7.5 §4.5） |
 | `research/60-v7-2-adversarial-review.md` | 红队对 v7.2（design/32）复审：P0=0，2 个 P1（freed_bytes 两套口径、§11 门禁）+ 残余 P2；核对 research/59 证据矩阵诚实但滞后并指出 hdc/PATH 证据需补；v7.3 据此修订 |
