@@ -51,11 +51,12 @@
 | `research/42-codex-core-deep-read-and-v6-direction.md` | **Round 8 主线直接深读 Codex 源码 + v6 精简架构方向**（四层分离/CompactedItem replacement_history/RetainedContext/输入队列/工具/回滚/rollout reconstruction 对照 v5 过度设计） |
 | `design/30-lean-v6-architecture.md` | **Lean v6 主线候选**：不可变转录 + 精确 replacement_history 检查点 + host-owned bounded RetainedContext + 最小输入/副作用围栏；取代 v5 作为主线；待反例与验证，未开工 |
 | `design/31-lean-v6-precise-architecture.md` | **Lean v6 精确规范（v6.1，现行主线候选）**：补齐 thread_state/CAS、投影显式向量顺序、suffix 边界、fork 继承/raw 展开、replacement 唯一构造、pending 两类、Memory Facts 预算与 pinned 约束、模型协议切换、token 估算与 usage 分层、审计读模型、CommitUnknown 恢复协议；回应 research/43 的 P0/P1，仍待复审与验证，未开工 |
-| `design/32-lean-v6-precise-architecture-v62.md` | **Lean v6.3 精确架构（现行主线候选）**：合并 47/48 号反例关闭——补齐输入/取消/未知裁决/Run 命令、T_tail 判定与前缀压缩（raw_tail 保序含 pending/T_tail）、fork 派生 M 置最前与 pathRawItems 逐 edge 取段、summaryWindow 前缀压缩解除死锁、stateDigest v6.3 唯一算法、RecoverStore 保留 active_run、storage_pressure 软硬策略与 CleanupOldCheckpoints；仍待红队复核与验证，未开工 |
+| `design/32-lean-v6-precise-architecture-v62.md` | **Lean v6.4 精确架构（现行主线候选）**：合并 47/48/49 号反例关闭——在 v6.3 基础上补齐 fork T2 status/current_checkpoint/M_T2 install_artifact 初始化、无可用前缀唯一真值表+ClearCompactionRequest、compaction summaryProfile/covered_visible/唯一 digest 绑定、stateDigest v2 post-ops 时点与完整字段、checkpoint 审计列+gc_runs、readonly 命令矩阵+RefreshStorageStatus、raw_tail pinned 去重指针、AcceptInput 并发 compaction 语义；仍待红队复核与验证，未开工 |
 | `research/43-v6-adversarial-review.md` | 红队对 Lean v6 方向稿的独立反例攻击（6 P0 + 13 P1 + 9 P2；非通过证书） |
 | `research/44-codex-turn-tools-revert-evidence.md` | Codex turn 请求构造/工具顺序/revert/阈值/RetainedContext 真实定位的只读源码取证（662 行） |
 | `research/45-v6-self-attack-notes.md` | 主线对 v6 的自我攻击（checkpoint 顺序语义/fork sequence/回滚工作记忆/notes 可靠性等结构性缺口） |
 | `research/46-v6-corrections-from-codex44.md` | 44 号取证对 design/30 的纠错（RetainedContext 不是主模型记忆；pending 顺序；revert/阈值/工具批次为 Guncat 增强等） |
+| `research/49-v6-3-adversarial-review.md` | 红队对 v6.3（design/32 @2ff5bd7）复审：2 个新 P0 + 7 个 P1（fork T2 初始化、无前缀真值表/flags 死锁、compaction digest、postDigest 时点、缺列/gc_runs、readonly 矩阵、pinned 重复、AcceptInput 并发）；v6.4 据此修订 |
 | `research/48-v6-2-adversarial-review.md` | 红队对 v6.2（design/32）复审：5 个新 P0 + 10 个 P1；确认 mechanics 落地但命令/尾块/fork/单段摘要/stateDigest 等仍未闭合；v6.3 据此修订 |
 | `research/47-v6-precise-adversarial-review.md` | 红队对 v6.1（design/31）复审：5 个新 P0 + 12 个 P1；确认 43 的 P0-1/2/4 核心已关；仍阻塞开工 |
 | `evidence/lab/` | 宿主验证实验（当前含 Node 内置 SQLite 的真实崩溃/CAS/写锁探针与结果） |
