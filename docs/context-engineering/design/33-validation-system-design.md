@@ -2,7 +2,7 @@
 
 时间：2026-12-31 UTC（Round 24）
 性质：验证工程设计文档；**不创建任何代码/测试目录、不构建、不运行**。用户此前的叫停仍有效：只有用户明确许可后才可建立验证工程（不是生产内核）。
-目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.5 待合并）与 `research/59-v7-evidence-matrix.md`。
+目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.7）与 `research/59-v7-evidence-matrix.md`。
 核心原则：**测试的目的不是证明正常路径能跑，而是主动寻找使架构失效的反例；每个不变量至少有一个“违反它时应被检测/拒绝”的负向用例；故障注入应覆盖每个持久化断点；确定性可复现；验证器/Oracle 不得与实现共享同一套可信假设。**
 
 ---
@@ -53,6 +53,12 @@
 | INV-S1 切换/投影 | 三协议切换/同协议换模型/toolRegistryHash 变更/思考签名剥离；cache prefix 失效记录；旧 checkpoint 文本复用 | Arm 后配置变更 PAST STALE（应拒绝）；armed 时切换被拒；projectVisible 非纯函数/泄露旧协议字段；request_digest 不匹配 | 三协议 golden 请求体哈希；projectionFingerprint/requestDigest 重算 |
 | INV-B1 token/usage | usage_records 每调用一行（成功/失败/retry/unknown）；provider usage 缺失 null；price_book 计费或 cost null；windowEstimate breakdown | 把估算写进 provider usage；重复计费；缓存 token 计费错；预算参数校准超差（校准阶段） | 独立计费公式对账；usage 行数与调用数一致 |
 | INV-G1 存储/GC/擦除 | soft/hard/readonly_cause；Cleanup referenced-only；ResumeGc 幂等/ENOENT/partial/commit unknown；inline tombstone 读 MISSING_PAYLOAD；per-session 加密擦除/崩溃续作 | Cleanup 重选 pending/deleted；ResumeGc 已 deleted 被 INVALID；freed_bytes 两套口径；corruption readonly 被 Refresh 清；free bytes 多计/少计 | 全量状态/文件系统/GC 行断言；fault 注入每个步骤 |
+| INV-MM1 多模态/附件（v7.5/v7.7） | user 附件随父物化/effectiveDelivery；tool 输出附件封口；原子组 cut/fork 不切开；recentImageUserTurns 按最终 visible 排名，旧图 marker（不假称可达）+不丢用户组；supportsImages=false；图片预算计入硬门 | 父 excluded 后附件不可见；cut 在 U/A 间应被拒绝；after_item user 不含附件应失败；旧图应保留文本+marker；tool 图片插 calls/outputs 间应失败；无效 workspace path marker 不得声称可读 | 投影块/组边界/marker/预算 breakdown/错误码 |
+| INV-RC1 推理绑定（v7.7） | 四项 hash（profile/base/host/priorProjection）全等时回传 opaque；任何变化记录 unbound 并剥离；requiresOpaqueOnToolReplay=true 时返回 BLOCKED_REASONING_UNBOUND（Prepare/Arm/安装预检） | 旧签名/加密思考在切模型/压缩后仍回传应被检测；Anthropic official 扩展思考 tool_use 在 opaque 失效时仍发送应失败；绑定 hash 用错/漏 hostContextFingerprint 应失败 | 三协议请求 golden + meta.binding/重算 hash 断言 |
+| INV-SP1 合成前缀/spill（v7.5/v7.7） | base/UI/mode/tool schema 只进 profile，not transcript；hash 变化使 Arm STALE/armed 拒切换；host channels 不双写；`.spill` 计入 usageBytes、Cleanup/ResumeGc 不删、hard 下禁新写；full payload 权威保真 | 同一项目指令同时出现在 synthetic 与 host snapshot 应被检测；profile change 不 STALE 应失败；`.spill` 绕过 hardLimit 应检测；截断版冒充 full payload 应失败 | profile hash/composeBaseContext/存储测量/GC 文件状态 |
+| INV-HC1 Host Context（v7.7） | snapshots 单调/最新权威；UpdateHostContext 在 prepared/armed/open tool 时 BLOCKED_HOST_CONTEXT_IN_FLIGHT；不建 item/delivery/不改 head；请求尾部 hostLatestBlock + fingerprint 进 digest；压缩不建 host item；raw/损坏/fork/重启都由 snapshots 渲染；fork 复制 T2 snapshots；预算挤压顺序与 project_instructions 不静默截断 | 旧 v7.6 host items/H_new/H_T2 构造应视为不存在/不合法；UpdateHostContext 在有 open tool batch 时成功应失败；host snapshot 变化后旧 prepared Arm 应 STALE；压缩后最新 host 丢失应失败；project_instructions 被截断却标 truncated=false 应失败 | 请求字节 golden + snapshots 表 + stateDigest + fork/压缩/损坏恢复 |
+| INV-RD1 读分页（v7.7） | visible/raw 按 ordinal 分页、timeline 按 group ordinal；thread_version 绑定；ReadPayload 字节分页；archived T1 thread_version 稳定；不混入 fork 其他分支 | 用 history_sequence>lastSequence 的旧实现在向量序反例（M110/H? -> U5/S112）应漏/重；thread_version 变化仍接受旧 cursor 应 STALE_CURSOR；ReadPayload 切多字节 UTF-8 应检测 | 分页 golden 全量拼接 = visible 列表；cursor STALE 测试 |
+| Usage-on-response（§4.8） | 任意收到 provider 响应（成功/失败/STALE/容量失败/非 armed/旧 epoch/迟到/partial 流）写 usage_observations+汇总 usage_records；流式 input/final 不丢不双计；完整响应校验失败不安装且写 response_hash/usage | 非 armed/旧 epoch 响应漏 usage 应失败；旧实现 attempt_id PK 覆盖 final 导致丢 completion 应失败；complete=false/截断摘要安装应失败；重复同 hash 不得重复计费 | usage_observations 全事件聚合 = usage_records；attempt/cost/audit |
 
 ---
 
