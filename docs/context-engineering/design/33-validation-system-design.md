@@ -2,7 +2,7 @@
 
 时间：2026-12-31 UTC（Round 24）
 性质：验证工程设计文档；**不创建任何代码/测试目录、不构建、不运行**。用户此前的叫停仍有效：只有用户明确许可后才可建立验证工程（不是生产内核）。
-目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.7）与 `research/59-v7-evidence-matrix.md`。
+目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.8）与 `research/59-v7-evidence-matrix.md`。
 核心原则：**测试的目的不是证明正常路径能跑，而是主动寻找使架构失效的反例；每个不变量至少有一个“违反它时应被检测/拒绝”的负向用例；故障注入应覆盖每个持久化断点；确定性可复现；验证器/Oracle 不得与实现共享同一套可信假设。**
 
 ---
@@ -185,6 +185,17 @@ ScriptedTurn {
 9. 性能 P50/P95/P99：打开/事务/Prepare/安装/恢复/GC/清理；
 10. 后台冻结/多 Ability/单实例 lease 探测与处理。
 当前证据：`hdc.exe` 绝对路径存在但 `list targets` 返回 `[Empty]`；无设备结果，该项未通过。
+
+## 9b. v7.8 新增反例回归要求（来自 red-team 65）
+
+- hostLatestBlock 在 baseContext 后、visibleHistory 前：验证同一条 reasoning 在生成与下一请求回放时四项 binding 全等、host 更新后失效并按协议处理（含官方 Anthropic requiresOpaqueOnToolReplay 返回 BLOCKED_REASONING_UNBOUND）；host snapshot payload 通过 payload_refs 保护，Cleanup/ResumeGc 不使其 MISSING。
+- 旧 §4.5.2 清理回归：静态检查/文档 grep 不含旧 prefixProjectionHash/currentBindingPrefixHash；唯一公式 §4.5.2。
+- 组原子：after_item user 含全部 attachments；before_item user 排除整组；after_item 最后 output 含该批全部 tool attachments；cutIndex 不切开 U/A、output/attachment、工具批；tool image 经 RecordToolResult 封口创建，aborted/unknown 不建附件。
+- 投影预算：hostLatestBlock 进入 windowEstimate/projectedTokens/Arm/安装 precheck；host block 若导致超硬窗应 BLOCKED_CONTEXT_CAPACITY，不截断 host。
+- ReadItemsPage visible/raw ordinal+thread_version（含 item_delivery hash）分页：ExcludeInput/abandon 后旧 cursor STALE；全量拼接等于 visible 列表；ReadTimeline group ordinal 方向验证。
+- usage_observations：ObserveUsage 流式 partial（message_start 输入）→ provider_final 合并重算一次；重复 rawUsageHash 幂等；RecordCompactionResult complete=false/非 stop/toolCalls/超长/STALE/容量失败均不得安装，但必须持久化 response_hash 与 usage；同响应重复调用 replayed 不重复计费；prepared/非 armed 迟到响应 only usage+event。
+- `.spill` 计入 storage usageBytes：500MB .spill 触发 soft/hard；Cleanup/ResumeGc 不删 .spill；hardLimit 下工具新写拒绝并 fullPayloadOmittedByStorage 审计。
+
 
 ---
 
