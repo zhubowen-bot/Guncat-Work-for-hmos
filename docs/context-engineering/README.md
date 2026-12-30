@@ -50,6 +50,10 @@
 | `research/41-readiness-audit.md` | **Round 7 自审与停手记录**：为何删除 host model 文件、当前证据缺口、Codex 源码直接核对、架构结构性批评与下一步 |
 | `research/42-codex-core-deep-read-and-v6-direction.md` | **Round 8 主线直接深读 Codex 源码 + v6 精简架构方向**（四层分离/CompactedItem replacement_history/RetainedContext/输入队列/工具/回滚/rollout reconstruction 对照 v5 过度设计） |
 | `design/30-lean-v6-architecture.md` | **Lean v6 主线候选**：不可变转录 + 精确 replacement_history 检查点 + host-owned bounded RetainedContext + 最小输入/副作用围栏；取代 v5 作为主线；待反例与验证，未开工 |
+| `research/43-v6-adversarial-review.md`（进行中） | 红队对 Lean v6 的独立反例攻击结果 |
+| `research/44-codex-turn-tools-revert-evidence.md` | Codex turn 请求构造/工具顺序/revert/阈值/RetainedContext 真实定位的只读源码取证（662 行） |
+| `research/45-v6-self-attack-notes.md` | 主线对 v6 的自我攻击（checkpoint 顺序语义/fork sequence/回滚工作记忆/notes 可靠性等结构性缺口） |
+| `research/46-v6-corrections-from-codex44.md` | 44 号取证对 design/30 的纠错（RetainedContext 不是主模型记忆；pending 顺序；revert/阈值/工具批次为 Guncat 增强等） |
 | `evidence/lab/` | 宿主验证实验（当前含 Node 内置 SQLite 的真实崩溃/CAS/写锁探针与结果） |
 | `ocla.txt` / `ocla.html`、`cookbook_evidence.md` | 上一阶段保留的参考资料 |
 | `evidence_review.py`、`test_evidence_review.py` | 上一阶段保留的证据复核脚本 |
