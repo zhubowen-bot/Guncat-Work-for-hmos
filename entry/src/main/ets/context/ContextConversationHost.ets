@@ -9,7 +9,7 @@ import { Message } from '../model/Message';
 import { Attachment } from '../model/Attachment';
 import { ToolCallRecord } from '../model/ToolCallRecord';
 import { arrayBufferToBase64, dataUrlToArrayBuffer } from '../common/Utils';
-import { ContextProfile, ContextState, ContextAttachment, RUNTIME_SNAPSHOT_PREFIX, PROJECT_INSTRUCTIONS_PREFIX } from './ContextTypes';
+import { ContextProfile, ContextState, ContextItem, ContextAttachment, AttachmentFileBinding, RUNTIME_SNAPSHOT_PREFIX, PROJECT_INSTRUCTIONS_PREFIX } from './ContextTypes';
 import { CompleteResponse, ToolCallRequest, SummaryResponse } from './ContextKernel';
 import { FileUploadService } from '../service/FileUploadService';
 import { LLMProtocol } from '../common/LLMProtocol';
@@ -388,6 +388,110 @@ export class ContextConversationHost {
     return out;
   }
 
+  private findAnyBinding(state: ContextState, attachmentItemId: string): AttachmentFileBinding | null {
+    for (let i: number = 0; i < state.bindings.length; i++) {
+      if (state.bindings[i].attachmentItemId === attachmentItemId) {
+        return state.bindings[i];
+      }
+    }
+    return null;
+  }
+
+  private readAttachmentBytes(fileRef: string): ArrayBuffer | null {
+    if (fileRef === '') {
+      return null;
+    }
+    const abs: string = this.context.filesDir + '/' + fileRef;
+    try {
+      if (!fileIo.accessSync(abs)) {
+        return null;
+      }
+      const size: number = fileIo.statSync(abs).size;
+      const buf: ArrayBuffer = new ArrayBuffer(size);
+      const file: fileIo.File = fileIo.openSync(abs, fileIo.OpenMode.READ_ONLY);
+      try {
+        if (size > 0) {
+          fileIo.readSync(file.fd, buf, { offset: 0 });
+        }
+      } finally {
+        fileIo.closeSync(file.fd);
+      }
+      return buf;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Endpoint/protocol switch: register new immutable bindings for visible image attachments lacking a
+  // binding under the current endpointKey. URL bindings are reused; stored binaries are uploaded once
+  // for Files API endpoints or pinned to base64_fallback; missing binary fails loudly (no silent loss).
+  async ensureEndpointBindings(): Promise<HostPlan> {
+    const okPlan: HostPlan = new HostPlan();
+    okPlan.ok = true;
+    const state: ContextState = this.service.getState();
+    const endpointKey: string = ContextProjection.endpointKey(state.profile, this.hash);
+    const items: ContextItem[] = ContextProjection.visibleItems(state, state.activeThreadId);
+    for (let i: number = 0; i < items.length; i++) {
+      const it: ContextItem = items[i];
+      if (it.kind !== 'attachment') {
+        continue;
+      }
+      const rec: ContextAttachment | null = ContextProjection.findAttachment(state, it.itemId);
+      if (rec === null || rec.kind !== 'image') {
+        continue;
+      }
+      if (ContextProjection.findBinding(state, it.itemId, endpointKey) !== null) {
+        continue;
+      }
+      const old: AttachmentFileBinding | null = this.findAnyBinding(state, it.itemId);
+      if (old !== null && old.mode === 'url' && old.url !== '') {
+        const rUrl: CommandOutcome = this.service.bindAttachmentForCurrentEndpoint(this.nextTxn('bind'),
+          it.itemId, 'url', '', old.url, old.contentHash);
+        if (!rUrl.ok) {
+          const failUrl: HostPlan = new HostPlan();
+          failUrl.ok = false;
+          failUrl.code = 'BIND_URL_FAILED:' + rUrl.message;
+          return failUrl;
+        }
+        continue;
+      }
+      const raw: ArrayBuffer | null = this.readAttachmentBytes(rec.fileRef);
+      if (raw === null) {
+        const failBin: HostPlan = new HostPlan();
+        failBin.ok = false;
+        failBin.code = 'ATTACHMENT_REBIND_BINARY_MISSING:' + it.itemId;
+        return failBin;
+      }
+      const rawBuf: ArrayBuffer = raw;
+      const bytes: Uint8Array = new Uint8Array(rawBuf);
+      const mime: string = rec.mime !== '' ? rec.mime : 'image/png';
+      const name: string = rec.name !== '' ? rec.name : 'image';
+      const contentHash: string = rec.sha256 !== '' ? rec.sha256 : ContextSha256.hexOfBytes(bytes);
+      let mode: string = 'base64_fallback';
+      let fileId: string = '';
+      if (LLMProtocol.supportsFilesApi(this.apiConfig.baseUrl)) {
+        try {
+          const uploaded: string = await FileUploadService.uploadFile(this.apiConfig, name, mime, rawBuf);
+          if (uploaded !== '') {
+            mode = 'file_id';
+            fileId = uploaded;
+          }
+        } catch (e) {
+          mode = 'base64_fallback';
+        }
+      }
+      const rBind: CommandOutcome = this.service.bindAttachmentForCurrentEndpoint(this.nextTxn('bind'),
+        it.itemId, mode, fileId, '', contentHash);
+      if (!rBind.ok) {
+        const failBind: HostPlan = new HostPlan();
+        failBind.ok = false;
+        failBind.code = 'BIND_ATTACHMENT_FAILED:' + rBind.message;
+        return failBind;
+      }
+    }
+    return okPlan;
+  }
+
   // Total storage report: kernel logical state + external attachment binary store files.
   private attachmentStoreBytes(): number {
     const dir: string = this.context.filesDir + '/' + ATTACHMENT_DIR;
@@ -418,7 +522,11 @@ export class ContextConversationHost {
     return ContextStorageGuard.evaluate(this.service.getState(), this.attachmentStoreBytes(), STORAGE_BUDGET_BYTES);
   }
 
-  prepareTurn(): HostPlan {
+  async prepareTurn(): Promise<HostPlan> {
+    const bound: HostPlan = await this.ensureEndpointBindings();
+    if (!bound.ok) {
+      return bound;
+    }
     const storage: StorageReport = this.storageReport();
     if (storage.level === 'hard_readonly') {
       const blocked: HostPlan = new HostPlan();
@@ -538,6 +646,13 @@ export class ContextConversationHost {
       }
       const rawBuf: ArrayBuffer = raw;
       const bytes: Uint8Array = new Uint8Array(rawBuf);
+      // Always keep binary in the attachment store (not base64 in DB) so endpoint switches can rebind.
+      const dataUrl: string = 'data:' + mime + ';base64,' + arrayBufferToBase64(rawBuf);
+      const sink: FileLegacyBinarySink = new FileLegacyBinarySink(this.context.filesDir);
+      const stored: StoredLegacyBinary = sink.storeDataUrl(name, mime, dataUrl);
+      contentHash = stored.contentHash;
+      fileRef = stored.fileRef;
+      byteLength = stored.byteLength;
       if (LLMProtocol.supportsFilesApi(this.apiConfig.baseUrl)) {
         try {
           const uploaded: string = await FileUploadService.uploadFile(this.apiConfig, name, mime, rawBuf);
@@ -551,12 +666,6 @@ export class ContextConversationHost {
       }
       if (mode === '') {
         mode = 'base64_fallback';
-        const dataUrl: string = 'data:' + mime + ';base64,' + arrayBufferToBase64(rawBuf);
-        const sink: FileLegacyBinarySink = new FileLegacyBinarySink(this.context.filesDir);
-        const stored: StoredLegacyBinary = sink.storeDataUrl(name, mime, dataUrl);
-        contentHash = stored.contentHash;
-        fileRef = stored.fileRef;
-        byteLength = stored.byteLength;
       } else {
         contentHash = ContextSha256.hexOfBytes(bytes);
       }

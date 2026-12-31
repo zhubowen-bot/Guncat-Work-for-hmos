@@ -147,8 +147,15 @@ export class ContextLegacyIngest {
           if (a.fileId !== '') {
             mode = 'file_id';
             bindingFileId = a.fileId;
-            contentHash = hash.sha256Hex(a.dataUrl !== '' ? a.dataUrl : 'file_id:' + a.fileId);
-            fileRef = '';
+            if (a.dataUrl.startsWith('data:') && sink !== null) {
+              const storedLegacy: StoredLegacyBinary = sink.storeDataUrl(a.name, mime, a.dataUrl);
+              contentHash = storedLegacy.contentHash;
+              fileRef = storedLegacy.fileRef;
+              byteLength = storedLegacy.byteLength;
+            } else {
+              contentHash = hash.sha256Hex(a.dataUrl !== '' ? a.dataUrl : 'file_id:' + a.fileId);
+              fileRef = '';
+            }
           } else if (ContextLegacyIngest.isHttpUrl(a.dataUrl)) {
             mode = 'url';
             bindingUrl = a.dataUrl;

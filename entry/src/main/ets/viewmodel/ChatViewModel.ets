@@ -2861,6 +2861,10 @@ export class ChatViewModel {
       const host: ContextConversationHost = this.ensureKernelHost(conv);
       this.kernelHost = host;
       this.kernelHostConvId = conv.id;
+      const bindPlan: HostPlan = await host.ensureEndpointBindings();
+      if (!bindPlan.ok) {
+        throw new Error('CONTEXT_ATTACHMENT_BINDING_FAILED:' + bindPlan.code);
+      }
       let messages: LoopMessage[] = host.buildLoopMessages(conv);
       let outcome: WorkCompactionOutcome =
         await this.kernelCompactIfNeeded(host, messages, conv, true, true, operationSignal, 'manual');
@@ -4199,6 +4203,10 @@ private async executeWorkLoopDriver(conv: Conversation, operation: RunOwnership)
         const host: ContextConversationHost = this.ensureKernelHost(conv);
         this.kernelHost = host;
         this.kernelHostConvId = conv.id;
+        const bindPlan: HostPlan = await host.ensureEndpointBindings();
+        if (!bindPlan.ok) {
+          throw new Error('CONTEXT_ATTACHMENT_BINDING_FAILED:' + bindPlan.code);
+        }
         const storage = host.storageReport();
         if (storage.level === 'soft_warning') {
           SessionLogService.append(this.context, conv.id, 'storage_warning',
@@ -4941,7 +4949,7 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
     }
     let lastErr: Error = new Error('CONTEXT_OVERFLOW_RETRY_EXHAUSTED');
     for (let tries: number = 1; tries <= 2; tries++) {
-      const plan: HostPlan = host.prepareTurn();
+      const plan: HostPlan = await host.prepareTurn();
       if (!plan.ok) {
         throw new Error('CONTEXT_PREPARE_FAILED:' + plan.code);
       }

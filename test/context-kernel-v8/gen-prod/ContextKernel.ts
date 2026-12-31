@@ -120,6 +120,50 @@ export class ContextKernel {
   }
 
   // Materialize all accepted inputs (texts provided by host payload resolver), build request frame, create turn attempt.
+  private rollbackPrepareFailure(acceptedIds: string[], itemCountBefore: number, deliveryCountBefore: number,
+    nextSeqBefore: number, nextItemNumBefore: number, threadHeadBefore: number, threadNextHistBefore: number,
+    lastBytesBefore: string, lastHashBefore: string, lastProfileHashBefore: string,
+    invalidationLenBefore: number, pendingReasonBefore: string, pendingCpBefore: string): void {
+    const removed: Record<string, boolean> = {};
+    for (let i: number = itemCountBefore; i < this.state.items.length; i++) {
+      removed[this.state.items[i].itemId] = true;
+      if (this.state.itemDigestCache !== undefined && this.state.itemDigestCache !== null) {
+        delete this.state.itemDigestCache[this.state.items[i].itemId];
+      }
+    }
+    this.state.items.splice(itemCountBefore);
+    if (this.state.dirtyItemIds.length > 0) {
+      const keptDirty: string[] = [];
+      for (let i: number = 0; i < this.state.dirtyItemIds.length; i++) {
+        if (removed[this.state.dirtyItemIds[i]] !== true) {
+          keptDirty.push(this.state.dirtyItemIds[i]);
+        }
+      }
+      this.state.dirtyItemIds = keptDirty;
+    }
+    this.state.itemDeliveries.splice(deliveryCountBefore);
+    for (let i: number = 0; i < acceptedIds.length; i++) {
+      const inp = ContextDeliveryOps.findInput(this.state, acceptedIds[i]);
+      if (inp !== null) {
+        inp.state = 'accepted';
+        inp.materializedThreadId = '';
+        inp.materializedItemId = '';
+        inp.historySequence = 0;
+      }
+    }
+    this.state.nextSeq = nextSeqBefore;
+    this.state.nextItemNum = nextItemNumBefore;
+    const t: ContextThreadState = this.activeThread();
+    t.headSequence = threadHeadBefore;
+    t.nextHistorySequence = threadNextHistBefore;
+    this.state.lastRequestBytes = lastBytesBefore;
+    this.state.lastRequestHash = lastHashBefore;
+    this.state.lastProfileHash = lastProfileHashBefore;
+    this.state.invalidations.splice(invalidationLenBefore);
+    this.state.pendingInvalidationReason = pendingReasonBefore;
+    this.state.pendingInvalidationCheckpointId = pendingCpBefore;
+  }
+
   prepareTurn(inputTexts: Record<string, string>): KernelResult {
     const res: KernelResult = new KernelResult();
     if (this.state.profile === null) {
@@ -130,6 +174,21 @@ export class ContextKernel {
       res.code = 'BLOCKED_IN_FLIGHT';
       return res;
     }
+    // Snapshot the minimal mutable slices that planning may touch before feasibility is proven.
+    const itemCountBefore: number = this.state.items.length;
+    const deliveryCountBefore: number = this.state.itemDeliveries.length;
+    const nextSeqBefore: number = this.state.nextSeq;
+    const nextItemNumBefore: number = this.state.nextItemNum;
+    const tBefore: ContextThreadState = this.activeThread();
+    const threadHeadBefore: number = tBefore.headSequence;
+    const threadNextHistBefore: number = tBefore.nextHistorySequence;
+    const lastBytesBefore: string = this.state.lastRequestBytes;
+    const lastHashBefore: string = this.state.lastRequestHash;
+    const lastProfileHashBefore: string = this.state.lastProfileHash;
+    const invLenBefore: number = this.state.invalidations.length;
+    const pendReasonBefore: string = this.state.pendingInvalidationReason;
+    const pendCpBefore: string = this.state.pendingInvalidationCheckpointId;
+
     // Materialize accepted inputs in acceptance order.
     const accepted: string[] = [];
     for (let i: number = 0; i < this.state.inputs.length; i++) {
@@ -143,24 +202,31 @@ export class ContextKernel {
       const text: string = inputTexts[inputId] !== undefined ? inputTexts[inputId] : '';
       ContextDeliveryOps.materializeInput(this.state, inputId, text);
     }
-    // Active run bootstrap.
-    if (this.state.activeRunId === '') {
-      this.state.runGeneration++;
-      this.state.activeRunId = 'run_' + this.state.runGeneration.toString();
-      this.state.compactionsInRun = 0;
-    }
     let frame: RequestFrame;
     try {
       frame = ContextProjection.buildRequestFrame(this.state, this.hash);
     } catch (e) {
-      res.code = 'CACHE_OR_PROJECTION_ERROR';
+      const projectionError: string = (e as Error).message !== undefined ? (e as Error).message : '';
+      this.rollbackPrepareFailure(accepted, itemCountBefore, deliveryCountBefore, nextSeqBefore, nextItemNumBefore,
+        threadHeadBefore, threadNextHistBefore, lastBytesBefore, lastHashBefore, lastProfileHashBefore,
+        invLenBefore, pendReasonBefore, pendCpBefore);
+      res.code = projectionError !== '' ? projectionError : 'CACHE_OR_PROJECTION_ERROR';
       return res;
     }
     const rawEstimate: number = Math.ceil(frame.bytes.length / 4);
     const evaluation: BudgetEvaluation = BudgetLedger.evaluate(rawEstimate, this.state.budgetLedger);
     if (!evaluation.ok) {
+      this.rollbackPrepareFailure(accepted, itemCountBefore, deliveryCountBefore, nextSeqBefore, nextItemNumBefore,
+        threadHeadBefore, threadNextHistBefore, lastBytesBefore, lastHashBefore, lastProfileHashBefore,
+        invLenBefore, pendReasonBefore, pendCpBefore);
       res.code = evaluation.code;
       return res;
+    }
+    // Active run bootstrap only after frame/budget feasibility is proven.
+    if (this.state.activeRunId === '') {
+      this.state.runGeneration++;
+      this.state.activeRunId = 'run_' + this.state.runGeneration.toString();
+      this.state.compactionsInRun = 0;
     }
     const estimate: number = evaluation.effectiveEstimateTokens;
     const t: ContextThreadState = this.activeThread();

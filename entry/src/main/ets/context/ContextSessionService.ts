@@ -159,6 +159,17 @@ export class ContextSessionService {
     });
   }
 
+  // Bind an existing attachment to the current profile endpoint (immutable per endpoint; model switch on
+  // the same endpoint reuses the binding, endpoint/protocol change registers a new one).
+  bindAttachmentForCurrentEndpoint(txnId: string, attachmentItemId: string, mode: string, fileId: string,
+    url: string, contentHash: string): CommandOutcome {
+    return this.actor.submit(txnId, 'bind_attachment', (st: ContextState): string => {
+      const endpointKey: string = ContextProjection.endpointKey(st.profile, this.hash);
+      ContextStateOps.registerAttachmentBinding(st, attachmentItemId, endpointKey, mode, fileId, url, contentHash, txnId);
+      return '{"ok":true,"attachmentItemId":"' + attachmentItemId + '"}';
+    });
+  }
+
   // Explicit user pin of a user_message or ask_user_question answer text (never auto-extracted).
   pinItem(txnId: string, sourceKind: string, sourceItemId: string, sourceMessageId: string, text: string): CommandOutcome {
     return this.actor.submit(txnId, 'pin_item', (st: ContextState): string => {
