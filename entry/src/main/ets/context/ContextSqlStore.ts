@@ -33,16 +33,16 @@ export class ContextSqlStore {
     'CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS conversation_state(id INTEGER PRIMARY KEY CHECK(id=1), active_thread_id TEXT, active_run_id TEXT, run_generation INTEGER, compactions_in_run INTEGER, pending_invalidation_reason TEXT, pending_invalidation_checkpoint_id TEXT, last_profile_hash TEXT)',
     'CREATE TABLE IF NOT EXISTS threads(thread_id TEXT PRIMARY KEY, parent_thread_id TEXT, base_sequence INTEGER, head_sequence INTEGER, next_history_sequence INTEGER, sampled_through_sequence INTEGER, generation INTEGER, current_checkpoint_id TEXT, status TEXT, grace_remaining INTEGER, parent_checkpoint_for_fork TEXT)',
-    'CREATE TABLE IF NOT EXISTS items(item_id TEXT PRIMARY KEY, owner_thread_id TEXT, history_sequence INTEGER, kind TEXT, role TEXT, text TEXT, payload_ref TEXT, meta_json TEXT, source TEXT, install_artifact INTEGER, turn_id TEXT, input_id TEXT, parent_item_id TEXT, parent_kind TEXT, ordinal INTEGER, call_uid TEXT, channel TEXT, snapshot_seq INTEGER, content_hash TEXT, attachment_id TEXT, attachment_ids_json TEXT)',
+    'CREATE TABLE IF NOT EXISTS items(item_id TEXT PRIMARY KEY, owner_thread_id TEXT, history_sequence INTEGER, kind TEXT, role TEXT, text TEXT, payload_ref TEXT, meta_json TEXT, source TEXT, install_artifact INTEGER, turn_id TEXT, input_id TEXT, parent_item_id TEXT, parent_kind TEXT, ordinal INTEGER, call_uid TEXT, channel TEXT, snapshot_seq INTEGER, content_hash TEXT, attachment_id TEXT, attachment_ids_json TEXT, reasoning TEXT, thinking_signature TEXT, redacted_thinking TEXT, reasoning_items TEXT, is_error INTEGER, parsed_text TEXT)',
     'CREATE TABLE IF NOT EXISTS checkpoints(checkpoint_id TEXT PRIMARY KEY, thread_id TEXT, seq INTEGER, parent_checkpoint_id TEXT, base_head_sequence INTEGER, installed_through_sequence INTEGER, replacement_item_ids_json TEXT, summary_item_id TEXT, memory_snapshot_json TEXT, carried_sampled_through_sequence INTEGER)',
     'CREATE TABLE IF NOT EXISTS attachments(attachment_item_id TEXT PRIMARY KEY, owner_thread_id TEXT, attachment_id TEXT, name TEXT, mime TEXT, source TEXT, kind TEXT, workspace_rel_path TEXT, sha256 TEXT, byte_length INTEGER, file_ref TEXT)',
     'CREATE TABLE IF NOT EXISTS attachment_bindings(attachment_item_id TEXT, endpoint_key TEXT, mode TEXT, file_id TEXT, url TEXT, content_hash TEXT, immutable INTEGER, created_txn TEXT, PRIMARY KEY(attachment_item_id, endpoint_key))',
     'CREATE TABLE IF NOT EXISTS host_snapshots(channel TEXT PRIMARY KEY, seq INTEGER, content_hash TEXT, text TEXT, item_id TEXT)',
     'CREATE TABLE IF NOT EXISTS item_deliveries(thread_id TEXT, item_id TEXT, state TEXT, PRIMARY KEY(thread_id, item_id))',
     'CREATE TABLE IF NOT EXISTS inputs(input_id TEXT PRIMARY KEY, client_message_id TEXT UNIQUE, kind TEXT, payload_ref TEXT, state TEXT, acceptance_order INTEGER, materialized_thread_id TEXT, materialized_item_id TEXT, history_sequence INTEGER)',
-    'CREATE TABLE IF NOT EXISTS attempts(attempt_id TEXT PRIMARY KEY, kind TEXT, state TEXT, thread_id TEXT, base_generation INTEGER, base_head_sequence INTEGER, base_checkpoint_id TEXT, covered_item_ids_json TEXT, covered_input_ids_json TEXT, request_digest TEXT, estimated_tokens INTEGER, response_hash TEXT, error_code TEXT, summary_text TEXT)',
+    'CREATE TABLE IF NOT EXISTS attempts(attempt_id TEXT PRIMARY KEY, kind TEXT, state TEXT, thread_id TEXT, base_generation INTEGER, base_head_sequence INTEGER, base_checkpoint_id TEXT, covered_item_ids_json TEXT, covered_input_ids_json TEXT, request_digest TEXT, estimated_tokens INTEGER, response_hash TEXT, error_code TEXT, summary_text TEXT, request_bytes_hash TEXT, created_at INTEGER)',
     'CREATE TABLE IF NOT EXISTS tool_batches(batch_id TEXT PRIMARY KEY, thread_id TEXT, state TEXT, output_item_ids_json TEXT)',
-    'CREATE TABLE IF NOT EXISTS tool_calls(call_uid TEXT PRIMARY KEY, batch_id TEXT, ordinal INTEGER, tool_name TEXT, state TEXT, result_text TEXT, item_id TEXT)',
+    'CREATE TABLE IF NOT EXISTS tool_calls(call_uid TEXT PRIMARY KEY, batch_id TEXT, ordinal INTEGER, tool_name TEXT, state TEXT, result_text TEXT, item_id TEXT, is_error INTEGER)',
     'CREATE TABLE IF NOT EXISTS usage_records(seq INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id TEXT, provider TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cost_micros INTEGER)',
     'CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT, payload_json TEXT)',
     'CREATE TABLE IF NOT EXISTS cache_invalidations(seq INTEGER PRIMARY KEY AUTOINCREMENT, reason TEXT, old_hash TEXT, new_hash TEXT, checkpoint_id TEXT, profile_hash TEXT)',
@@ -108,8 +108,8 @@ export class ContextSqlStore {
     driver.execute('DELETE FROM items', []);
     for (let i: number = 0; i < state.items.length; i++) {
       const it: ContextItem = state.items[i];
-      driver.execute('INSERT INTO items(item_id,owner_thread_id,history_sequence,kind,role,text,payload_ref,meta_json,source,install_artifact,turn_id,input_id,parent_item_id,parent_kind,ordinal,call_uid,channel,snapshot_seq,content_hash,attachment_id,attachment_ids_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [it.itemId, it.ownerThreadId, it.historySequence, it.kind, it.role, it.text, it.payloadRef, it.metaJson, it.source, ContextSqlStore.boolInt(it.installArtifact), it.turnId, it.inputId, it.parentItemId, it.parentKind, it.ordinal, it.callUid, it.channel, it.snapshotSeq, it.contentHash, it.attachmentId, JSON.stringify(it.attachmentIds)]);
+      driver.execute('INSERT INTO items(item_id,owner_thread_id,history_sequence,kind,role,text,payload_ref,meta_json,source,install_artifact,turn_id,input_id,parent_item_id,parent_kind,ordinal,call_uid,channel,snapshot_seq,content_hash,attachment_id,attachment_ids_json,reasoning,thinking_signature,redacted_thinking,reasoning_items,is_error,parsed_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [it.itemId, it.ownerThreadId, it.historySequence, it.kind, it.role, it.text, it.payloadRef, it.metaJson, it.source, ContextSqlStore.boolInt(it.installArtifact), it.turnId, it.inputId, it.parentItemId, it.parentKind, it.ordinal, it.callUid, it.channel, it.snapshotSeq, it.contentHash, it.attachmentId, JSON.stringify(it.attachmentIds), it.reasoning, it.thinkingSignature, it.redactedThinking, it.reasoningItems, ContextSqlStore.boolInt(it.isError), it.parsedText]);
     }
 
     driver.execute('DELETE FROM threads', []);
@@ -162,8 +162,8 @@ export class ContextSqlStore {
     driver.execute('DELETE FROM attempts', []);
     for (let i: number = 0; i < state.attempts.length; i++) {
       const a: OutboundAttempt = state.attempts[i];
-      driver.execute('INSERT INTO attempts(attempt_id,kind,state,thread_id,base_generation,base_head_sequence,base_checkpoint_id,covered_item_ids_json,covered_input_ids_json,request_digest,estimated_tokens,response_hash,error_code,summary_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [a.attemptId, a.kind, a.state, a.threadId, a.baseGeneration, a.baseHeadSequence, a.baseCheckpointId, JSON.stringify(a.coveredItemIds), JSON.stringify(a.coveredInputIds), a.requestDigest, a.estimatedTokens, a.responseHash, a.errorCode, a.summaryText]);
+      driver.execute('INSERT INTO attempts(attempt_id,kind,state,thread_id,base_generation,base_head_sequence,base_checkpoint_id,covered_item_ids_json,covered_input_ids_json,request_digest,estimated_tokens,response_hash,error_code,summary_text,request_bytes_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [a.attemptId, a.kind, a.state, a.threadId, a.baseGeneration, a.baseHeadSequence, a.baseCheckpointId, JSON.stringify(a.coveredItemIds), JSON.stringify(a.coveredInputIds), a.requestDigest, a.estimatedTokens, a.responseHash, a.errorCode, a.summaryText, a.requestBytesHash, a.createdAt]);
     }
 
     driver.execute('DELETE FROM tool_batches', []);
@@ -173,7 +173,7 @@ export class ContextSqlStore {
       driver.execute('INSERT INTO tool_batches(batch_id,thread_id,state,output_item_ids_json) VALUES(?,?,?,?)', [b.batchId, b.threadId, b.state, JSON.stringify(b.outputItemIds)]);
       for (let k: number = 0; k < b.calls.length; k++) {
         const c: ToolCallState = b.calls[k];
-        driver.execute('INSERT INTO tool_calls(call_uid,batch_id,ordinal,tool_name,state,result_text,item_id) VALUES(?,?,?,?,?,?,?)', [c.callUid, b.batchId, c.ordinal, c.toolName, c.state, c.resultText, c.itemId]);
+        driver.execute('INSERT INTO tool_calls(call_uid,batch_id,ordinal,tool_name,state,result_text,item_id,is_error) VALUES(?,?,?,?,?,?,?,?)', [c.callUid, b.batchId, c.ordinal, c.toolName, c.state, c.resultText, c.itemId, ContextSqlStore.boolInt(c.isError)]);
       }
     }
 
@@ -251,6 +251,12 @@ export class ContextSqlStore {
       it.contentHash = ContextSqlStore.str(rows[i], 'content_hash');
       it.attachmentId = ContextSqlStore.str(rows[i], 'attachment_id');
       it.attachmentIds = JSON.parse(ContextSqlStore.str(rows[i], 'attachment_ids_json') || '[]') as string[];
+      it.reasoning = ContextSqlStore.str(rows[i], 'reasoning');
+      it.thinkingSignature = ContextSqlStore.str(rows[i], 'thinking_signature');
+      it.redactedThinking = ContextSqlStore.str(rows[i], 'redacted_thinking');
+      it.reasoningItems = ContextSqlStore.str(rows[i], 'reasoning_items');
+      it.isError = ContextSqlStore.num(rows[i], 'is_error') === 1;
+      it.parsedText = ContextSqlStore.str(rows[i], 'parsed_text');
       state.items.push(it);
     }
 
@@ -370,6 +376,8 @@ export class ContextSqlStore {
       a.responseHash = ContextSqlStore.str(rows[i], 'response_hash');
       a.errorCode = ContextSqlStore.str(rows[i], 'error_code');
       a.summaryText = ContextSqlStore.str(rows[i], 'summary_text');
+      a.requestBytesHash = ContextSqlStore.str(rows[i], 'request_bytes_hash');
+      a.createdAt = ContextSqlStore.num(rows[i], 'created_at');
       state.attempts.push(a);
     }
 
@@ -391,6 +399,7 @@ export class ContextSqlStore {
         c.state = ContextSqlStore.str(crows[k], 'state');
         c.resultText = ContextSqlStore.str(crows[k], 'result_text');
         c.itemId = ContextSqlStore.str(crows[k], 'item_id');
+        c.isError = ContextSqlStore.num(crows[k], 'is_error') === 1;
         b.calls.push(c);
       }
       state.toolBatches.push(b);

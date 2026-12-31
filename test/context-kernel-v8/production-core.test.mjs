@@ -250,3 +250,80 @@ test('production kernel: prepare/arm/complete turn, tool batch execution+seal, t
   const frameAfter2 = ContextProjection.buildRequestFrame(state, hash);
   assert.ok(frameAfter2.bytes.startsWith(frameAfter.bytes));
 });
+
+import { ContextLoopProjection } from './gen-prod/ContextLoopProjection.ts';
+
+test('production loop projection: reasoning preserved, tool calls grouped with outputs, Files API modes projected, append-only prefix stable', () => {
+  const state = ContextStateOps.newState(deepseekProfile(), hash);
+  const inp = ContextDeliveryOps.acceptInput(state, 'client-lp1', 'payload');
+  const u1 = ContextDeliveryOps.materializeInput(state, inp.inputId, 'look at this image');
+  const pngHash = hash.sha256Hex('png-bytes');
+  const att = ContextStateOps.appendAttachment(state, u1.itemId, 'user_message', 0, 'a.png', 'image/png', 'image', 'upload', pngHash, 4, 'attachments/a.png');
+  const ep = ContextProjection.endpointKey(state.profile, hash);
+  ContextStateOps.registerAttachmentBinding(state, att.itemId, ep, 'file_id', 'file-abc', '', pngHash, 'txn-bind');
+
+  const k = new ContextKernel(state, hash);
+  const prep = k.prepareTurn({});
+  assert.ok(prep.ok);
+  const arm = k.armAttempt(prep.attemptId, 0);
+  assert.ok(arm.ok);
+  const done = k.completeTurn(prep.attemptId, {
+    text: '', complete: true, finishReason: 'tool_calls',
+    toolCalls: [{ name: 'view_image', argsJson: '{"path":"a.png"}' }],
+    reasoning: 'I should look at the image first.', thinkingSignature: 'tsig-1', redactedThinking: 'redacted-1', reasoningItems: '[{"type":"reasoning"}]',
+    promptTokens: 100, completionTokens: 20, responseHash: hash.sha256Hex('r1'),
+  });
+  assert.ok(done.ok, done.code + ' ' + done.status);
+  assert.equal(done.status, 'TOOL_CALLS_PENDING');
+  assert.equal(k.beginToolExecution(done.batchId, done.callUids[0]).ok, true);
+  const rec = k.recordToolResult(done.batchId, done.callUids[0], 'image loaded', true);
+  assert.ok(rec.ok, rec.code);
+  assert.equal(rec.status, 'TOOL_BATCH_SEALED');
+  const outItem = state.items[state.items.length - 1];
+  assert.equal(outItem.kind, 'function_call_output');
+  const outAtt = ContextStateOps.appendAttachment(state, outItem.itemId, 'tool_output', 0, 'result.png', 'image/png', 'image', 'tool_image', hash.sha256Hex('out-png'), 7, 'attachments/result.png');
+  const outHash = hash.sha256Hex('out-png');
+  ContextStateOps.registerAttachmentBinding(state, outAtt.itemId, ep, 'url', '', 'https://example.com/result.png', outHash, 'txn-bind2');
+
+  const proj1 = ContextLoopProjection.project(state, hash);
+  assert.equal(proj1.systemPrompt, 'STATIC SYSTEM PROMPT');
+  assert.equal(proj1.messages.length, 2);
+  assert.equal(proj1.messages[0].kind, 'user_message');
+  assert.equal(proj1.messages[0].text, 'look at this image');
+  assert.equal(proj1.messages[0].attachments.length, 1);
+  assert.equal(proj1.messages[0].attachments[0].mode, 'file_id');
+  assert.equal(proj1.messages[0].attachments[0].fileId, 'file-abc');
+  assert.equal(proj1.messages[0].attachments[0].contentSha256, pngHash);
+  const am = proj1.messages[1];
+  assert.equal(am.kind, 'assistant_message');
+  assert.equal(am.reasoning, 'I should look at the image first.');
+  assert.equal(am.thinkingSignature, 'tsig-1');
+  assert.equal(am.redactedThinking, 'redacted-1');
+  assert.equal(am.reasoningItems, '[{"type":"reasoning"}]');
+  assert.equal(am.toolCalls.length, 1);
+  assert.equal(am.toolCalls[0].name, 'view_image');
+  assert.equal(am.toolCalls[0].outputFound, true);
+  assert.equal(am.toolCalls[0].outputText, 'image loaded');
+  assert.equal(am.toolCalls[0].isError, true);
+  assert.equal(am.toolCalls[0].outputAttachments.length, 1);
+  assert.equal(am.toolCalls[0].outputAttachments[0].mode, 'url');
+  assert.equal(am.toolCalls[0].outputAttachments[0].url, 'https://example.com/result.png');
+
+  // append-only host snapshots preserve the earlier projected message prefix
+  const before = JSON.stringify(proj1.messages);
+  const h1 = ContextStateOps.appendHostContextIfChanged(state, 'runtime', '【运行时上下文】snapshot v1', hash);
+  assert.equal(h1.appended, true);
+  const h2 = ContextStateOps.appendHostContextIfChanged(state, 'runtime', '【运行时上下文】snapshot v1', hash);
+  assert.equal(h2.appended, false);
+  const proj2 = ContextLoopProjection.project(state, hash);
+  assert.ok(JSON.stringify(proj2.messages).startsWith(before.slice(0, before.length - 1)));
+  assert.equal(proj2.messages[2].kind, 'host_context');
+  assert.ok(proj2.messages[2].text.includes('snapshot v1'));
+  assert.ok(proj2.messages[2].text.includes('取代此前所有runtime快照'));
+
+  // reasoning item also survives the canonical request frame
+  const frame = ContextProjection.buildRequestFrame(state, hash);
+  assert.match(frame.bytes, /"reasoning":"I should look at the image first\."/);
+  assert.match(frame.bytes, /"thinkingSignature":"tsig-1"/);
+  assert.match(frame.bytes, /"isError":true/);
+});

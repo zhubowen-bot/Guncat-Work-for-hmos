@@ -70,11 +70,16 @@ export class ContextStateOps {
     return ContextStateOps.pushItem(state, it);
   }
 
-  static appendAssistantMessage(state: ContextState, text: string): ContextItem {
+  static appendAssistantMessage(state: ContextState, text: string, reasoning: string = '',
+    thinkingSignature: string = '', redactedThinking: string = '', reasoningItems: string = ''): ContextItem {
     const it: ContextItem = new ContextItem();
     it.kind = 'assistant_message';
     it.role = 'assistant';
     it.text = text;
+    it.reasoning = reasoning;
+    it.thinkingSignature = thinkingSignature;
+    it.redactedThinking = redactedThinking;
+    it.reasoningItems = reasoningItems;
     it.source = 'assistant';
     return ContextStateOps.pushItem(state, it);
   }
@@ -90,12 +95,13 @@ export class ContextStateOps {
     return ContextStateOps.pushItem(state, it);
   }
 
-  static appendToolOutput(state: ContextState, callUid: string, outputText: string): ContextItem {
+  static appendToolOutput(state: ContextState, callUid: string, outputText: string, isError: boolean = false): ContextItem {
     const it: ContextItem = new ContextItem();
     it.kind = 'function_call_output';
     it.role = 'tool';
     it.text = outputText;
     it.callUid = callUid;
+    it.isError = isError;
     it.source = 'tool';
     return ContextStateOps.pushItem(state, it);
   }

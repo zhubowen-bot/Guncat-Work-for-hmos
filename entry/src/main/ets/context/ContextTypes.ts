@@ -66,6 +66,14 @@ export class ContextItem {
   attachmentId: string = '';
   attachmentIds: string[] = [];
   inputId: string = '';
+  // Protocol reasoning fidelity: DeepSeek requires reasoning_content echoed when tools are present;
+  // Anthropic requires thinking signatures; Responses keeps raw reasoning items.
+  reasoning: string = '';
+  thinkingSignature: string = '';
+  redactedThinking: string = '';
+  reasoningItems: string = '';
+  isError: boolean = false;
+  parsedText: string = '';
 }
 
 export class ContextCheckpoint {
@@ -181,6 +189,7 @@ export class ToolCallState {
   toolName: string = '';
   state: string = 'pending'; // pending|executing|completed|aborted|unknown
   resultText: string = '';
+  isError: boolean = false;
   itemId: string = '';
 }
 

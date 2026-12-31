@@ -253,12 +253,17 @@ export class ContextProjection {
           blocks.push({ role: 'user', content: parts });
         }
       } else if (it.kind === 'assistant_message') {
-        blocks.push({ role: 'assistant', text: it.text });
+        const ab: Record<string, Object> = { role: 'assistant', text: it.text };
+        if (it.reasoning !== '') { ab['reasoning'] = it.reasoning; }
+        if (it.thinkingSignature !== '') { ab['thinkingSignature'] = it.thinkingSignature; }
+        if (it.redactedThinking !== '') { ab['redactedThinking'] = it.redactedThinking; }
+        if (it.reasoningItems !== '') { ab['reasoningItems'] = it.reasoningItems; }
+        blocks.push(ab);
       } else if (it.kind === 'function_call') {
         blocks.push({ role: 'function_call', callUid: it.callUid, name: it.role, argsJson: it.text });
       } else if (it.kind === 'function_call_output') {
         const atts: ContextItem[] = attachmentsByParent[it.itemId] !== undefined ? attachmentsByParent[it.itemId] : [];
-        const block: Record<string, Object> = { role: 'function_call_output', callUid: it.callUid, output: it.text };
+        const block: Record<string, Object> = { role: 'function_call_output', callUid: it.callUid, output: it.text, isError: it.isError };
         if (atts.length > 0) {
           const arr: Object[] = [];
           for (let k: number = 0; k < atts.length; k++) {

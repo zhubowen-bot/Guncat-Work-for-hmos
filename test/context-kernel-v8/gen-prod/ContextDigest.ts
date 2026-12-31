@@ -14,7 +14,9 @@ export class ContextDigest {
         itemId: it.itemId, ownerThreadId: it.ownerThreadId, historySequence: it.historySequence,
         kind: it.kind, role: it.role, text: it.text, source: it.source, installArtifact: it.installArtifact,
         parentItemId: it.parentItemId, callUid: it.callUid, channel: it.channel, attachmentId: it.attachmentId,
-        inputId: it.inputId,
+        inputId: it.inputId, reasoning: it.reasoning, thinkingSignature: it.thinkingSignature,
+        redactedThinking: it.redactedThinking, reasoningItems: it.reasoningItems, isError: it.isError,
+        parsedText: it.parsedText,
       });
     }
     const threads: Object[] = [];
@@ -89,7 +91,7 @@ export class ContextDigest {
       itemDeliveries: deliveries,
       inputs: inputs,
       attempts: state.attempts.map(a => ({ attemptId: a.attemptId, kind: a.kind, state: a.state, threadId: a.threadId, baseGeneration: a.baseGeneration, baseHeadSequence: a.baseHeadSequence, baseCheckpointId: a.baseCheckpointId, coveredItemIds: a.coveredItemIds, coveredInputIds: a.coveredInputIds, responseHash: a.responseHash, errorCode: a.errorCode })),
-      toolBatches: state.toolBatches.map(b => ({ batchId: b.batchId, threadId: b.threadId, state: b.state, calls: b.calls.map(c => ({ callUid: c.callUid, ordinal: c.ordinal, toolName: c.toolName, state: c.state, resultText: c.resultText })), outputItemIds: b.outputItemIds })),
+      toolBatches: state.toolBatches.map(b => ({ batchId: b.batchId, threadId: b.threadId, state: b.state, calls: b.calls.map(c => ({ callUid: c.callUid, ordinal: c.ordinal, toolName: c.toolName, state: c.state, resultText: c.resultText, isError: c.isError })), outputItemIds: b.outputItemIds })),
       activeRunId: state.activeRunId,
       runGeneration: state.runGeneration,
       itemCount: state.items.length,

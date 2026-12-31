@@ -104,16 +104,16 @@ export class ContextSessionService {
     return this.run(txnId, 'begin_tool', (st: ContextState, k: ContextKernel): KernelResult => k.beginToolExecution(batchId, callUid));
   }
 
-  recordToolResult(txnId: string, batchId: string, callUid: string, outputText: string): CommandOutcome {
-    return this.run(txnId, 'record_tool', (st: ContextState, k: ContextKernel): KernelResult => k.recordToolResult(batchId, callUid, outputText));
+  recordToolResult(txnId: string, batchId: string, callUid: string, outputText: string, isError: boolean = false): CommandOutcome {
+    return this.run(txnId, 'record_tool', (st: ContextState, k: ContextKernel): KernelResult => k.recordToolResult(batchId, callUid, outputText, isError));
   }
 
   requestCompaction(txnId: string): CommandOutcome {
     return this.run(txnId, 'request_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.requestCompaction());
   }
 
-  recordCompactionResult(txnId: string, attemptId: string, resp: SummaryResponse): CommandOutcome {
-    return this.run(txnId, 'record_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.recordCompactionResult(attemptId, resp));
+  recordCompactionResult(txnId: string, attemptId: string, resp: SummaryResponse, pinnedText: string = ''): CommandOutcome {
+    return this.run(txnId, 'record_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.recordCompactionResult(attemptId, resp, pinnedText));
   }
 
   appendHostContext(txnId: string, channel: string, text: string): CommandOutcome {

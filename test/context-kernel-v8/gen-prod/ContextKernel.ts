@@ -25,6 +25,10 @@ export class CompleteResponse {
   promptTokens: number = 0;
   completionTokens: number = 0;
   responseHash: string = '';
+  reasoning: string = '';
+  thinkingSignature: string = '';
+  redactedThinking: string = '';
+  reasoningItems: string = '';
 }
 
 export class SummaryResponse {
@@ -248,7 +252,7 @@ export class ContextKernel {
       res.code = 'INCOMPLETE_RESPONSE';
       return res;
     }
-    const assistant: ContextItem = ContextStateOps.appendAssistantMessage(this.state, response.text);
+    const assistant: ContextItem = ContextStateOps.appendAssistantMessage(this.state, response.text, response.reasoning, response.thinkingSignature, response.redactedThinking, response.reasoningItems);
     a.state = 'finished';
     a.responseHash = response.responseHash;
     this.recordUsage(a, response.promptTokens, response.completionTokens);
@@ -324,7 +328,7 @@ export class ContextKernel {
     return res;
   }
 
-  recordToolResult(batchId: string, callUid: string, outputText: string): KernelResult {
+  recordToolResult(batchId: string, callUid: string, outputText: string, isError: boolean = false): KernelResult {
     const res: KernelResult = new KernelResult();
     const batch: ToolBatchState | null = this.findBatch(batchId);
     if (batch === null || batch.state !== 'open') {
@@ -344,6 +348,7 @@ export class ContextKernel {
     }
     target.state = 'completed';
     target.resultText = outputText;
+    target.isError = isError;
     // Seal when all calls terminal (completed|aborted|unknown).
     let allTerminal: boolean = true;
     for (let i: number = 0; i < batch.calls.length; i++) {
@@ -357,7 +362,7 @@ export class ContextKernel {
       for (let i: number = 0; i < batch.calls.length; i++) {
         const c: ToolCallState = batch.calls[i];
         const outText: string = c.state === 'completed' ? c.resultText : 'aborted';
-        const outItem: ContextItem = ContextStateOps.appendToolOutput(this.state, c.callUid, outText);
+        const outItem: ContextItem = ContextStateOps.appendToolOutput(this.state, c.callUid, outText, c.state === 'completed' ? c.isError : false);
         batch.outputItemIds.push(outItem.itemId);
       }
       batch.state = 'sealed';
@@ -398,7 +403,7 @@ export class ContextKernel {
     return res;
   }
 
-  recordCompactionResult(attemptId: string, resp: SummaryResponse): KernelResult {
+  recordCompactionResult(attemptId: string, resp: SummaryResponse, pinnedText: string = ''): KernelResult {
     const res: KernelResult = new KernelResult();
     const a: OutboundAttempt | null = this.findAttempt(attemptId);
     if (a === null || a.kind !== 'compaction') {
@@ -433,7 +438,7 @@ export class ContextKernel {
       res.code = check.reason;
       return res;
     }
-    const cp = ContextStateOps.compactThread(this.state, resp.summaryText, '', 0);
+    const cp = ContextStateOps.compactThread(this.state, resp.summaryText, pinnedText, 0);
     a.state = 'finished';
     a.summaryText = resp.summaryText;
     a.responseHash = resp.responseHash;
