@@ -304,6 +304,15 @@ test('protocol golden: REAL ContextLoopBridge + REAL protocol body builders prod
       'anthropic earlier messages must stay prefix-stable');
     const newLast = b2.anthropic.messages[b2.anthropic.messages.length - 1];
     assert.equal(newLast.role, 'user');
+    // Token/block-level cache prefix is still preserved: the old last message's content is an exact
+    // prefix of the merged content (string prefix or block-array prefix); only JSON closing bytes change.
+    if (typeof prevAnthLast.content === 'string' && typeof newLast.content === 'string') {
+      assert.ok(newLast.content.startsWith(prevAnthLast.content), 'merged anthropic text tail must keep old string as prefix');
+    } else {
+      assert.ok(Array.isArray(prevAnthLast.content) && Array.isArray(newLast.content));
+      assert.deepEqual(newLast.content.slice(0, prevAnthLast.content.length), prevAnthLast.content,
+        'merged anthropic block tail must keep old content blocks as exact prefix');
+    }
     assert.ok(JSON.stringify(newLast.content).includes('new tail message after snapshot'),
       'merged anthropic user tail must contain appended text');
   } else {
