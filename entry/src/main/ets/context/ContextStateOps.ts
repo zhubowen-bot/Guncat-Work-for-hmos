@@ -1,5 +1,5 @@
 // ContextStateOps: deterministic append/compaction/binding operations for v8 kernel pure slice.
-import {
+import { PinConstraint,
   ContextState, ContextProfile, ContextItem, ContextThreadState, ContextCheckpoint,
   ContextAttachment, AttachmentFileBinding, HostContextSnapshot, ContextEvent, HashProvider,
   RUNTIME_SNAPSHOT_PREFIX, PROJECT_INSTRUCTIONS_PREFIX, SUMMARY_PREFIX,
@@ -215,6 +215,63 @@ export class ContextStateOps {
 
   // Compact visible history into replacement vector [M_new?][H_new(latest host)?][S_new][raw tail].
   // Summary is FREE-TEXT; no section/marker/citation validation here.
+  static addPin(state: ContextState, sourceKind: string, sourceItemId: string, sourceMessageId: string,
+    text: string, pinId: string = ''): PinConstraint {
+    if (sourceKind !== 'user_message' && sourceKind !== 'ask_user_question') {
+      throw new Error('INVALID_PIN_SOURCE_KIND');
+    }
+    if (text.trim() === '') {
+      throw new Error('EMPTY_PIN_TEXT');
+    }
+    for (let i: number = 0; i < state.pins.length; i++) {
+      const p: PinConstraint = state.pins[i];
+      if (p.sourceKind === sourceKind && p.sourceItemId === sourceItemId &&
+        p.sourceMessageId === sourceMessageId && p.text === text) {
+        p.active = true;
+        return p;
+      }
+    }
+    const pin: PinConstraint = new PinConstraint();
+    pin.pinId = pinId !== '' ? pinId : 'pin_' + state.nextPinNum.toString();
+    if (pinId === '' || pinId === pin.pinId) {
+      state.nextPinNum++;
+    }
+    pin.sourceKind = sourceKind;
+    pin.sourceItemId = sourceItemId;
+    pin.sourceMessageId = sourceMessageId;
+    pin.text = text;
+    pin.seq = state.pins.length + 1;
+    pin.active = true;
+    state.pins.push(pin);
+    return pin;
+  }
+
+  static unpin(state: ContextState, pinId: string): PinConstraint {
+    for (let i: number = 0; i < state.pins.length; i++) {
+      if (state.pins[i].pinId === pinId) {
+        state.pins[i].active = false;
+        return state.pins[i];
+      }
+    }
+    throw new Error('PIN_NOT_FOUND');
+  }
+
+  // Render ONLY explicitly active pinned constraints; no automatic extraction from history.
+  static renderPinnedConstraints(state: ContextState): string {
+    const lines: string[] = [];
+    for (let i: number = 0; i < state.pins.length; i++) {
+      const p: PinConstraint = state.pins[i];
+      if (!p.active) {
+        continue;
+      }
+      lines.push('- [pin ' + p.pinId + ' | ' + p.sourceKind + '] ' + p.text);
+    }
+    if (lines.length === 0) {
+      return '';
+    }
+    return '【用户显式钉住的约束/回答（必须保留）】\n' + lines.join('\n');
+  }
+
   static compactThread(state: ContextState, summaryText: string, pinnedText: string = '', keepTailCount: number = 0): ContextCheckpoint {
     const t: ContextThreadState = ContextStateOps.activeThread(state);
     const visible: ContextItem[] = ContextProjection.visibleItems(state);

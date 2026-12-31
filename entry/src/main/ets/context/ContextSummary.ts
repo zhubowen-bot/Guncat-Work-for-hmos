@@ -1,5 +1,5 @@
 // ContextSummary: free-text summary gate (Codex-style) + fixed 1M budget decision.
-import { CONTEXT_BUDGET_TOKENS, AUTO_COMPACT_THRESHOLD_TOKENS, SummaryValidationInput, SummaryValidationResult } from './ContextTypes';
+import { CONTEXT_BUDGET_TOKENS, AUTO_COMPACT_THRESHOLD_TOKENS, SummaryValidationInput, SummaryValidationResult, BudgetLedgerEntry } from './ContextTypes';
 
 export class SummaryGate {
   // Basic checks only. Deliberately NO sections/markers/citations/alias/structure checks.
@@ -56,5 +56,74 @@ export class FixedBudget {
     d.ok = true;
     d.needsCompact = estimatedTokens > AUTO_COMPACT_THRESHOLD_TOKENS;
     return d;
+  }
+}
+
+
+// Evaluated budget result (raw + calibrated estimate, fixed policy thresholds).
+export class BudgetEvaluation {
+  rawEstimateTokens: number = 0;
+  calibratedEstimateTokens: number = 0;
+  effectiveEstimateTokens: number = 0; // conservative: max(raw, calibrated)
+  calibrationRatio: number = 1;
+  thresholdTokens: number = AUTO_COMPACT_THRESHOLD_TOKENS;
+  hardLimitTokens: number = CONTEXT_BUDGET_TOKENS;
+  needsCompact: boolean = false;
+  overHard: boolean = false;
+  supported: boolean = true;
+  code: string = '';
+  ok: boolean = true;
+}
+
+// Fixed 1M / 850k budget policy with conservative calibration from the last real provider usage.
+// If provider usage shows the frame estimate underestimates tokens, the ratio scales it up;
+// if it overestimates, we keep the raw estimate (never under-count the window).
+export class BudgetLedger {
+  static latestCalibrationRatio(entries: BudgetLedgerEntry[]): number {
+    for (let i: number = entries.length - 1; i >= 0; i--) {
+      const e: BudgetLedgerEntry = entries[i];
+      if (e.kind === 'turn' && e.providerPromptTokens > 0 && e.rawEstimateTokens > 0) {
+        let ratio: number = e.providerPromptTokens / e.rawEstimateTokens;
+        if (ratio < 1) {
+          return 1;
+        }
+        if (ratio < 0.25) {
+          return 0.25;
+        }
+        if (ratio > 4) {
+          return 4;
+        }
+        return ratio;
+      }
+    }
+    return 1;
+  }
+
+  static evaluate(rawEstimateTokens: number, entries: BudgetLedgerEntry[], contextWindowTokens: number = CONTEXT_BUDGET_TOKENS): BudgetEvaluation {
+    const out: BudgetEvaluation = new BudgetEvaluation();
+    out.rawEstimateTokens = rawEstimateTokens;
+    const ratio: number = BudgetLedger.latestCalibrationRatio(entries);
+    out.calibrationRatio = ratio;
+    out.calibratedEstimateTokens = Math.ceil(rawEstimateTokens * ratio);
+    out.effectiveEstimateTokens = out.calibratedEstimateTokens > rawEstimateTokens ?
+      out.calibratedEstimateTokens : rawEstimateTokens;
+    out.thresholdTokens = AUTO_COMPACT_THRESHOLD_TOKENS;
+    out.hardLimitTokens = contextWindowTokens;
+    out.supported = FixedBudget.supportsModelWindow(contextWindowTokens);
+    if (!out.supported) {
+      out.ok = false;
+      out.code = 'UNSUPPORTED_SMALL_WINDOW_MODEL';
+      return out;
+    }
+    if (out.effectiveEstimateTokens > contextWindowTokens) {
+      out.ok = false;
+      out.overHard = true;
+      out.code = 'BLOCKED_CONTEXT_CAPACITY';
+      return out;
+    }
+    out.ok = true;
+    out.needsCompact = out.effectiveEstimateTokens > AUTO_COMPACT_THRESHOLD_TOKENS;
+    out.code = out.needsCompact ? 'needs_compact' : 'ok';
+    return out;
   }
 }

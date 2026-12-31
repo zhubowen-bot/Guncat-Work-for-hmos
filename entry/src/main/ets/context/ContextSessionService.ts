@@ -159,6 +159,25 @@ export class ContextSessionService {
     });
   }
 
+  // Explicit user pin of a user_message or ask_user_question answer text (never auto-extracted).
+  pinItem(txnId: string, sourceKind: string, sourceItemId: string, sourceMessageId: string, text: string): CommandOutcome {
+    return this.actor.submit(txnId, 'pin_item', (st: ContextState): string => {
+      const pin = ContextStateOps.addPin(st, sourceKind, sourceItemId, sourceMessageId, text);
+      return '{"ok":true,"pinId":"' + pin.pinId + '"}';
+    });
+  }
+
+  unpinItem(txnId: string, pinId: string): CommandOutcome {
+    return this.actor.submit(txnId, 'unpin_item', (st: ContextState): string => {
+      try {
+        const pin = ContextStateOps.unpin(st, pinId);
+        return '{"ok":true,"pinId":"' + pin.pinId + '"}';
+      } catch (e) {
+        return '{"ok":false,"code":"' + (e as Error).message + '"}';
+      }
+    });
+  }
+
   prepareTurn(txnId: string, inputTexts: Record<string, string>): CommandOutcome {
     return this.run(txnId, 'prepare_turn', (st: ContextState, k: ContextKernel): KernelResult => k.prepareTurn(inputTexts));
   }
@@ -195,8 +214,9 @@ export class ContextSessionService {
     return this.run(txnId, 'request_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.requestCompaction());
   }
 
-  recordCompactionResult(txnId: string, attemptId: string, resp: SummaryResponse, pinnedText: string = ''): CommandOutcome {
-    return this.run(txnId, 'record_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.recordCompactionResult(attemptId, resp, pinnedText));
+  recordCompactionResult(txnId: string, attemptId: string, resp: SummaryResponse, pinnedText: string = '',
+    trigger: string = 'auto', durationMs: number = 0): CommandOutcome {
+    return this.run(txnId, 'record_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.recordCompactionResult(attemptId, resp, pinnedText, trigger, durationMs));
   }
 
   appendHostContext(txnId: string, channel: string, text: string): CommandOutcome {

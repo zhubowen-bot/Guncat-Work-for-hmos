@@ -297,9 +297,9 @@ export class ContextProjection {
     return blocks;
   }
 
-  // Build deterministic framed request bytes and enforce append-only prefix continuity.
-  // explicitInvalidation ('compaction' | 'profile_change' | ...) is required when prefix is rewritten.
-  static buildRequestFrame(state: ContextState, hash: HashProvider, explicitInvalidation: string = '', checkpointId: string = ''): RequestFrame {
+  // Pure composition of the deterministic framed request (no state mutation). Used for budget
+  // evaluation/audit without consuming pending invalidation.
+  static composeFrame(state: ContextState, hash: HashProvider): RequestFrame {
     const profileHash: string = ContextProjection.profileHash(state.profile, hash);
     const header: string = CanonicalJson.encode({
       version: 'v8-request-1',
@@ -318,6 +318,16 @@ export class ContextProjection {
     const frame: RequestFrame = new RequestFrame();
     frame.bytes = bytes;
     frame.hash = frameHash;
+    return frame;
+  }
+
+  // Build deterministic framed request bytes and enforce append-only prefix continuity.
+  // explicitInvalidation ('compaction' | 'profile_change' | ...) is required when prefix is rewritten.
+  static buildRequestFrame(state: ContextState, hash: HashProvider, explicitInvalidation: string = '', checkpointId: string = ''): RequestFrame {
+    const profileHash: string = ContextProjection.profileHash(state.profile, hash);
+    const frame: RequestFrame = ContextProjection.composeFrame(state, hash);
+    const bytes: string = frame.bytes;
+    const frameHash: string = frame.hash;
 
     if (state.lastRequestBytes !== '' && state.lastRequestBytes !== bytes) {
       const appendOnly: boolean = bytes.indexOf(state.lastRequestBytes) === 0;

@@ -3,13 +3,13 @@
 // Storage/actor/network are adapters outside this file; no HarmonyOS imports.
 import {
   ContextState, ContextItem, ContextThreadState, OutboundAttempt, ToolCallState, ToolBatchState,
-  ContextUsageRecord, ContextEvent, HashProvider, SummaryValidationInput,
+  ContextUsageRecord, ContextEvent, HashProvider, SummaryValidationInput, BudgetLedgerEntry, CompactionRecord,
 } from './ContextTypes.ts';
 import { ContextProjection, RequestFrame } from './ContextProjection.ts';
 import { ContextStateOps } from './ContextStateOps.ts';
 import { ContextDeliveryOps } from './ContextDeliveryOps.ts';
 import { ContextDigest } from './ContextDigest.ts';
-import { SummaryGate, FixedBudget, BudgetDecision } from './ContextSummary.ts';
+import { SummaryGate, FixedBudget, BudgetDecision, BudgetLedger, BudgetEvaluation } from './ContextSummary.ts';
 import { CONTEXT_BUDGET_TOKENS, SummaryValidationResult } from './ContextTypes.ts';
 
 export class ToolCallRequest {
@@ -156,12 +156,13 @@ export class ContextKernel {
       res.code = 'CACHE_OR_PROJECTION_ERROR';
       return res;
     }
-    const estimate: number = Math.ceil(frame.bytes.length / 4);
-    const budget: BudgetDecision = FixedBudget.decide(estimate, CONTEXT_BUDGET_TOKENS);
-    if (!budget.ok) {
-      res.code = budget.code;
+    const rawEstimate: number = Math.ceil(frame.bytes.length / 4);
+    const evaluation: BudgetEvaluation = BudgetLedger.evaluate(rawEstimate, this.state.budgetLedger);
+    if (!evaluation.ok) {
+      res.code = evaluation.code;
       return res;
     }
+    const estimate: number = evaluation.effectiveEstimateTokens;
     const t: ContextThreadState = this.activeThread();
     const a: OutboundAttempt = new OutboundAttempt();
     a.attemptId = 'at_' + this.state.nextAttemptNum.toString();
@@ -176,6 +177,17 @@ export class ContextKernel {
     a.requestBytesHash = frame.hash;
     a.estimatedTokens = estimate;
     this.state.attempts.push(a);
+    const ledgerEntry: BudgetLedgerEntry = new BudgetLedgerEntry();
+    ledgerEntry.attemptId = a.attemptId;
+    ledgerEntry.kind = 'turn';
+    ledgerEntry.model = this.state.profile.model;
+    ledgerEntry.protocol = this.state.profile.protocol;
+    ledgerEntry.frameChars = frame.bytes.length;
+    ledgerEntry.estimatedTokens = estimate;
+    ledgerEntry.rawEstimateTokens = rawEstimate;
+    ledgerEntry.thresholdTokens = evaluation.thresholdTokens;
+    ledgerEntry.decisionCode = evaluation.code;
+    this.state.budgetLedger.push(ledgerEntry);
     const vis: ContextItem[] = ContextProjection.visibleItems(this.state);
     const coveredItems: string[] = [];
     for (let i: number = 0; i < vis.length; i++) {
@@ -217,13 +229,20 @@ export class ContextKernel {
       res.code = 'STALE_PLAN';
       return res;
     }
-    const est: number = actualEstimatedPromptTokens > 0 ? actualEstimatedPromptTokens : a.estimatedTokens;
-    const d: BudgetDecision = FixedBudget.decide(est, CONTEXT_BUDGET_TOKENS);
-    if (!d.ok) {
-      res.code = d.code;
+    const rawEst: number = actualEstimatedPromptTokens > 0 ? actualEstimatedPromptTokens : a.estimatedTokens;
+    const ev: BudgetEvaluation = BudgetLedger.evaluate(rawEst, this.state.budgetLedger);
+    if (!ev.ok) {
+      res.code = ev.code;
       return res;
     }
-    a.estimatedTokens = est;
+    a.estimatedTokens = ev.effectiveEstimateTokens;
+    const le: BudgetLedgerEntry | null = this.findBudgetEntry(a.attemptId);
+    if (le !== null) {
+      le.rawEstimateTokens = rawEst;
+      le.estimatedTokens = ev.effectiveEstimateTokens;
+      le.thresholdTokens = ev.thresholdTokens;
+      le.decisionCode = ev.code;
+    }
     a.state = 'armed';
     res.ok = true;
     res.status = 'ARMED';
@@ -305,7 +324,28 @@ export class ContextKernel {
     return res;
   }
 
+  private findBudgetEntry(attemptId: string): BudgetLedgerEntry | null {
+    for (let i: number = 0; i < this.state.budgetLedger.length; i++) {
+      if (this.state.budgetLedger[i].attemptId === attemptId) {
+        return this.state.budgetLedger[i];
+      }
+    }
+    return null;
+  }
+
   private recordUsage(a: OutboundAttempt, promptTokens: number, completionTokens: number): void {
+    let le: BudgetLedgerEntry | null = this.findBudgetEntry(a.attemptId);
+    if (le === null) {
+      le = new BudgetLedgerEntry();
+      le.attemptId = a.attemptId;
+      le.kind = a.kind;
+      le.model = this.state.profile.model;
+      le.protocol = this.state.profile.protocol;
+      le.decisionCode = a.kind === 'compaction' ? 'compaction' : 'ok';
+      this.state.budgetLedger.push(le);
+    }
+    le.providerPromptTokens = promptTokens;
+    le.providerCompletionTokens = completionTokens;
     const u: ContextUsageRecord = new ContextUsageRecord();
     u.attemptId = a.attemptId;
     u.provider = this.state.profile.provider;
@@ -522,6 +562,13 @@ export class ContextKernel {
     a.baseCheckpointId = t.currentCheckpointId;
     a.requestDigest = ContextDigest.stateDigest(this.state, this.hash);
     this.state.attempts.push(a);
+    const cpLedger: BudgetLedgerEntry = new BudgetLedgerEntry();
+    cpLedger.attemptId = a.attemptId;
+    cpLedger.kind = 'compaction';
+    cpLedger.model = this.state.profile.model;
+    cpLedger.protocol = this.state.profile.protocol;
+    cpLedger.decisionCode = 'compaction';
+    this.state.budgetLedger.push(cpLedger);
     if (this.state.activeRunId !== '') {
       this.state.compactionsInRun++;
     }
@@ -531,7 +578,7 @@ export class ContextKernel {
     return res;
   }
 
-  recordCompactionResult(attemptId: string, resp: SummaryResponse, pinnedText: string = ''): KernelResult {
+  recordCompactionResult(attemptId: string, resp: SummaryResponse, pinnedText: string = '', trigger: string = 'auto', durationMs: number = 0): KernelResult {
     const res: KernelResult = new KernelResult();
     const a: OutboundAttempt | null = this.findAttempt(attemptId);
     if (a === null || a.kind !== 'compaction') {
@@ -550,6 +597,9 @@ export class ContextKernel {
       res.code = 'STALE_PLAN';
       return res;
     }
+    const beforeFrame = ContextProjection.composeFrame(this.state, this.hash);
+    const beforeEval: BudgetEvaluation = BudgetLedger.evaluate(Math.ceil(beforeFrame.bytes.length / 4), this.state.budgetLedger);
+    const triggerName: string = trigger !== '' ? trigger : 'auto';
     const input: SummaryValidationInput = new SummaryValidationInput();
     input.text = resp.summaryText;
     input.complete = resp.complete;
@@ -563,16 +613,69 @@ export class ContextKernel {
       a.errorCode = check.reason;
       a.responseHash = resp.responseHash;
       this.recordUsage(a, resp.promptTokens, resp.completionTokens);
+      const rejected: CompactionRecord = new CompactionRecord();
+      rejected.attemptId = a.attemptId;
+      rejected.trigger = triggerName;
+      rejected.installed = false;
+      rejected.rejectedCode = check.reason;
+      rejected.model = this.state.profile.model;
+      rejected.protocol = this.state.profile.protocol;
+      rejected.beforeFrameChars = beforeFrame.bytes.length;
+      rejected.afterFrameChars = beforeFrame.bytes.length;
+      rejected.beforeEstimatedTokens = beforeEval.effectiveEstimateTokens;
+      rejected.afterEstimatedTokens = beforeEval.effectiveEstimateTokens;
+      rejected.savedTokens = 0;
+      rejected.promptTokens = resp.promptTokens;
+      rejected.completionTokens = resp.completionTokens;
+      rejected.summaryChars = resp.summaryText.length;
+      rejected.durationMs = durationMs;
+      this.state.compactionRecords.push(rejected);
+      const rev: ContextEvent = new ContextEvent();
+      rev.eventType = 'compaction_rejected';
+      rev.payloadJson = '{"attemptId":"' + a.attemptId + '","reason":"' + check.reason + '","trigger":"' + triggerName + '"}';
+      this.state.events.push(rev);
       res.code = check.reason;
       return res;
     }
-    const cp = ContextStateOps.compactThread(this.state, resp.summaryText, pinnedText, 0);
+    const renderedPins: string = ContextStateOps.renderPinnedConstraints(this.state);
+    const effectivePinned: string = pinnedText !== '' && renderedPins !== '' ?
+      pinnedText + '\n' + renderedPins : (pinnedText !== '' ? pinnedText : renderedPins);
+    const cp = ContextStateOps.compactThread(this.state, resp.summaryText, effectivePinned, 0);
     a.state = 'finished';
     a.summaryText = resp.summaryText;
     a.responseHash = resp.responseHash;
     this.recordUsage(a, resp.promptTokens, resp.completionTokens);
     this.state.pendingInvalidationReason = 'compaction';
     this.state.pendingInvalidationCheckpointId = cp.checkpointId;
+    const afterFrame = ContextProjection.composeFrame(this.state, this.hash);
+    const afterEval: BudgetEvaluation = BudgetLedger.evaluate(Math.ceil(afterFrame.bytes.length / 4), this.state.budgetLedger);
+    const rec: CompactionRecord = new CompactionRecord();
+    rec.attemptId = a.attemptId;
+    rec.checkpointId = cp.checkpointId;
+    rec.trigger = triggerName;
+    rec.installed = true;
+    rec.rejectedCode = '';
+    rec.model = this.state.profile.model;
+    rec.protocol = this.state.profile.protocol;
+    rec.beforeFrameChars = beforeFrame.bytes.length;
+    rec.afterFrameChars = afterFrame.bytes.length;
+    rec.beforeEstimatedTokens = beforeEval.effectiveEstimateTokens;
+    rec.afterEstimatedTokens = afterEval.effectiveEstimateTokens;
+    rec.savedTokens = beforeEval.effectiveEstimateTokens - afterEval.effectiveEstimateTokens;
+    rec.promptTokens = resp.promptTokens;
+    rec.completionTokens = resp.completionTokens;
+    rec.summaryChars = resp.summaryText.length;
+    rec.durationMs = durationMs;
+    this.state.compactionRecords.push(rec);
+    const cev: ContextEvent = new ContextEvent();
+    cev.eventType = 'compaction_installed';
+    cev.payloadJson = '{"attemptId":"' + a.attemptId + '","checkpointId":"' + cp.checkpointId +
+      '","trigger":"' + triggerName + '","beforeTokens":' + beforeEval.effectiveEstimateTokens.toString() +
+      ',"afterTokens":' + afterEval.effectiveEstimateTokens.toString() +
+      ',"savedTokens":' + rec.savedTokens.toString() +
+      ',"promptTokens":' + resp.promptTokens.toString() + ',"completionTokens":' + resp.completionTokens.toString() +
+      ',"durationMs":' + durationMs.toString() + ',"model":"' + this.state.profile.model + '"}';
+    this.state.events.push(cev);
     res.ok = true;
     res.status = 'INSTALLED';
     res.attemptId = a.attemptId;

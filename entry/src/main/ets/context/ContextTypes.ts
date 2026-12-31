@@ -214,6 +214,53 @@ export class ContextUsageRecord {
   costMicros: number = 0;
 }
 
+// Explicitly user-pinned constraint/answer (never auto-extracted). Only sourceKind
+// 'user_message' | 'ask_user_question' are accepted; compaction render preserves active pins.
+export class PinConstraint {
+  pinId: string = '';
+  sourceKind: string = '';
+  sourceItemId: string = '';
+  sourceMessageId: string = '';
+  text: string = '';
+  seq: number = 0;
+  active: boolean = true;
+}
+
+// Kernel-owned budget ledger entry per outbound attempt (deterministic; no wall clock).
+export class BudgetLedgerEntry {
+  attemptId: string = '';
+  kind: string = ''; // turn | compaction
+  model: string = '';
+  protocol: string = '';
+  frameChars: number = 0;
+  estimatedTokens: number = 0; // effective (max raw/calibrated) estimate used for budget decision
+  rawEstimateTokens: number = 0;
+  thresholdTokens: number = 0;
+  decisionCode: string = ''; // ok | needs_compact | BLOCKED_CONTEXT_CAPACITY | UNSUPPORTED_SMALL_WINDOW_MODEL
+  providerPromptTokens: number = -1;
+  providerCompletionTokens: number = -1;
+}
+
+// Kernel audit record for every compaction attempt (installed or rejected).
+export class CompactionRecord {
+  attemptId: string = '';
+  checkpointId: string = '';
+  trigger: string = ''; // manual | auto | overflow | boundary
+  installed: boolean = false;
+  rejectedCode: string = '';
+  model: string = '';
+  protocol: string = '';
+  beforeFrameChars: number = 0;
+  afterFrameChars: number = 0;
+  beforeEstimatedTokens: number = 0;
+  afterEstimatedTokens: number = 0;
+  savedTokens: number = 0;
+  promptTokens: number = 0;
+  completionTokens: number = 0;
+  summaryChars: number = 0;
+  durationMs: number = 0;
+}
+
 export class CacheInvalidation {
   reason: string = '';
   oldHash: string = '';
@@ -247,6 +294,10 @@ export class ContextState {
   nextInputNum: number = 1;
   events: ContextEvent[] = [];
   invalidations: CacheInvalidation[] = [];
+  budgetLedger: BudgetLedgerEntry[] = [];
+  compactionRecords: CompactionRecord[] = [];
+  pins: PinConstraint[] = [];
+  nextPinNum: number = 1;
   nextSeq: number = 1;
   nextItemNum: number = 1;
   nextCheckpointNum: number = 1;

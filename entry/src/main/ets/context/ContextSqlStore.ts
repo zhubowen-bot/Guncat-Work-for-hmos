@@ -4,6 +4,7 @@
 import {
   ContextState, ContextProfile, ContextItem, ContextCheckpoint, ContextThreadState, ContextAttachment,
   AttachmentFileBinding, HostContextSnapshot, ItemDeliveryRecord, ContextInput, CacheInvalidation,
+  BudgetLedgerEntry, CompactionRecord, PinConstraint,
   ContextEvent, OutboundAttempt, ToolBatchState, ToolCallState, ContextUsageRecord, HashProvider,
 } from './ContextTypes';
 import { ContextDigest } from './ContextDigest';
@@ -46,6 +47,9 @@ export class ContextSqlStore {
     'CREATE TABLE IF NOT EXISTS usage_records(seq INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id TEXT, provider TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cost_micros INTEGER)',
     'CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT, payload_json TEXT)',
     'CREATE TABLE IF NOT EXISTS cache_invalidations(seq INTEGER PRIMARY KEY AUTOINCREMENT, reason TEXT, old_hash TEXT, new_hash TEXT, checkpoint_id TEXT, profile_hash TEXT)',
+    'CREATE TABLE IF NOT EXISTS budget_ledger(attempt_id TEXT PRIMARY KEY, kind TEXT, model TEXT, protocol TEXT, frame_chars INTEGER, estimated_tokens INTEGER, raw_estimate_tokens INTEGER, threshold_tokens INTEGER, decision_code TEXT, provider_prompt_tokens INTEGER, provider_completion_tokens INTEGER)',
+    'CREATE TABLE IF NOT EXISTS compaction_records(attempt_id TEXT PRIMARY KEY, checkpoint_id TEXT, trigger_name TEXT, installed INTEGER, rejected_code TEXT, model TEXT, protocol TEXT, before_frame_chars INTEGER, after_frame_chars INTEGER, before_estimated_tokens INTEGER, after_estimated_tokens INTEGER, saved_tokens INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER, summary_chars INTEGER, duration_ms INTEGER)',
+    'CREATE TABLE IF NOT EXISTS pins(pin_id TEXT PRIMARY KEY, source_kind TEXT, source_item_id TEXT, source_message_id TEXT, text TEXT, seq INTEGER, active INTEGER)',
     'CREATE TABLE IF NOT EXISTS txn_ledger(txn_id TEXT PRIMARY KEY, command_type TEXT, actor_epoch INTEGER, post_digest TEXT, result_json TEXT)',
   ];
 
@@ -98,6 +102,7 @@ export class ContextSqlStore {
     ContextSqlStore.setMeta(driver, 'nextInputNum', state.nextInputNum.toString());
     ContextSqlStore.setMeta(driver, 'nextAttemptNum', state.nextAttemptNum.toString());
     ContextSqlStore.setMeta(driver, 'nextBatchNum', state.nextBatchNum.toString());
+    ContextSqlStore.setMeta(driver, 'nextPinNum', state.nextPinNum.toString());
     ContextSqlStore.setMeta(driver, 'lastRequestBytes', state.lastRequestBytes);
     ContextSqlStore.setMeta(driver, 'lastRequestHash', state.lastRequestHash);
 
@@ -194,6 +199,27 @@ export class ContextSqlStore {
       const c: CacheInvalidation = state.invalidations[i];
       driver.execute('INSERT INTO cache_invalidations(reason,old_hash,new_hash,checkpoint_id,profile_hash) VALUES(?,?,?,?,?)', [c.reason, c.oldHash, c.newHash, c.checkpointId, c.profileHash]);
     }
+
+    driver.execute('DELETE FROM budget_ledger', []);
+    for (let i: number = 0; i < state.budgetLedger.length; i++) {
+      const b: BudgetLedgerEntry = state.budgetLedger[i];
+      driver.execute('INSERT INTO budget_ledger(attempt_id,kind,model,protocol,frame_chars,estimated_tokens,raw_estimate_tokens,threshold_tokens,decision_code,provider_prompt_tokens,provider_completion_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        [b.attemptId, b.kind, b.model, b.protocol, b.frameChars, b.estimatedTokens, b.rawEstimateTokens, b.thresholdTokens, b.decisionCode, b.providerPromptTokens, b.providerCompletionTokens]);
+    }
+
+    driver.execute('DELETE FROM pins', []);
+    for (let i: number = 0; i < state.pins.length; i++) {
+      const p: PinConstraint = state.pins[i];
+      driver.execute('INSERT INTO pins(pin_id,source_kind,source_item_id,source_message_id,text,seq,active) VALUES(?,?,?,?,?,?,?)',
+        [p.pinId, p.sourceKind, p.sourceItemId, p.sourceMessageId, p.text, p.seq, ContextSqlStore.boolInt(p.active)]);
+    }
+
+    driver.execute('DELETE FROM compaction_records', []);
+    for (let i: number = 0; i < state.compactionRecords.length; i++) {
+      const c: CompactionRecord = state.compactionRecords[i];
+      driver.execute('INSERT INTO compaction_records(attempt_id,checkpoint_id,trigger_name,installed,rejected_code,model,protocol,before_frame_chars,after_frame_chars,before_estimated_tokens,after_estimated_tokens,saved_tokens,prompt_tokens,completion_tokens,summary_chars,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [c.attemptId, c.checkpointId, c.trigger, ContextSqlStore.boolInt(c.installed), c.rejectedCode, c.model, c.protocol, c.beforeFrameChars, c.afterFrameChars, c.beforeEstimatedTokens, c.afterEstimatedTokens, c.savedTokens, c.promptTokens, c.completionTokens, c.summaryChars, c.durationMs]);
+    }
   }
 
   static loadState(driver: SqlDriver): ContextState {
@@ -213,6 +239,7 @@ export class ContextSqlStore {
     state.nextInputNum = parseNum('nextInputNum', 1);
     state.nextAttemptNum = parseNum('nextAttemptNum', 1);
     state.nextBatchNum = parseNum('nextBatchNum', 1);
+    state.nextPinNum = parseNum('nextPinNum', 1);
     state.lastRequestBytes = ContextSqlStore.getMeta(driver, 'lastRequestBytes');
     state.lastRequestHash = ContextSqlStore.getMeta(driver, 'lastRequestHash');
 
@@ -437,6 +464,58 @@ export class ContextSqlStore {
       c.profileHash = ContextSqlStore.str(rows[i], 'profile_hash');
       state.invalidations.push(c);
     }
+    rows = driver.query('SELECT * FROM budget_ledger', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const b: BudgetLedgerEntry = new BudgetLedgerEntry();
+      b.attemptId = ContextSqlStore.str(rows[i], 'attempt_id');
+      b.kind = ContextSqlStore.str(rows[i], 'kind');
+      b.model = ContextSqlStore.str(rows[i], 'model');
+      b.protocol = ContextSqlStore.str(rows[i], 'protocol');
+      b.frameChars = ContextSqlStore.num(rows[i], 'frame_chars');
+      b.estimatedTokens = ContextSqlStore.num(rows[i], 'estimated_tokens');
+      b.rawEstimateTokens = ContextSqlStore.num(rows[i], 'raw_estimate_tokens');
+      b.thresholdTokens = ContextSqlStore.num(rows[i], 'threshold_tokens');
+      b.decisionCode = ContextSqlStore.str(rows[i], 'decision_code');
+      b.providerPromptTokens = ContextSqlStore.num(rows[i], 'provider_prompt_tokens');
+      b.providerCompletionTokens = ContextSqlStore.num(rows[i], 'provider_completion_tokens');
+      state.budgetLedger.push(b);
+    }
+
+    rows = driver.query('SELECT * FROM compaction_records', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const c: CompactionRecord = new CompactionRecord();
+      c.attemptId = ContextSqlStore.str(rows[i], 'attempt_id');
+      c.checkpointId = ContextSqlStore.str(rows[i], 'checkpoint_id');
+      c.trigger = ContextSqlStore.str(rows[i], 'trigger_name');
+      c.installed = ContextSqlStore.num(rows[i], 'installed') === 1;
+      c.rejectedCode = ContextSqlStore.str(rows[i], 'rejected_code');
+      c.model = ContextSqlStore.str(rows[i], 'model');
+      c.protocol = ContextSqlStore.str(rows[i], 'protocol');
+      c.beforeFrameChars = ContextSqlStore.num(rows[i], 'before_frame_chars');
+      c.afterFrameChars = ContextSqlStore.num(rows[i], 'after_frame_chars');
+      c.beforeEstimatedTokens = ContextSqlStore.num(rows[i], 'before_estimated_tokens');
+      c.afterEstimatedTokens = ContextSqlStore.num(rows[i], 'after_estimated_tokens');
+      c.savedTokens = ContextSqlStore.num(rows[i], 'saved_tokens');
+      c.promptTokens = ContextSqlStore.num(rows[i], 'prompt_tokens');
+      c.completionTokens = ContextSqlStore.num(rows[i], 'completion_tokens');
+      c.summaryChars = ContextSqlStore.num(rows[i], 'summary_chars');
+      c.durationMs = ContextSqlStore.num(rows[i], 'duration_ms');
+      state.compactionRecords.push(c);
+    }
+
+    rows = driver.query('SELECT * FROM pins', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const p: PinConstraint = new PinConstraint();
+      p.pinId = ContextSqlStore.str(rows[i], 'pin_id');
+      p.sourceKind = ContextSqlStore.str(rows[i], 'source_kind');
+      p.sourceItemId = ContextSqlStore.str(rows[i], 'source_item_id');
+      p.sourceMessageId = ContextSqlStore.str(rows[i], 'source_message_id');
+      p.text = ContextSqlStore.str(rows[i], 'text');
+      p.seq = ContextSqlStore.num(rows[i], 'seq');
+      p.active = ContextSqlStore.num(rows[i], 'active') === 1;
+      state.pins.push(p);
+    }
+
     return state;
   }
 

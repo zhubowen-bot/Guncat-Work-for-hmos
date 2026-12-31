@@ -381,3 +381,215 @@ test('production session service: profile switch requires explicit profile_chang
   assert.equal(digestSame, true);
   assert.equal(ContextProjection.buildRequestFrame(svc2.getState(), hash).bytes, r2);
 });
+
+import { BudgetLedger, BudgetEvaluation } from './gen-prod/ContextSummary.ts';
+
+test('kernel budget ledger & compaction audit: provider usage calibrates conservative estimates, compaction records installed/rejected facts and survives SQL reopen', () => {
+  // Pure calibration policy: underestimate scaled up (clamped 4x), overestimate kept raw, fixed thresholds.
+  const led = [{ attemptId: 'a1', kind: 'turn', rawEstimateTokens: 1000, providerPromptTokens: 4000, providerCompletionTokens: 10 }];
+  assert.equal(BudgetLedger.latestCalibrationRatio(led), 4);
+  const evOk = BudgetLedger.evaluate(200000, led);
+  assert.equal(evOk.effectiveEstimateTokens, 800000);
+  assert.equal(evOk.needsCompact, false);
+  assert.equal(evOk.overHard, false);
+  const evCompact = BudgetLedger.evaluate(220000, led);
+  assert.equal(evCompact.effectiveEstimateTokens, 880000);
+  assert.equal(evCompact.needsCompact, true);
+  assert.equal(evCompact.ok, true);
+  const evHard = BudgetLedger.evaluate(260000, led);
+  assert.equal(evHard.overHard, true);
+  assert.equal(evHard.ok, false);
+  assert.equal(evHard.code, 'BLOCKED_CONTEXT_CAPACITY');
+  const ledOver = [{ attemptId: 'a1', kind: 'turn', rawEstimateTokens: 1000, providerPromptTokens: 500, providerCompletionTokens: 10 }];
+  assert.equal(BudgetLedger.latestCalibrationRatio(ledOver), 1);
+  const evRaw = BudgetLedger.evaluate(900000, ledOver);
+  assert.equal(evRaw.effectiveEstimateTokens, 900000);
+  assert.equal(evRaw.needsCompact, true);
+
+  const driver = new NodeSqliteDriver();
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash, profile());
+  assert.ok(svc.initSession('init-b', profile()).ok);
+  const u = new LegacyMessageView(); u.id = 'B1'; u.role = 'user'; u.content = 'budget calibration test';
+  assert.ok(svc.ingestConversation('ing-b', [u], null).ok);
+
+  const p1 = svc.prepareTurn('prep-b1', {}); const plan1 = JSON.parse(p1.resultJson); assert.ok(p1.ok, p1.resultJson);
+  const e1 = svc.getState().budgetLedger[0];
+  assert.ok(e1.rawEstimateTokens > 0);
+  assert.equal(e1.kind, 'turn');
+  assert.equal(e1.model, 'deepseek-v4');
+  assert.ok(svc.armAttempt('arm-b1', plan1.attemptId, 0).ok);
+  const promptTokens1 = Math.min(e1.rawEstimateTokens * 2, e1.rawEstimateTokens + 100000);
+  assert.ok(svc.completeTurn('done-b1', plan1.attemptId, {
+    text: 'answer', complete: true, finishReason: 'stop', toolCalls: [],
+    promptTokens: promptTokens1, completionTokens: 5, responseHash: hash.sha256Hex('b1'),
+  }).ok);
+  const e1After = svc.getState().budgetLedger[0];
+  assert.equal(e1After.providerPromptTokens, promptTokens1);
+  assert.equal(e1After.providerCompletionTokens, 5);
+
+  const p2 = svc.prepareTurn('prep-b2', {}); assert.ok(p2.ok, p2.resultJson); const plan2 = JSON.parse(p2.resultJson);
+  const e2 = svc.getState().budgetLedger[svc.getState().budgetLedger.length - 1];
+  assert.ok(e2.rawEstimateTokens > e1.rawEstimateTokens);
+  assert.equal(e2.estimatedTokens, Math.max(e2.rawEstimateTokens, Math.ceil(e2.rawEstimateTokens * (promptTokens1 / e1.rawEstimateTokens))));
+  assert.ok(svc.armAttempt('arm-b2', plan2.attemptId, 0).ok);
+  const done2 = svc.completeTurn('done-b2', plan2.attemptId, {
+    text: 'done', complete: true, finishReason: 'stop', toolCalls: [],
+    promptTokens: 500, completionTokens: 7, responseHash: hash.sha256Hex('b2'),
+  });
+  assert.ok(done2.ok, done2.resultJson);
+
+  // rejected summary audit
+  const cr1 = svc.requestCompaction('creq-b1'); const ca1 = JSON.parse(cr1.resultJson); assert.ok(cr1.ok);
+  assert.ok(svc.armAttempt('carm-b1', ca1.attemptId, 0).ok);
+  const rej = svc.recordCompactionResult('cres-bad', ca1.attemptId, {
+    summaryText: '  ', complete: true, finishReason: 'stop', estimatedOutputTokens: 0, maxOutputTokens: 32768,
+    promptTokens: 300, completionTokens: 2, hasToolCalls: false, responseHash: hash.sha256Hex('bad'),
+  }, 'PIN', 'manual', 45);
+  assert.ok(rej.ok); assert.equal(JSON.parse(rej.resultJson).ok, false);
+  const recsBad = svc.getState().compactionRecords;
+  assert.equal(recsBad.length, 1);
+  assert.equal(recsBad[0].installed, false);
+  assert.equal(recsBad[0].trigger, 'manual');
+  assert.equal(recsBad[0].durationMs, 45);
+  assert.ok(recsBad[0].rejectedCode.length > 0);
+  assert.equal(recsBad[0].savedTokens, 0);
+
+  // add bulk history so compaction genuinely saves tokens
+  const bulk = [];
+  for (let i = 0; i < 24; i++) {
+    const bu = new LegacyMessageView(); bu.id = 'bulk-u-' + i; bu.role = 'user';
+    bu.content = ('上下文历史条目 ' + i + ': ' + 'cache prefix stability evidence and workspace notes. ').repeat(60);
+    const ba = new LegacyMessageView(); ba.id = 'bulk-a-' + i; ba.role = 'assistant';
+    ba.content = ('assistant reply ' + i + ': ' + 'recorded findings and verification details. ').repeat(50);
+    bulk.push(bu); bulk.push(ba);
+  }
+  const bulkRes = svc.ingestConversation('ing-bulk', bulk, null);
+  assert.ok(bulkRes.ok, bulkRes.resultJson);
+
+  // installed summary audit with savings/model/tokens/trigger/duration/pinned text
+  const cr2 = svc.requestCompaction('creq-b2'); const ca2 = JSON.parse(cr2.resultJson); assert.ok(cr2.ok);
+  assert.ok(svc.armAttempt('carm-b2', ca2.attemptId, 0).ok);
+  const ins = svc.recordCompactionResult('cres-good', ca2.attemptId, {
+    summaryText: 'Goal: verify budget ledger. Next: run device checks.',
+    complete: true, finishReason: 'stop', estimatedOutputTokens: 12, maxOutputTokens: 32768,
+    promptTokens: 420, completionTokens: 12, hasToolCalls: false, responseHash: hash.sha256Hex('good'),
+  }, 'PINNED-BUDGET-CONSTRAINT', 'auto', 321);
+  assert.ok(ins.ok, ins.resultJson);
+  assert.equal(JSON.parse(ins.resultJson).status, 'INSTALLED');
+  const rec = svc.getState().compactionRecords[1];
+  assert.equal(rec.installed, true);
+  assert.equal(rec.trigger, 'auto');
+  assert.equal(rec.durationMs, 321);
+  assert.equal(rec.model, 'deepseek-v4');
+  assert.equal(rec.protocol, 'openai-completions');
+  assert.equal(rec.promptTokens, 420);
+  assert.equal(rec.completionTokens, 12);
+  assert.ok(rec.beforeEstimatedTokens > rec.afterEstimatedTokens);
+  assert.ok(rec.savedTokens > 0);
+  assert.ok(rec.beforeFrameChars > rec.afterFrameChars);
+  assert.ok(rec.checkpointId.length > 0);
+  const ev = svc.getState().events.filter(e => e.eventType === 'compaction_installed');
+  assert.ok(ev.length >= 1);
+  assert.match(ev[ev.length - 1].payloadJson, /"trigger":"auto"/);
+  assert.match(ev[ev.length - 1].payloadJson, /"durationMs":321/);
+
+  // SQL roundtrip keeps ledger + audit + digest + frame bytes
+  const digestNow = ContextDigest.stateDigest(svc.getState(), hash);
+  const reopened = new ContextActor(driver, hash, 2);
+  const svc2 = new ContextSessionService(reopened, hash, profile());
+  const st2 = svc2.getState();
+  assert.equal(ContextDigest.stateDigest(st2, hash), digestNow);
+  assert.equal(st2.budgetLedger.length, svc.getState().budgetLedger.length);
+  assert.equal(st2.compactionRecords.length, 2);
+  assert.equal(st2.compactionRecords[1].trigger, 'auto');
+  assert.equal(st2.compactionRecords[1].durationMs, 321);
+  assert.equal(st2.compactionRecords[1].savedTokens, rec.savedTokens);
+  assert.equal(st2.budgetLedger[0].providerPromptTokens, promptTokens1);
+  const prepAfter = svc2.prepareTurn('prep-b3', {});
+  assert.ok(prepAfter.ok, prepAfter.resultJson + ' ' + prepAfter.message);
+  const f2 = ContextProjection.composeFrame(st2, hash);
+  assert.match(f2.bytes, /PINNED-BUDGET-CONSTRAINT/);
+});
+
+test('explicit pin constraints: only user_message/ask_user_question allowed, preserved across compaction without auto-extraction, unpin reflected, persisted+digest', () => {
+  const driver = new NodeSqliteDriver();
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash, profile());
+  assert.ok(svc.initSession('init-pin', profile()).ok);
+  const u = new LegacyMessageView(); u.id = 'PIN-USER-1'; u.role = 'user'; u.content = 'Never drop cache prefix stability.';
+  assert.ok(svc.ingestConversation('ing-pin', [u], null).ok);
+
+  // invalid source kind / empty text rejected conservatively
+  const bad1 = svc.pinItem('pin-bad1', 'assistant_inference', 'x', '', 'auto extracted');
+  assert.equal(bad1.ok, false);
+  const bad2 = svc.pinItem('pin-bad2', 'user_message', 'x', '', '   ');
+  assert.equal(bad2.ok, false);
+  assert.equal(svc.getState().pins.length, 0);
+
+  const p1 = svc.pinItem('pin-1', 'user_message', 'item-x', 'PIN-USER-1', 'Never drop cache prefix stability.');
+  assert.ok(p1.ok, p1.resultJson); const pin1 = JSON.parse(p1.resultJson).pinId;
+  const p2 = svc.pinItem('pin-2', 'ask_user_question', 'tool-call-uid', '', 'User answered: use Files API only, no base64.');
+  assert.ok(p2.ok, p2.resultJson); const pin2 = JSON.parse(p2.resultJson).pinId;
+  // idempotent re-pin same source/text returns same pin
+  const p1again = svc.pinItem('pin-1-again', 'user_message', 'item-x', 'PIN-USER-1', 'Never drop cache prefix stability.');
+  assert.equal(JSON.parse(p1again.resultJson).pinId, pin1);
+  assert.equal(svc.getState().pins.length, 2);
+
+  // bulk history then compact with pinnedText='' -> kernel renders active pins itself
+  const bulk = [];
+  for (let i = 0; i < 12; i++) {
+    const m = new LegacyMessageView(); m.id = 'pin-bulk-' + i; m.role = 'user';
+    m.content = ('filler history ' + i + ' ').repeat(120);
+    bulk.push(m);
+  }
+  assert.ok(svc.ingestConversation('ing-pin-bulk', bulk, null).ok);
+  const cr = svc.requestCompaction('creq-pin'); const ca = JSON.parse(cr.resultJson); assert.ok(cr.ok);
+  assert.ok(svc.armAttempt('carm-pin', ca.attemptId, 0).ok);
+  const ins = svc.recordCompactionResult('cres-pin', ca.attemptId, {
+    summaryText: 'Goal: keep cache stable. Pins preserved by kernel.', complete: true, finishReason: 'stop',
+    estimatedOutputTokens: 15, maxOutputTokens: 32768, promptTokens: 100, completionTokens: 15,
+    hasToolCalls: false, responseHash: hash.sha256Hex('pin-sum'),
+  }, '', 'auto', 10);
+  assert.ok(ins.ok, ins.resultJson); assert.equal(JSON.parse(ins.resultJson).status, 'INSTALLED');
+
+  const pr = svc.prepareTurn('prep-pin', {});
+  assert.ok(pr.ok, pr.resultJson + ' ' + pr.message);
+  const frame1 = svc.requestFrameJson();
+  assert.match(frame1, /Never drop cache prefix stability\./);
+  assert.match(frame1, /User answered: use Files API only, no base64\./);
+  assert.match(frame1, /ask_user_question/);
+  assert.ok(frame1.includes('pin ' + pin1));
+  // no automatic extraction of arbitrary unpinned history: filler text absent
+  assert.equal(frame1.includes('filler history 11'), false);
+
+  // unpin second pin, run another turn + compaction -> only active pin remains in new checkpoint
+  const plan = JSON.parse(pr.resultJson);
+  assert.ok(svc.armAttempt('arm-pin', plan.attemptId, 0).ok);
+  assert.ok(svc.completeTurn('done-pin', plan.attemptId, {
+    text: 'ok', complete: true, finishReason: 'stop', toolCalls: [],
+    promptTokens: 20, completionTokens: 2, responseHash: hash.sha256Hex('pin-turn'),
+  }).ok);
+  const un = svc.unpinItem('unpin-2', pin2);
+  assert.ok(un.ok, un.resultJson);
+  const cr2 = svc.requestCompaction('creq-pin2'); const ca2 = JSON.parse(cr2.resultJson); assert.ok(cr2.ok);
+  assert.ok(svc.armAttempt('carm-pin2', ca2.attemptId, 0).ok);
+  const ins2 = svc.recordCompactionResult('cres-pin2', ca2.attemptId, {
+    summaryText: 'Goal: continue with one active pin.', complete: true, finishReason: 'stop',
+    estimatedOutputTokens: 8, maxOutputTokens: 32768, promptTokens: 60, completionTokens: 8,
+    hasToolCalls: false, responseHash: hash.sha256Hex('pin-sum2'),
+  }, '', 'auto', 5);
+  assert.ok(ins2.ok, ins2.resultJson);
+  const pr2 = svc.prepareTurn('prep-pin2', {}); assert.ok(pr2.ok, pr2.resultJson + ' ' + pr2.message);
+  const frame2 = svc.requestFrameJson();
+  assert.match(frame2, /Never drop cache prefix stability\./);
+  assert.equal(frame2.includes('User answered: use Files API only, no base64.'), false);
+
+  // reopen persists pins, active flags, digest and frame bytes
+  const reopened = new ContextActor(driver, hash, 2);
+  assert.equal(ContextDigest.stateDigest(reopened.state, hash), ContextDigest.stateDigest(svc.getState(), hash));
+  assert.equal(reopened.state.pins.length, svc.getState().pins.length);
+  assert.equal(reopened.state.pins.find(p => p.pinId === pin2).active, false);
+  assert.equal(reopened.state.pins.find(p => p.pinId === pin1).active, true);
+  assert.equal(ContextProjection.composeFrame(reopened.state, hash).bytes, frame2);
+});

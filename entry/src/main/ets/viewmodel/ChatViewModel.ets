@@ -26,7 +26,7 @@ import {
   ContextProjection,
   ContextUsageAnchor
 } from '../common/ContextCheckpoint';
-import { ContextConversationHost, HostPlan } from '../context/ContextConversationHost';
+import { ContextConversationHost, HostPlan, HostBudget } from '../context/ContextConversationHost';
 import { ContextProfileFactory } from '../service/ContextProfileFactory';
 import { ContextProfile } from '../context/ContextTypes';
 import {
@@ -2863,7 +2863,7 @@ export class ChatViewModel {
       this.kernelHostConvId = conv.id;
       let messages: LoopMessage[] = host.buildLoopMessages(conv);
       let outcome: WorkCompactionOutcome =
-        await this.kernelCompactIfNeeded(host, messages, conv, true, true, operationSignal);
+        await this.kernelCompactIfNeeded(host, messages, conv, true, true, operationSignal, 'manual');
       if (!outcome.persisted) {
         result.message = outcome.error !== '' ? outcome.error : '上下文压缩失败，历史保持不变';
         return result;
@@ -3283,25 +3283,33 @@ export class ChatViewModel {
   // On any failure history is untouched.
   private async kernelCompactIfNeeded(host: ContextConversationHost, messages: LoopMessage[],
     conv: Conversation, force: boolean, manual: boolean,
-    operationSignal?: AbortSignal | null): Promise<WorkCompactionOutcome> {
+    operationSignal?: AbortSignal | null, trigger: string = ''): Promise<WorkCompactionOutcome> {
     const startedAt: number = Date.now();
     const outcome: WorkCompactionOutcome = new WorkCompactionOutcome();
     const signal: AbortSignal = operationSignal !== undefined && operationSignal !== null ?
       operationSignal : this.abortSignal;
+    const triggerName: string = trigger !== '' ? trigger : (manual ? 'manual' : (force ? 'overflow' : 'auto'));
+    const budget: HostBudget = host.budgetDecision();
     const beforeChars: number = this.estimateWorkRequestChars(messages, conv.mode);
     outcome.beforeChars = beforeChars;
-    outcome.beforeTokens = Math.ceil(beforeChars / 4);
-    outcome.metrics.thresholdTokens = Constants.WORK_CONTEXT_WINDOW_TOKENS * Constants.WORK_COMPACT_TOKEN_RATIO;
+    outcome.beforeTokens = budget.effectiveEstimateTokens;
+    outcome.metrics.thresholdTokens = budget.thresholdTokens;
     outcome.metrics.beforeChars = beforeChars;
     outcome.metrics.beforeTokens = outcome.beforeTokens;
     if (manual && messages.length <= 1) {
       outcome.error = '当前会话还没有可压缩的上下文';
       return outcome;
     }
-    if (!manual && !force && !this.workHistoryOverBudget(messages, conv.mode)) {
-      outcome.afterChars = beforeChars;
-      outcome.afterTokens = outcome.beforeTokens;
-      return outcome;
+    if (!manual && !force) {
+      if (!budget.supported) {
+        outcome.error = budget.code;
+        return outcome;
+      }
+      if (!budget.needsCompact && !budget.overHard) {
+        outcome.afterChars = beforeChars;
+        outcome.afterTokens = budget.effectiveEstimateTokens;
+        return outcome;
+      }
     }
     const req: HostPlan = host.requestCompaction();
     if (!req.ok) {
@@ -3331,9 +3339,10 @@ export class ChatViewModel {
         outcome.error = '上下文压缩已取消';
         return outcome;
       }
+      const durationMs: number = Date.now() - startedAt;
       const installed: HostPlan = host.recordCompactionResult(attemptId, turn.content, true, turn.finishReason,
         turn.usage.output, 32768, turn.usage.totalInput(), turn.usage.output,
-        turn.toolCalls.length > 0, '', '');
+        turn.toolCalls.length > 0, '', '', triggerName, durationMs);
       if (!installed.ok) {
         outcome.error = installed.code !== '' ? installed.code : 'SUMMARY_REJECTED';
         return outcome;
@@ -3348,6 +3357,9 @@ export class ChatViewModel {
       outcome.metrics.afterTokens = outcome.afterTokens;
       outcome.metrics.savedChars = Math.max(0, beforeChars - outcome.afterChars);
       outcome.metrics.durationMs = Date.now() - startedAt;
+      const afterBudget: HostBudget = host.budgetDecision();
+      outcome.afterTokens = afterBudget.effectiveEstimateTokens;
+      outcome.metrics.afterTokens = outcome.afterTokens;
       return outcome;
     } catch (e) {
       host.failAttempt(attemptId, 'summary_request_failed');
@@ -3592,7 +3604,7 @@ export class ChatViewModel {
           try {
             if (host !== null) {
               compacted = await this.kernelCompactIfNeeded(
-                host, messages, conv, true, true, boundarySignal);
+                host, messages, conv, true, true, boundarySignal, 'boundary');
             } else {
               compacted = await this.compactWorkHistoryIfNeeded(
                 messages, true, conv.mode, conv, true, boundarySignal);
@@ -4948,7 +4960,7 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
         if (tries === 1 && LoopDecisions.shouldForceCompactOnOverflow(runSignal.aborted,
           err instanceof LoopError && (err as LoopError).isContextOverflow(), false)) {
           const forced: WorkCompactionOutcome =
-            await this.kernelCompactIfNeeded(host, messages, conv, true, false, runSignal);
+            await this.kernelCompactIfNeeded(host, messages, conv, true, false, runSignal, 'overflow');
           if (forced.compacted) {
             if (runSignal.aborted || this.abortSignal !== runSignal) {
               throw err;

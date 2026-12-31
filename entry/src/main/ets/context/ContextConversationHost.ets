@@ -19,6 +19,7 @@ import { ContextRdbDriver } from './ContextRdbDriver';
 import { ContextActor, CommandOutcome } from './ContextActor';
 import { ContextSessionService } from './ContextSessionService';
 import { ContextProjection } from './ContextProjection';
+import { BudgetLedger, BudgetEvaluation } from './ContextSummary';
 import {
   LegacyMessageView, LegacyAttachmentView, LegacyToolCallView, LegacyBinarySink, StoredLegacyBinary,
 } from './ContextLegacyIngest';
@@ -85,6 +86,19 @@ class FileLegacyBinarySink extends LegacyBinarySink {
   }
 }
 
+export class HostBudget {
+  rawEstimateTokens: number = 0;
+  calibratedEstimateTokens: number = 0;
+  effectiveEstimateTokens: number = 0;
+  calibrationRatio: number = 1;
+  thresholdTokens: number = 0;
+  hardLimitTokens: number = 0;
+  needsCompact: boolean = false;
+  overHard: boolean = false;
+  supported: boolean = true;
+  code: string = '';
+}
+
 export class HostPlan {
   ok: boolean = false;
   code: string = '';
@@ -93,6 +107,7 @@ export class HostPlan {
   batchId: string = '';
   callUids: string[] = [];
   checkpointId: string = '';
+  pinId: string = '';
   appended: boolean = false;
   changed: boolean = false;
   ingestedMessages: number = 0;
@@ -315,6 +330,9 @@ export class ContextConversationHost {
       if (obj['checkpointId'] !== undefined) {
         plan.checkpointId = obj['checkpointId'] as string;
       }
+      if (obj['pinId'] !== undefined) {
+        plan.pinId = obj['pinId'] as string;
+      }
       if (obj['appended'] !== undefined) {
         plan.appended = obj['appended'] as boolean;
       }
@@ -338,6 +356,35 @@ export class ContextConversationHost {
       plan.code = 'RESULT_PARSE_FAILED';
     }
     return plan;
+  }
+
+  // Explicit user pins only (UI action); never auto-extracted from history.
+  pinItem(sourceKind: string, sourceItemId: string, sourceMessageId: string, text: string): HostPlan {
+    return ContextConversationHost.parsePlan(this.service.pinItem(this.nextTxn('pin'), sourceKind, sourceItemId, sourceMessageId, text));
+  }
+
+  unpinItem(pinId: string): HostPlan {
+    return ContextConversationHost.parsePlan(this.service.unpinItem(this.nextTxn('unpin'), pinId));
+  }
+
+  // Pure kernel budget evaluation on the composed request frame (no state mutation).
+  budgetDecision(): HostBudget {
+    const out: HostBudget = new HostBudget();
+    const state: ContextState = this.service.getState();
+    const frame = ContextProjection.composeFrame(state, this.hash);
+    const raw: number = Math.ceil(frame.bytes.length / 4);
+    const evaluation: BudgetEvaluation = BudgetLedger.evaluate(raw, state.budgetLedger);
+    out.rawEstimateTokens = evaluation.rawEstimateTokens;
+    out.calibratedEstimateTokens = evaluation.calibratedEstimateTokens;
+    out.effectiveEstimateTokens = evaluation.effectiveEstimateTokens;
+    out.calibrationRatio = evaluation.calibrationRatio;
+    out.thresholdTokens = evaluation.thresholdTokens;
+    out.hardLimitTokens = evaluation.hardLimitTokens;
+    out.needsCompact = evaluation.needsCompact;
+    out.overHard = evaluation.overHard;
+    out.supported = evaluation.supported;
+    out.code = evaluation.code;
+    return out;
   }
 
   prepareTurn(): HostPlan {
@@ -399,7 +446,8 @@ export class ContextConversationHost {
 
   recordCompactionResult(attemptId: string, summaryText: string, complete: boolean, finishReason: string,
     estimatedOutputTokens: number, maxOutputTokens: number, promptTokens: number, completionTokens: number,
-    hasToolCalls: boolean, responseHash: string, pinnedText: string): HostPlan {
+    hasToolCalls: boolean, responseHash: string, pinnedText: string, trigger: string = 'auto',
+    durationMs: number = 0): HostPlan {
     const resp: SummaryResponse = new SummaryResponse();
     resp.summaryText = summaryText;
     resp.complete = complete;
@@ -410,7 +458,7 @@ export class ContextConversationHost {
     resp.completionTokens = completionTokens;
     resp.hasToolCalls = hasToolCalls;
     resp.responseHash = responseHash !== '' ? responseHash : this.hash.sha256Hex(summaryText);
-    return ContextConversationHost.parsePlan(this.service.recordCompactionResult(this.nextTxn('cres'), attemptId, resp, pinnedText));
+    return ContextConversationHost.parsePlan(this.service.recordCompactionResult(this.nextTxn('cres'), attemptId, resp, pinnedText, trigger, durationMs));
   }
 
   // Bind + record one tool-returned image attached to its function_call_output.
