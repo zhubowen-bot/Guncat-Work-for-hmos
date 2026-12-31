@@ -1,0 +1,164 @@
+// ContextTypes: v8 context kernel pure data model (ArkTS-compatible TypeScript, no HarmonyOS imports).
+// Immutable items are owned by the kernel; mutations of state arrays happen only through kernel commands.
+
+export const CONTEXT_BUDGET_TOKENS: number = 1000000;
+export const AUTO_COMPACT_THRESHOLD_TOKENS: number = 850000;
+export const SUMMARY_PREFIX: string = '[Guncat compaction summary v6]\n';
+export const RUNTIME_SNAPSHOT_PREFIX: string = '【运行时上下文】';
+export const PROJECT_INSTRUCTIONS_PREFIX: string = '【项目指令】';
+
+export class HashProvider {
+  sha256Hex(text: string): string {
+    return '';
+  }
+}
+
+export class SummaryValidationInput {
+  text: string = '';
+  complete: boolean = false;
+  finishReason: string = '';
+  toolCallCount: number = 0;
+  hasToolCalls: boolean = false;
+  estimatedOutputTokens: number = 0;
+  maxOutputTokens: number = 32768;
+}
+
+export class SummaryValidationResult {
+  ok: boolean = false;
+  reason: string = '';
+}
+
+export class ContextProfile {
+  provider: string = '';
+  model: string = '';
+  protocol: string = '';
+  baseUrl: string = '';
+  endpointClass: string = '';
+  systemPrompt: string = '';
+  fixedUiPrompt: string = '';
+  toolRegistryHash: string = '';
+  supportsFilesApi: boolean = false;
+  // Attachment policy flags matching existing Guncat strategies.
+  uploadAllImagesViaFilesApi: boolean = false;
+  imageFilesApiThresholdBytes: number = 4 * 1024 * 1024;
+  anthropicCompatibleBase64Only: boolean = false;
+}
+
+export class ContextItem {
+  itemId: string = '';
+  ownerThreadId: string = '';
+  historySequence: number = 0;
+  kind: string = ''; // user_message|assistant_message|reasoning|function_call|function_call_output|attachment|host_context|compaction_summary|memory_context
+  role: string = '';
+  text: string = '';
+  payloadRef: string = '';
+  metaJson: string = '';
+  source: string = ''; // user|assistant|tool|host|install|legacy
+  installArtifact: boolean = false;
+  turnId: string = '';
+  parentItemId: string = '';
+  parentKind: string = ''; // user_message|tool_output
+  ordinal: number = 0;
+  callUid: string = '';
+  channel: string = '';
+  snapshotSeq: number = 0;
+  contentHash: string = '';
+  attachmentId: string = '';
+  attachmentIds: string[] = [];
+}
+
+export class ContextCheckpoint {
+  checkpointId: string = '';
+  threadId: string = '';
+  seq: number = 0;
+  parentCheckpointId: string = '';
+  baseGeneration: number = 0;
+  baseHeadSequence: number = 0;
+  installedThroughSequence: number = 0;
+  replacementItemIds: string[] = [];
+  summaryItemId: string = '';
+  memorySnapshotJson: string = '';
+  carriedSampledThroughSequence: number = 0;
+}
+
+export class ContextThreadState {
+  threadId: string = '';
+  parentThreadId: string = '';
+  baseSequence: number = 0;
+  headSequence: number = 0;
+  nextHistorySequence: number = 1;
+  sampledThroughSequence: number = 0;
+  generation: number = 0;
+  currentCheckpointId: string = '';
+  status: string = 'active'; // active|archived
+  graceRemaining: number = 0;
+  parentCheckpointForFork: string = '';
+}
+
+export class ContextAttachment {
+  attachmentItemId: string = '';
+  ownerThreadId: string = '';
+  attachmentId: string = '';
+  name: string = '';
+  mime: string = '';
+  source: string = ''; // upload|workspace|tool_image
+  kind: string = ''; // image|file
+  workspaceRelPath: string = '';
+  sha256: string = '';
+  byteLength: number = 0;
+  // Binary bytes are NOT stored as base64 in transcript/DB. This hash points to attachment file store.
+  fileRef: string = '';
+}
+
+export class AttachmentFileBinding {
+  attachmentItemId: string = '';
+  endpointKey: string = '';
+  mode: string = ''; // file_id|url|base64_fallback
+  fileId: string = '';
+  url: string = '';
+  contentHash: string = '';
+  immutable: boolean = true;
+  createdTxn: string = '';
+}
+
+export class HostContextSnapshot {
+  channel: string = '';
+  seq: number = 0;
+  contentHash: string = '';
+  text: string = '';
+  itemId: string = '';
+}
+
+export class ContextEvent {
+  eventType: string = '';
+  txnId: string = '';
+  payloadJson: string = '';
+  createdAt: number = 0;
+}
+
+export class CacheInvalidation {
+  reason: string = '';
+  oldHash: string = '';
+  newHash: string = '';
+  checkpointId: string = '';
+  profileHash: string = '';
+}
+
+export class ContextState {
+  activeThreadId: string = 'T1';
+  profile: ContextProfile = new ContextProfile();
+  items: ContextItem[] = [];
+  checkpoints: ContextCheckpoint[] = [];
+  threads: ContextThreadState[] = [];
+  attachments: ContextAttachment[] = [];
+  bindings: AttachmentFileBinding[] = [];
+  hostSnapshots: HostContextSnapshot[] = [];
+  events: ContextEvent[] = [];
+  invalidations: CacheInvalidation[] = [];
+  nextSeq: number = 1;
+  nextItemNum: number = 1;
+  nextCheckpointNum: number = 1;
+  lastRequestBytes: string = '';
+  lastRequestHash: string = '';
+  lastProfileHash: string = '';
+}

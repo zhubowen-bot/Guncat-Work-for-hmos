@@ -1,8 +1,8 @@
 === test/context-kernel-v8/cache-prefix.test.mjs ===
-✔ cache: append-only turns, tool batches, host snapshots keep byte-identical prefix; restart identical (3.2402ms)
-✔ cache: compaction is the only explicit prefix rewrite; after it append-only resumes (1.3972ms)
-✔ cache: any in-place rewrite of old history without compaction is detected (0.3035ms)
-✔ cache: profile change requires explicit invalidation and requests are deterministic (0.221ms)
+✔ cache: append-only turns, tool batches, host snapshots keep byte-identical prefix; restart identical (4.7266ms)
+✔ cache: compaction is the only explicit prefix rewrite; after it append-only resumes (1.6396ms)
+✔ cache: any in-place rewrite of old history without compaction is detected (0.3092ms)
+✔ cache: profile change requires explicit invalidation and requests are deterministic (0.2785ms)
 ℹ tests 4
 ℹ suites 0
 ℹ pass 4
@@ -10,11 +10,11 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 9.8082
+ℹ duration_ms 12.5413
 === test/context-kernel-v8/files-api.test.mjs ===
-✔ Files API: uploads once before first request, reuses persisted file_id across turns/tool loop/restart; no base64 (3.489ms)
-✔ Files API fallback: upload failure fixes base64_fallback mode forever and bytes stay identical (1.3441ms)
-✔ Files API: public URL binds to url mode, no upload/base64; tool images reuse Files API and stay after outputs (0.975ms)
+✔ Files API: uploads once before first request, reuses persisted file_id across turns/tool loop/restart; no base64 (4.0486ms)
+✔ Files API fallback: upload failure fixes base64_fallback mode forever and bytes stay identical (1.2249ms)
+✔ Files API: public URL binds to url mode, no upload/base64; tool images reuse Files API and stay after outputs (0.8169ms)
 ℹ tests 3
 ℹ suites 0
 ℹ pass 3
@@ -22,12 +22,12 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 11.7777
+ℹ duration_ms 12.8677
 === test/context-kernel-v8/summary-budget-fault.test.mjs ===
-✔ free-text summary: only basic checks; unstructured prose accepted (not boxing the model) (1.616ms)
-✔ fixed 1M budget: 1M hard budget, 850k threshold, small-window models unsupported (0.3205ms)
-✔ commit-unknown recovery: committed txn recovered from ledger; before-commit txn absent; restart request bytes identical (2.4651ms)
-✔ compaction summary is free-form and installation stays explicit prefix invalidation (1.428ms)
+✔ free-text summary: only basic checks; unstructured prose accepted (not boxing the model) (2.632ms)
+✔ fixed 1M budget: 1M hard budget, 850k threshold, small-window models unsupported (0.4445ms)
+✔ commit-unknown recovery: committed txn recovered from ledger; before-commit txn absent; restart request bytes identical (3.7902ms)
+✔ compaction summary is free-form and installation stays explicit prefix invalidation (2.6833ms)
 ℹ tests 4
 ℹ suites 0
 ℹ pass 4
@@ -35,4 +35,16 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 11.5522
+ℹ duration_ms 19.0852
+=== test/context-kernel-v8/production-core.test.mjs ===
+✔ production pure kernel: cache prefix stable across turns/tools/host snapshots, restart bytes equal (2.6276ms)
+✔ production pure kernel: Files API binding before first request is immutable and no base64 is stored in items (1.0905ms)
+✔ production pure kernel: compaction requires explicit invalidation; tamper detected; free summary and 1M budget basic (1.3614ms)
+ℹ tests 3
+ℹ suites 0
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11.8303

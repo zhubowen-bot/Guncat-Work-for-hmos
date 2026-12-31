@@ -1,0 +1,282 @@
+// ContextStateOps: deterministic append/compaction/binding operations for v8 kernel pure slice.
+import {
+  ContextState, ContextProfile, ContextItem, ContextThreadState, ContextCheckpoint,
+  ContextAttachment, AttachmentFileBinding, HostContextSnapshot, ContextEvent, HashProvider,
+  RUNTIME_SNAPSHOT_PREFIX, PROJECT_INSTRUCTIONS_PREFIX, SUMMARY_PREFIX,
+} from './ContextTypes.ts';
+import { ContextProjection } from './ContextProjection.ts';
+
+export class AppendResult {
+  item: ContextItem | null = null;
+  appended: boolean = false;
+}
+
+export class ContextStateOps {
+  static newState(profile: ContextProfile, hash: HashProvider): ContextState {
+    const state: ContextState = new ContextState();
+    state.profile = profile;
+    const t: ContextThreadState = new ContextThreadState();
+    t.threadId = 'T1';
+    t.status = 'active';
+    t.nextHistorySequence = 1;
+    state.threads.push(t);
+    state.activeThreadId = 'T1';
+    state.lastProfileHash = ContextProjection.profileHash(profile, hash);
+    return state;
+  }
+
+  static activeThread(state: ContextState): ContextThreadState {
+    const t: ContextThreadState | null = ContextProjection.findThread(state, state.activeThreadId);
+    if (t === null) {
+      throw new Error('ACTIVE_THREAD_MISSING');
+    }
+    return t;
+  }
+
+  static findHostSnapshot(state: ContextState, channel: string): HostContextSnapshot | null {
+    for (let i: number = 0; i < state.hostSnapshots.length; i++) {
+      if (state.hostSnapshots[i].channel === channel) {
+        return state.hostSnapshots[i];
+      }
+    }
+    return null;
+  }
+
+  static pushItem(state: ContextState, item: ContextItem): ContextItem {
+    const t: ContextThreadState = ContextStateOps.activeThread(state);
+    item.ownerThreadId = state.activeThreadId;
+    item.historySequence = state.nextSeq;
+    state.nextSeq++;
+    if (item.itemId === '') {
+      item.itemId = 'it_' + state.nextItemNum.toString();
+      state.nextItemNum++;
+    }
+    state.items.push(item);
+    if (item.historySequence > t.headSequence) {
+      t.headSequence = item.historySequence;
+    }
+    if (item.historySequence + 1 > t.nextHistorySequence) {
+      t.nextHistorySequence = item.historySequence + 1;
+    }
+    return item;
+  }
+
+  static appendUserMessage(state: ContextState, text: string): ContextItem {
+    const it: ContextItem = new ContextItem();
+    it.kind = 'user_message';
+    it.role = 'user';
+    it.text = text;
+    it.source = 'user';
+    return ContextStateOps.pushItem(state, it);
+  }
+
+  static appendAssistantMessage(state: ContextState, text: string): ContextItem {
+    const it: ContextItem = new ContextItem();
+    it.kind = 'assistant_message';
+    it.role = 'assistant';
+    it.text = text;
+    it.source = 'assistant';
+    return ContextStateOps.pushItem(state, it);
+  }
+
+  static appendToolCall(state: ContextState, batchId: string, ordinal: number, toolName: string, argsJson: string): ContextItem {
+    const it: ContextItem = new ContextItem();
+    it.kind = 'function_call';
+    it.role = toolName;
+    it.text = argsJson;
+    it.callUid = batchId + ':' + ordinal.toString();
+    it.turnId = batchId;
+    it.source = 'assistant';
+    return ContextStateOps.pushItem(state, it);
+  }
+
+  static appendToolOutput(state: ContextState, callUid: string, outputText: string): ContextItem {
+    const it: ContextItem = new ContextItem();
+    it.kind = 'function_call_output';
+    it.role = 'tool';
+    it.text = outputText;
+    it.callUid = callUid;
+    it.source = 'tool';
+    return ContextStateOps.pushItem(state, it);
+  }
+
+  // Attachment item + binary pointer metadata. Binary file store is handled by host; no base64 stored here.
+  static appendAttachment(state: ContextState, parentItemId: string, parentKind: string, ordinal: number,
+    name: string, mime: string, kind: string, source: string, sha256: string, byteLength: number, fileRef: string): ContextItem {
+    const attItem: ContextItem = new ContextItem();
+    attItem.kind = 'attachment';
+    attItem.role = 'attachment';
+    attItem.parentItemId = parentItemId;
+    attItem.parentKind = parentKind;
+    attItem.ordinal = ordinal;
+    attItem.source = source;
+    attItem.attachmentId = 'att_' + state.nextItemNum.toString();
+    state.nextItemNum++;
+    const attItem2: ContextItem = ContextStateOps.pushItem(state, attItem);
+    const att: ContextAttachment = new ContextAttachment();
+    att.attachmentItemId = attItem2.itemId;
+    att.ownerThreadId = state.activeThreadId;
+    att.attachmentId = attItem.attachmentId;
+    att.name = name;
+    att.mime = mime;
+    att.source = source;
+    att.kind = kind;
+    att.sha256 = sha256;
+    att.byteLength = byteLength;
+    att.fileRef = fileRef;
+    state.attachments.push(att);
+    const parent: ContextItem | null = ContextProjection.findItem(state, parentItemId);
+    if (parent !== null) {
+      parent.attachmentIds.push(attItem2.itemId);
+    }
+    return attItem2;
+  }
+
+  static registerAttachmentBinding(state: ContextState, attachmentItemId: string, endpointKey: string,
+    mode: string, fileId: string, url: string, contentHash: string, createdTxn: string): AttachmentFileBinding {
+    const existing: AttachmentFileBinding | null = ContextProjection.findBinding(state, attachmentItemId, endpointKey);
+    if (existing !== null) {
+      if (existing.mode === mode && existing.fileId === fileId && existing.url === url) {
+        return existing;
+      }
+      throw new Error('ATTACHMENT_BINDING_IMMUTABLE');
+    }
+    if (mode !== 'file_id' && mode !== 'url' && mode !== 'base64_fallback') {
+      throw new Error('INVALID_ATTACHMENT_BINDING_MODE');
+    }
+    if (mode === 'file_id' && fileId === '') {
+      throw new Error('MISSING_FILE_ID');
+    }
+    if (mode === 'url' && url === '') {
+      throw new Error('MISSING_URL');
+    }
+    const b: AttachmentFileBinding = new AttachmentFileBinding();
+    b.attachmentItemId = attachmentItemId;
+    b.endpointKey = endpointKey;
+    b.mode = mode;
+    b.fileId = fileId;
+    b.url = url;
+    b.contentHash = contentHash;
+    b.immutable = true;
+    b.createdTxn = createdTxn;
+    state.bindings.push(b);
+    return b;
+  }
+
+  // Append host runtime snapshot/project instructions only when content changed; always at history tail.
+  static appendHostContextIfChanged(state: ContextState, channel: string, text: string, hash: HashProvider): AppendResult {
+    const result: AppendResult = new AppendResult();
+    const contentHash: string = hash.sha256Hex(text);
+    const last: HostContextSnapshot | null = ContextStateOps.findHostSnapshot(state, channel);
+    if (last !== null && last.contentHash === contentHash) {
+      return result;
+    }
+    const seq: number = last !== null ? last.seq + 1 : 1;
+    const label: string = channel === 'project_instructions' ? PROJECT_INSTRUCTIONS_PREFIX : RUNTIME_SNAPSHOT_PREFIX;
+    const it: ContextItem = new ContextItem();
+    it.kind = 'host_context';
+    it.role = 'context';
+    it.source = 'host';
+    it.channel = channel;
+    it.snapshotSeq = seq;
+    it.contentHash = contentHash;
+    it.text = label + text + '\n本消息为最新状态快照，取代此前所有' + channel + '快照。';
+    const saved: ContextItem = ContextStateOps.pushItem(state, it);
+    const snap: HostContextSnapshot = new HostContextSnapshot();
+    snap.channel = channel;
+    snap.seq = seq;
+    snap.contentHash = contentHash;
+    snap.text = text;
+    snap.itemId = saved.itemId;
+    let replaced: boolean = false;
+    for (let i: number = 0; i < state.hostSnapshots.length; i++) {
+      if (state.hostSnapshots[i].channel === channel) {
+        state.hostSnapshots[i] = snap;
+        replaced = true;
+        break;
+      }
+    }
+    if (!replaced) {
+      state.hostSnapshots.push(snap);
+    }
+    result.appended = true;
+    result.item = saved;
+    return result;
+  }
+
+  // Compact visible history into replacement vector [M_new?][H_new(latest host)?][S_new][raw tail].
+  // Summary is FREE-TEXT; no section/marker/citation validation here.
+  static compactThread(state: ContextState, summaryText: string, pinnedText: string = '', keepTailCount: number = 0): ContextCheckpoint {
+    const t: ContextThreadState = ContextStateOps.activeThread(state);
+    const visible: ContextItem[] = ContextProjection.visibleItems(state);
+    const cut: number = Math.max(0, visible.length - keepTailCount);
+    const tail: ContextItem[] = visible.slice(cut);
+
+    const vector: ContextItem[] = [];
+    if (pinnedText !== '') {
+      const m: ContextItem = new ContextItem();
+      m.kind = 'memory_context';
+      m.role = 'context';
+      m.source = 'install';
+      m.installArtifact = true;
+      m.text = pinnedText;
+      vector.push(ContextStateOps.pushItem(state, m));
+    }
+    const hostChannels: string[] = [];
+    for (let i: number = 0; i < state.hostSnapshots.length; i++) {
+      hostChannels.push(state.hostSnapshots[i].channel);
+    }
+    hostChannels.sort();
+    if (hostChannels.length > 0) {
+      const parts: string[] = [];
+      for (let i: number = 0; i < hostChannels.length; i++) {
+        const snap: HostContextSnapshot | null = ContextStateOps.findHostSnapshot(state, hostChannels[i]);
+        if (snap !== null) {
+          const label: string = hostChannels[i] === 'project_instructions' ? PROJECT_INSTRUCTIONS_PREFIX : RUNTIME_SNAPSHOT_PREFIX;
+          parts.push(label + snap.text);
+        }
+      }
+      const h: ContextItem = new ContextItem();
+      h.kind = 'host_context';
+      h.role = 'context';
+      h.source = 'install';
+      h.installArtifact = true;
+      h.channel = 'aggregate';
+      h.text = parts.join('\n') + '\n本消息为最新状态快照，取代此前所有运行时上下文快照。';
+      vector.push(ContextStateOps.pushItem(state, h));
+    }
+    const s: ContextItem = new ContextItem();
+    s.kind = 'compaction_summary';
+    s.role = 'context';
+    s.source = 'install';
+    s.installArtifact = true;
+    s.text = SUMMARY_PREFIX + summaryText;
+    const savedSummary: ContextItem = ContextStateOps.pushItem(state, s);
+    vector.push(savedSummary);
+    for (let i: number = 0; i < tail.length; i++) {
+      vector.push(tail[i]);
+    }
+    const cp: ContextCheckpoint = new ContextCheckpoint();
+    cp.checkpointId = 'cp_' + state.nextCheckpointNum.toString();
+    state.nextCheckpointNum++;
+    cp.threadId = state.activeThreadId;
+    cp.seq = state.checkpoints.length + 1;
+    cp.baseHeadSequence = t.headSequence;
+    cp.installedThroughSequence = state.nextSeq - 1;
+    const ids: string[] = [];
+    for (let i: number = 0; i < vector.length; i++) {
+      ids.push(vector[i].itemId);
+    }
+    cp.replacementItemIds = ids;
+    cp.summaryItemId = savedSummary.itemId;
+    state.checkpoints.push(cp);
+    t.currentCheckpointId = cp.checkpointId;
+    t.headSequence = cp.installedThroughSequence;
+    t.nextHistorySequence = state.nextSeq;
+    const ev: ContextEvent = new ContextEvent();
+    ev.eventType = 'checkpoint_installed';
+    ev.payloadJson = '{"checkpointId":"' + cp.checkpointId + '","summaryItemId":"' + savedSummary.itemId + '"}';
+    state.events.push(ev);
+    return cp;
+  }
+}
