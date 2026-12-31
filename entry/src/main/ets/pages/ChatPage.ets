@@ -1959,6 +1959,20 @@ struct ChatPage {
             this.showToast('已复制');
           });
         })
+        Button() {
+          Text(this.vm.isUserMessagePinned(msg.id) ? '已钉住' : '钉住')
+            .fontSize(11)
+            .fontColor(this.vm.isUserMessagePinned(msg.id) ? $r('app.color.brand') : $r('app.color.text_secondary'))
+        }
+        .height(26)
+        .borderRadius(13)
+        .padding({ left: 9, right: 9 })
+        .backgroundColor(Color.Transparent)
+        .onClick(() => {
+          const pinResult: string = this.vm.togglePinUserMessage(msg.id);
+          this.showToast(pinResult);
+          this.refreshTick++;
+        })
       }
       .width('100%')
       .padding({ left: 46 })

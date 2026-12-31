@@ -2865,6 +2865,80 @@ export class ChatViewModel {
     }
   }
 
+  // Explicit user pin of a work task requirement (ordinary user_message). Reads existing host state
+  // without creating a host during render; returns false if not initialized yet.
+  isUserMessagePinned(messageId: string): boolean {
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      return false;
+    }
+    const host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      return false;
+    }
+    const st = host.getState();
+    for (let i: number = 0; i < st.pins.length; i++) {
+      const pin = st.pins[i];
+      if (pin.active && pin.sourceKind === 'user_message' && pin.sourceMessageId === messageId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Toggle explicit pin for a user task message (never auto-extracted); sync kernel command.
+  togglePinUserMessage(messageId: string): string {
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      return '当前没有会话';
+    }
+    if (this.context === null) {
+      return '应用尚未完成初始化';
+    }
+    let msg: Message | null = null;
+    for (let i: number = 0; i < conv.messages.length; i++) {
+      if (conv.messages[i].id === messageId) {
+        msg = conv.messages[i];
+        break;
+      }
+    }
+    if (msg === null || msg.role !== 'user') {
+      return '只能钉住用户任务消息';
+    }
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      host = this.ensureKernelHost(conv);
+    }
+    const st = host.getState();
+    for (let i: number = 0; i < st.pins.length; i++) {
+      const pin = st.pins[i];
+      if (pin.active && pin.sourceKind === 'user_message' && pin.sourceMessageId === messageId) {
+        const unp: HostPlan = host.unpinItem(pin.pinId);
+        if (unp.ok) {
+          return '已取消钉住该要求';
+        }
+        return '取消钉住失败';
+      }
+    }
+    const text: string = msg.content !== '' ? msg.content : msg.displayContent;
+    if (text === '') {
+      return '该消息没有可钉住的文本';
+    }
+    let sourceItemId: string = '';
+    const legacyRef: string = 'legacy:' + messageId;
+    for (let i: number = 0; i < st.items.length; i++) {
+      if (st.items[i].legacyRef === legacyRef) {
+        sourceItemId = st.items[i].itemId;
+        break;
+      }
+    }
+    const pinOut: HostPlan = host.pinItem('user_message', sourceItemId, messageId, text);
+    if (!pinOut.ok) {
+      return '钉住失败: ' + pinOut.code;
+    }
+    return '已钉住该要求：后续压缩会保留它';
+  }
+
   // Read-only kernel storage/audit status for the /storage slash command.
   async contextStorageStatus(): Promise<SlashCommandExecutionResult> {
     let result: SlashCommandExecutionResult = new SlashCommandExecutionResult();
