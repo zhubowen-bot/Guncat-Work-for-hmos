@@ -2,7 +2,7 @@
 
 时间：2026-12-31 UTC（Round 24）
 性质：验证工程设计文档；**不创建任何代码/测试目录、不构建、不运行**。用户此前的叫停仍有效：只有用户明确许可后才可建立验证工程（不是生产内核）。
-目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.14）与 `research/59-v7-evidence-matrix.md`。
+目标对象：`design/32-lean-v6-precise-architecture-v62.md`（v7.15）与 `research/59-v7-evidence-matrix.md`。
 核心原则：**测试的目的不是证明正常路径能跑，而是主动寻找使架构失效的反例；每个不变量至少有一个“违反它时应被检测/拒绝”的负向用例；故障注入应覆盖每个持久化断点；确定性可复现；验证器/Oracle 不得与实现共享同一套可信假设。**
 
 ---
@@ -243,6 +243,16 @@ ScriptedTurn {
 - factAliasMap：supersede f1→f2、fork 多跳 f1→f2→f3、fork 后再 supersede 等场景 prompt 给出 old→active 映射；模型写 active id 通过、写旧 id 拒绝、alias null 必须省略/`[unverified]`；`fact_events('superseded', fact_id=new, related_fact_id=old)` 方向正确。
 - facts 冻结/驱逐：compaction prepared/armed 时任何 fact 创建/修改（含 host verified facts）都 BLOCKED；Record 前 active fact ids 集须等于 plan.memoryFactIds（变则 STALE）；安装预检禁止驱逐 summaryText 引用的 citedFactIds；驱逐其他 facts 后仍超→failed_validation(summary_fact_evicted/capacity) 不安装。
 - 错误码/顺序：`too_long`（输出 est > plan.summaryMaxOutputTokens）在 validator 之前，不归 summary_contract_invalid；validator 只返回结构/引用/字节 `too_large`；STALE 先于 complete/contract；raw payload payload_refs 生命周期/Cleanup 删除 checkpoint refs 但保留 attempt refs/items refs；ReadAuditCompaction 可读失败完整 reasons/summary 字段。
+
+
+## 9i. v7.15 摘要契约第三轮回归（来自 red-team 73）
+- §3.1 COMPACTION_REQUEST 恢复：编号 1..4 完整；attempt/plan/profile_hash/projection_fingerprint/request_digest/compactions_in_run/promptSpec 重建均可执行；无悬空引用。
+- 单一输出公式：profile 9000/1M 场景 plan.summaryMaxOutputTokens=8192（硬帽生效，est=8500 输出→too_long 不得绕过）；profile 200→BLOCKED_SUMMARY_WINDOW(contract_min)；32k→4800；§3.2/3.3/3.4/3.6/4.8/checkpoint 同值。
+- 纯 marker 合法行：references 全 `- [item:id]`/`- [fact:id]`/`- [artifact:path]` 通过；findings `- [item:it_1]` 通过；constraints 纯 pinned `[fact:id]` 通过；`[unverified]` 仅行为合法 evidence 但不算 task-complete 实质依据。
+- 近空绕过：goal `1234`/`test`/`abcd`/`[unverified]`/`[foobar]`/`- none observed.` 全部 invalid；next_steps `test`/纯数字 invalid；`- task complete` 被正确识别（去 bullet 后比较 `task complete`），此时 decisions/findings/artifacts 需真实依据（纯 `[unverified]`/纯 none 不算）。
+- factAlias：supersede f1→f2、多跳 fork f1→f2→f3、fork 后 supersede、old 仍 active(identity)、old 退休(null) 场景 prompt 给 old→current/NONE；alias 超过 256→factAliasTruncated=true 且未列旧 id 不可引用；validator 只允许 plan.memoryFactIds。
+- plan facts：activeFactIds（全部 active 冻结，Record STALE 要求当前集相等）vs memoryFactIds（预算内 projected/允许引用）分离；evictedPlannedFactIds 安装成功时退休 fact_events；citedFactIds 禁止驱逐；若额外容量驱逐未引用 facts 仍超→failed_validation 不安装；安装后 M_new 包含全部 citedFactIds；无 dangling fact 引用。
+- hint 单一来源/UTF8 hash/确定性省略 summaryCorrectionOmitted；同一输入只有一种 plan/prompt/预算结果。
 
 
 ---
