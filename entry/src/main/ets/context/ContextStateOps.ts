@@ -225,6 +225,7 @@ export class ContextStateOps {
     if (!replaced) {
       state.hostSnapshots.push(snap);
     }
+    state.hostSnapshotRevision++;
     result.appended = true;
     result.item = saved;
     return result;
@@ -245,6 +246,7 @@ export class ContextStateOps {
       if (p.sourceKind === sourceKind && p.sourceItemId === sourceItemId &&
         p.sourceMessageId === sourceMessageId && p.text === text) {
         p.active = true;
+        state.pinsRevision++;
         return p;
       }
     }
@@ -260,6 +262,7 @@ export class ContextStateOps {
     pin.seq = state.pins.length + 1;
     pin.active = true;
     state.pins.push(pin);
+    state.pinsRevision++;
     return pin;
   }
 
@@ -269,6 +272,7 @@ export class ContextStateOps {
         state.pins[i].active = false;
         // Release pinned text from persisted/accounted storage on unpin (pinId/source remain for audit).
         state.pins[i].text = '';
+        state.pinsRevision++;
         return state.pins[i];
       }
     }

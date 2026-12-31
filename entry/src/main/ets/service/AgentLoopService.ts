@@ -15,6 +15,7 @@ import { StreamAccumulator,
 import { ToolCallAccumulator, collectCompletionsToolDelta, collectResponsesToolItem,
   collectAnthropicToolEvent, genToolCallId } from './ToolCallStream';
 import { SSEAdapterFactory } from './SSEAdapterFactory';
+import { AnthropicThinking, ThinkingBlockInput, ThinkingBlockPolicy } from '../common/AnthropicThinking';
 import { WorkFileService } from './WorkFileService';
 import { WorkSkillService } from './WorkSkillService';
 import { FileUploadService } from './FileUploadService';
@@ -1476,8 +1477,9 @@ export class AgentLoopService {
         // 思考块必须置于 assistant 内容首位; 历史轮次同样回传(跨轮次思考记忆), 有签名就带上。
         // 官方 API 对无签名的历史 thinking 块会拒绝, 兼容端点(DeepSeek/Opencode)照常回传。
         let allowUnsignedHistory: boolean = !LLMProtocol.isOfficialAnthropic(config.baseUrl);
+        let requireBlockOnToolUse: boolean = AnthropicThinking.requiresBlockOnToolUse(config.baseUrl, config.model);
         let thinking: Object[] =
-          AgentLoopService.anthropicThinkingBlocks(m, thinkingEnabled, allowUnsignedHistory);
+          AgentLoopService.anthropicThinkingBlocks(m, thinkingEnabled, allowUnsignedHistory, requireBlockOnToolUse);
         if (m.toolCalls.length > 0) {
           let blocks: Object[] = thinking.slice();
           if (m.content !== '') {
@@ -1609,27 +1611,19 @@ export class AgentLoopService {
   // 历史消息同样回传(跨轮次思考记忆), 有签名就带上。官方 API 对无签名的历史 thinking 块
   // 会拒绝, 因此只对官方端点跳过"历史 + 无签名"组合; 兼容端点(DeepSeek/Opencode)照常回传。
   private static anthropicThinkingBlocks(m: LoopMessage, thinkingEnabled: boolean,
-    allowUnsignedHistory: boolean): Object[] {
-    let blocks: Object[] = [];
-    if (!thinkingEnabled) {
-      return blocks;
-    }
-    if (m.redactedThinking !== '') {
-      blocks.push({ type: 'redacted_thinking', data: m.redactedThinking });
-      return blocks;
-    }
-    if (m.reasoning === '') {
-      return blocks;
-    }
-    if (m.thinkingSignature === '' && m.reasoningFromHistory && !allowUnsignedHistory) {
-      return blocks;
-    }
-    let block: Record<string, Object> = { type: 'thinking', thinking: m.reasoning };
-    if (m.thinkingSignature !== '') {
-      block['signature'] = m.thinkingSignature;
-    }
-    blocks.push(block);
-    return blocks;
+    allowUnsignedHistory: boolean, requireBlockOnToolUse: boolean = false): Object[] {
+    const input: ThinkingBlockInput = new ThinkingBlockInput();
+    input.reasoning = m.reasoning;
+    input.thinkingSignature = m.thinkingSignature;
+    input.redactedThinking = m.redactedThinking;
+    input.reasoningFromHistory = m.reasoningFromHistory;
+    input.toolCallCount = m.toolCalls.length;
+    const policy: ThinkingBlockPolicy = new ThinkingBlockPolicy();
+    policy.thinkingEnabled = thinkingEnabled;
+    policy.allowUnsignedHistory = allowUnsignedHistory;
+    policy.requireBlockOnToolUse = requireBlockOnToolUse;
+    policy.allowRedactedThinking = !requireBlockOnToolUse;
+    return AnthropicThinking.blocks(input, policy);
   }
 
   // data:image/png;base64,XXXX → ['image/png', 'XXXX']

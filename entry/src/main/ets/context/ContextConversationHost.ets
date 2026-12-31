@@ -9,7 +9,7 @@ import { Message } from '../model/Message';
 import { Attachment } from '../model/Attachment';
 import { ToolCallRecord } from '../model/ToolCallRecord';
 import { arrayBufferToBase64, dataUrlToArrayBuffer } from '../common/Utils';
-import { ContextProfile, ContextState, ContextItem, ContextAttachment, AttachmentFileBinding, RUNTIME_SNAPSHOT_PREFIX, PROJECT_INSTRUCTIONS_PREFIX } from './ContextTypes';
+import { ContextProfile, ContextState, ContextItem, ContextAttachment, AttachmentFileBinding, HostContextSnapshot, RUNTIME_SNAPSHOT_PREFIX, PROJECT_INSTRUCTIONS_PREFIX } from './ContextTypes';
 import { CompleteResponse, ToolCallRequest, SummaryResponse } from './ContextKernel';
 import { FileUploadService } from '../service/FileUploadService';
 import { LLMProtocol } from '../common/LLMProtocol';
@@ -182,6 +182,9 @@ export class ContextConversationHost {
   service: ContextSessionService;
   profile: ContextProfile;
   private txnSeq: number = 0;
+  // Attachment-directory totals require fileIo.statSync per file; cache and invalidate only when
+  // binaries actually change instead of walking the directory on every kernel command.
+  private attachmentBytesCache: number = -1;
 
   constructor(context: common.UIAbilityContext, convId: string, apiConfig: ApiConfig, profile: ContextProfile) {
     this.context = context;
@@ -197,9 +200,12 @@ export class ContextConversationHost {
     };
     this.actor = new ContextActor(this.driver, this.hash, 1, 0, externalBytesFn);
     this.service = new ContextSessionService(this.actor, this.hash, profile);
-    const initOut: CommandOutcome = this.service.initSession('init:' + this.safeConvId, profile);
-    if (!initOut.ok) {
-      throw new Error('CONTEXT_INIT_FAILED:' + initOut.message);
+    // Existing session: avoid a redundant init transaction (and digest/SQL sync on UI thread).
+    if (this.service.getState().threads.length === 0) {
+      const initOut: CommandOutcome = this.service.initSession('init:' + this.safeConvId, profile);
+      if (!initOut.ok) {
+        throw new Error('CONTEXT_INIT_FAILED:' + initOut.message);
+      }
     }
     this.syncProfile(profile);
     this.recoverStaleStateIfNeeded();
@@ -244,6 +250,14 @@ export class ContextConversationHost {
   // invalidation when a previous request frame exists.
   syncProfile(profile: ContextProfile): CommandOutcome {
     this.profile = profile;
+    // No-op profile sync was issuing a full actor transaction every time the host refreshed config.
+    const current: ContextProfile = this.service.getState().profile;
+    if (JSON.stringify(current) === JSON.stringify(profile)) {
+      const unchanged: CommandOutcome = new CommandOutcome();
+      unchanged.ok = true;
+      unchanged.committed = false;
+      return unchanged;
+    }
     return this.service.updateProfile(this.nextTxn('profile'), profile);
   }
 
@@ -305,6 +319,7 @@ export class ContextConversationHost {
     const views: LegacyMessageView[] = ContextConversationHost.toLegacyMessages(conv.messages);
     const sink: FileLegacyBinarySink = new FileLegacyBinarySink(this.context.filesDir, this.safeConvId);
     const out: CommandOutcome = this.service.ingestConversation(this.nextTxn('ingest'), views, sink);
+    this.attachmentBytesCache = -1;
     if (!out.ok) {
       throw new Error('LEGACY_INGEST_FAILED:' + out.message);
     }
@@ -431,7 +446,7 @@ export class ContextConversationHost {
   budgetDecision(): HostBudget {
     const out: HostBudget = new HostBudget();
     const state: ContextState = this.service.getState();
-    const frame = ContextProjection.composeFrame(state, this.hash);
+    const frame = ContextProjection.composeFrame(state, this.hash, false);
     const raw: number = Math.ceil(frame.bytes.length / 4);
     const evaluation: BudgetEvaluation = BudgetLedger.evaluate(raw, state.budgetLedger);
     out.rawEstimateTokens = evaluation.rawEstimateTokens;
@@ -620,6 +635,7 @@ export class ContextConversationHost {
     const res: ArchivePurgeResult = ContextSqlStore.purgeArchivedItems(this.driver, keepLatest);
     this.actor.reload();
     res.removedAttachmentFiles = this.gcScopedAttachmentFiles();
+    this.attachmentBytesCache = -1;
     return res;
   }
 
@@ -698,10 +714,14 @@ export class ContextConversationHost {
 
   // Total storage report: kernel logical state + external attachment binary store files.
   private attachmentStoreBytes(): number {
+    if (this.attachmentBytesCache >= 0) {
+      return this.attachmentBytesCache;
+    }
     const dir: string = this.context.filesDir + '/' + ATTACHMENT_DIR + '/' + this.safeConvId;
     let total: number = 0;
     try {
       if (!fileIo.accessSync(dir)) {
+        this.attachmentBytesCache = 0;
         return 0;
       }
       const names: string[] = fileIo.listFileSync(dir);
@@ -719,10 +739,12 @@ export class ContextConversationHost {
     } catch (e) {
       // dir absent/unreadable: 0 external bytes
     }
+    this.attachmentBytesCache = total;
     return total;
   }
 
   storageReport(): StorageReport {
+    this.attachmentBytesCache = -1;
     return ContextStorageGuard.evaluate(this.service.getState(), this.attachmentStoreBytes(), STORAGE_BUDGET_BYTES);
   }
 
@@ -731,14 +753,18 @@ export class ContextConversationHost {
     if (!bound.ok) {
       return bound;
     }
-    const storage: StorageReport = this.storageReport();
-    if (storage.level === 'hard_readonly') {
-      const blocked: HostPlan = new HostPlan();
-      blocked.ok = false;
-      blocked.code = 'STORAGE_HARD_LIMIT_READONLY';
-      return blocked;
-    }
+    // The actor's prepare_turn gate enforces STORAGE_HARD_LIMIT_READONLY inside the same
+    // transaction; avoid a duplicate full-state + attachment-directory scan here.
     return ContextConversationHost.parsePlan(this.service.prepareTurn(this.nextTxn('prep'), {}));
+  }
+
+  // One-transaction prepare+arm for the active driver loop (endpoint bindings still resolved first).
+  async prepareTurnAndArm(): Promise<HostPlan> {
+    const bound: HostPlan = await this.ensureEndpointBindings();
+    if (!bound.ok) {
+      return bound;
+    }
+    return ContextConversationHost.parsePlan(this.service.prepareTurnAndArm(this.nextTxn('prep'), {}));
   }
 
   armAttempt(attemptId: string): HostPlan {
@@ -779,6 +805,12 @@ export class ContextConversationHost {
 
   recordToolResult(batchId: string, callUid: string, outputText: string, isError: boolean): HostPlan {
     return ContextConversationHost.parsePlan(this.service.recordToolResult(this.nextTxn('toolr'), batchId, callUid, outputText, isError));
+  }
+
+  // One-transaction tool completion (pending -> completed/sealed) for the live UI loop; keeps the
+  // per-tool result durable immediately without a separate begin-tool commit on the UI thread.
+  recordToolOutcome(batchId: string, callUid: string, outputText: string, isError: boolean): HostPlan {
+    return ContextConversationHost.parsePlan(this.service.recordToolOutcome(this.nextTxn('toolr'), batchId, callUid, outputText, isError));
   }
 
   abortToolBatch(batchId: string, reason: string): HostPlan {
@@ -861,6 +893,7 @@ export class ContextConversationHost {
       contentHash = stored.contentHash;
       fileRef = stored.fileRef;
       byteLength = stored.byteLength;
+      this.attachmentBytesCache = -1;
       if (LLMProtocol.supportsFilesApi(uploadConfig.baseUrl)) {
         try {
           const uploaded: string = await FileUploadService.uploadFile(uploadConfig, name, mime, rawBuf);
@@ -890,6 +923,18 @@ export class ContextConversationHost {
       body = body.substring(PROJECT_INSTRUCTIONS_PREFIX.length);
     } else if (channel === 'runtime' && body.startsWith(RUNTIME_SNAPSHOT_PREFIX)) {
       body = body.substring(RUNTIME_SNAPSHOT_PREFIX.length);
+    }
+    // Skip the actor transaction entirely when the snapshot content is unchanged (the common case
+    // on every tool step); previously even a no-op append committed a full state/SQL transaction.
+    const contentHash: string = this.hash.sha256Hex(body);
+    const snapshots: HostContextSnapshot[] = this.service.getState().hostSnapshots;
+    for (let i: number = 0; i < snapshots.length; i++) {
+      if (snapshots[i].channel === channel && snapshots[i].contentHash === contentHash) {
+        const unchanged: HostPlan = new HostPlan();
+        unchanged.ok = true;
+        unchanged.appended = false;
+        return unchanged;
+      }
     }
     return ContextConversationHost.parsePlan(this.service.appendHostContext(this.nextTxn('host'), channel, body));
   }

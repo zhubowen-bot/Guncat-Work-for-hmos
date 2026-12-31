@@ -36,6 +36,7 @@ export class ContextDeliveryOps {
     const existing: ItemDeliveryRecord | null = ContextDeliveryOps.findDelivery(state, threadId, itemId);
     if (existing !== null) {
       existing.state = newState;
+      state.deliveryRevision++;
       return;
     }
     const d: ItemDeliveryRecord = new ItemDeliveryRecord();
@@ -43,6 +44,7 @@ export class ContextDeliveryOps {
     d.itemId = itemId;
     d.state = newState;
     state.itemDeliveries.push(d);
+    state.deliveryRevision++;
   }
 
   static acceptInput(state: ContextState, clientMessageId: string, payloadRef: string): ContextInput {
@@ -60,6 +62,7 @@ export class ContextDeliveryOps {
     inp.acceptanceOrder = state.nextInputOrder;
     state.nextInputOrder++;
     state.inputs.push(inp);
+    state.deliveryRevision++;
     return inp;
   }
 
@@ -70,6 +73,7 @@ export class ContextDeliveryOps {
     }
     if (inp.state === 'accepted') {
       inp.state = 'cancelled';
+      state.deliveryRevision++;
       return inp;
     }
     if (inp.state === 'cancelled') {
@@ -115,6 +119,7 @@ export class ContextDeliveryOps {
       throw new Error('INPUT_NOT_PENDING');
     }
     d.state = 'excluded';
+    state.deliveryRevision++;
     return inp;
   }
 

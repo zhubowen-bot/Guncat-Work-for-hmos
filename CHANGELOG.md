@@ -18,9 +18,15 @@
 ### 上下文压缩与恢复
 - **v8 上下文内核初稿接入活跃驱动循环**：工作/交互模式由每会话 `ContextConversationHost` 驱动新的上下文内核（`entry/src/main/ets/context/`）：确定性请求投影与缓存前缀守卫（仅尾部追加，压缩/模型切换/分叉显式失效并审计）、两阶段回合与工具批状态机、事务化 RDB/Actor 持久化与重启恢复、预算账本与 usage 校准、存储配额/归档证据、显式 pin 约束与 fork 分支。旧非驱动循环、旧 `compactWorkHistoryIfNeeded`/`pruneOldToolResults`/`buildWorkLoopMessages`/六节摘要契约从活跃路径移除，旧 `ContextCompression/ContextCheckpoint` 仅作历史资料保留。
 - **自由文本摘要与可审计压缩**：摘要只做基本闸门校验（完整响应、正常结束原因、无工具调用、非空、输出预算），不要求章节/标记；Completions/Responses/Anthropic 的完成与截断原因统一归一化。压缩前后 frame 估算、节省、摘要用量与耗时、模型、丢弃的摘要输入消息数、拒绝码写入内核审计与 `CompactionRecord`；摘要输入自身溢出时只对输入副本按 20% 丢弃最旧非受保护消息（pinned/summary/host 聚合永不丢）。请求帧存储在分块表（单行 ≤200k 字符）中，超过 RDB 单行 2MB 限制的请求帧可完整重载，损坏分块会显式报错。
-- **存储、清理与可观测性**：默认 256MB / 90% 软警告 / hard 只读门控（hard 下仍允许压缩、恢复、在途工具封口、`complete_turn`、unpin 等维护）；`/storage` 对话框展示存储、归档、检查点、压缩明细与 active 钉住项；`/purge-archive` + `/purge-archive-confirm` 两步确认显式清空归档，并按会话回收不再被活跃/剩余归档引用的附件二进制（按会话隔离存储），报告移除归档条数与附件文件数；`/purge-archive-confirm` 即使无归档条目也会执行附件 GC。
+- **存储、清理与可观测性**：默认 256MB / 90% 软警告 / hard 只读门控（hard 下仍允许压缩、恢复、在途工具封口、`complete_turn`、unpin 等维护）；`/storage` 对话框展示存储、归档、检查点与压缩明细（钉住项展示已随入口隐藏）；`/purge-archive` 预览后在弹窗内一步确认显式清空归档（旧 `/purge-archive-confirm` 仅隐藏兼容），并按会话回收不再被活跃/剩余归档引用的附件二进制（按会话隔离存储），报告移除归档条数与附件文件数；`/purge-archive-confirm` 即使无归档条目也会执行附件 GC。
 - **会话/附件/断点一致性**：旧历史导入身份持久化到 `legacy_import_refs`，压缩、显式 purge 与重启后重放 `conv.messages` 不再重复导入；删除会话时关闭并删除该会话 RDB 与会话附件目录；附件二进制以临时文件原子写入并在复用前校验长度，上传前固定 endpoint/账号作用域（含 API key 短哈希 `accountScope`）防止跨账号复用 `file_id`；fork 继承 pending 输入投递、显式钉住与最终工具输出附件，后续旧响应/旧压缩结果标记 `STALE_PLAN`，fork 负责显式前缀失效；重新生成先按 legacyRef 分叉丢弃旧回答分支；交互界面状态作为内核可见输入追加；工具结果每个工具完成即落库。
 - **持久化与检索健壮性**：`saveConversations`/`writePending`/`flushConversations` 的失败继续向调用方传播；普通写盘/提交失败保留完整 `.tmp` 供下次启动恢复，避免丢失最新完整候选；`StorageManager.loadConversations` 清理损坏/旧 `.tmp` 时同步状态；`SessionLogSearch` 新增 `before_line` 追加安全游标（`session_search` 优先返回），新日志追加不会使分页重复或漏命中；`StorageManager.test-storage-review` 失败传播回归恢复。
+### 上下文内核修复与运行性能
+- **修复 DeepSeek Anthropic 兼容端点思考模式 400**：当带 `tool_use` 的 assistant 回合没有思考文本（或服务端返回空 thinking）时，下一轮会按 DeepSeek 协议要求注入/回传 `thinking` 块（保留真实思考文本与签名；普通文本回合不注入；官方 Anthropic 行为不变）。共享策略位于 `common/AnthropicThinking.ts`，工作循环与聊天模式两个请求构建器统一接入。
+- **消除任务执行期间的周期性卡顿**：内核持久化改为增量写入（meta 合并为单条多行 upsert；checkpoint/附件/绑定/host 快照/输入投递/pin 仅在修订变化时重写），工具完成采用单事务 pending→completed 快速路径，回合 prepare+arm 合并为一个事务，未变化的 host 运行时快照不再提交事务，预算评估跳过全帧 SHA-256，仅真实追加时重投影历史，附件目录字节缓存并只在变更时重扫；actor 门控只对可能新增数据的命令执行。同一组 5 轮工具流程的 SQL 执行次数从 885 降到 155、查询次数从 150 降到 30。
+- **修复工作模式上浮命令面板布局与点击**：斜杠命令面板改为输入框上方的悬浮层（不再顶起工具胶囊/输入框，也不再被键盘顶到下方），最大高度 168vp 并显示滚动条；移除命令行文字的选择/复制拦截，文案区不拦截触摸，点文字与点空白都能选中；三条命令分别使用压缩/存储/清理三种不同图标。
+- **简化归档清理与隐藏钉住入口**：斜杠命令面板只展示一个“清理上下文归档”，执行时在预览对话框直接选择“确认清理”；旧的 `/purge-archive-confirm` 仅保留隐藏兼容。按要求先隐藏任务卡与 `ask_user_question` 的钉住按钮及存储面板中的钉住展示（内核 pin 能力、数据与回归测试保留，后续可重新设计入口）。
+
 ### 设置
 
 - **存储空间精细清理**：查看应用占用、手机存储占比和数据明细；手动清理对话历史或工作区时可按全部、30 / 90 / 180 / 365 天前筛选，也可自定义逐条勾选对话或逐组勾选工作区，并在确认前核对实际数量。缓存清理与默认保留工作区的自动清理保持不变。

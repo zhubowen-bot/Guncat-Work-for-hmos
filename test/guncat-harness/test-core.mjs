@@ -55,6 +55,7 @@ import { SessionLogSearch, extractSnippet } from './gen/SessionLogSearch.ts';
 import { PromptBudget } from './gen/PromptBudget.ts';
 import { FaultInjector } from './gen/FaultInjector.ts';
 import { LLMProtocol } from './gen/LLMProtocol.ts';
+import { AnthropicThinking, ThinkingBlockInput, ThinkingBlockPolicy } from './gen/AnthropicThinking.ts';
 import { parseBase64DataUrl } from './gen/DataUrl.ts';
 import { RepeatDetector } from './gen/RepeatDetector.ts';
 import { LoopDecisions } from './gen/LoopDecisions.ts';
@@ -1600,6 +1601,60 @@ console.log('[LLMProtocol]');
   check('非 deepseek 不支持 Files API', !LLMProtocol.supportsFilesApi('https://api.openai.com/v1'));
   check('仿冒域名不支持 Files API', !LLMProtocol.supportsFilesApi('https://api.deepseek.com.evil.example'));
   check('前缀仿冒域名不支持 Files API', !LLMProtocol.supportsFilesApi('https://evil-deepseek.com'));
+}
+
+// ===== AnthropicThinking (DeepSeek Anthropic thinking-mode replay compatibility) =====
+console.log('[AnthropicThinking]');
+
+{
+  const mkInput = (overrides = {}) => Object.assign(new ThinkingBlockInput(), overrides);
+  const mkPolicy = (overrides = {}) => Object.assign(new ThinkingBlockPolicy(), overrides);
+  check('AnthropicThinking 检测 DeepSeek 官方域名/子域名/模型名',
+    AnthropicThinking.requiresBlockOnToolUse('https://api.deepseek.com/anthropic', 'deepseek-flash') === true &&
+    AnthropicThinking.requiresBlockOnToolUse('https://us.api.deepseek.com/anthropic/v1', 'custom') === true &&
+    AnthropicThinking.requiresBlockOnToolUse('https://gateway.example/v1/messages', 'deepseek-v4') === true);
+  check('AnthropicThinking 不误伤官方 Anthropic 与仿冒域名',
+    AnthropicThinking.requiresBlockOnToolUse('https://api.anthropic.com/v1', 'claude-x') === false &&
+    AnthropicThinking.requiresBlockOnToolUse('https://api.deepseek.com.evil.example', 'claude-x') === false &&
+    AnthropicThinking.requiresBlockOnToolUse('https://evil-deepseek.com', 'claude-x') === false);
+  check('AnthropicThinking: 关闭 thinking 时不注入',
+    AnthropicThinking.blocks(mkInput({ reasoning: '', toolCallCount: 1 }),
+      mkPolicy({ thinkingEnabled: false, requireBlockOnToolUse: true })).length === 0);
+  // DeepSeek 返回 tool_use + 空 thinking（或完全无 thinking 文本）时，下一轮必须回传空 thinking 块。
+  const emptyTool = AnthropicThinking.blocks(mkInput({ reasoning: '', toolCallCount: 1 }),
+    mkPolicy({ thinkingEnabled: true, allowUnsignedHistory: true, requireBlockOnToolUse: true }));
+  check('AnthropicThinking: DeepSeek tool_use 空思考注入空 thinking 块',
+    emptyTool.length === 1 && emptyTool[0].type === 'thinking' && emptyTool[0].thinking === '' &&
+    emptyTool[0].signature === undefined);
+  const sigOnly = AnthropicThinking.blocks(mkInput({ reasoning: '', thinkingSignature: 'sig-empty', toolCallCount: 1 }),
+    mkPolicy({ thinkingEnabled: true, allowUnsignedHistory: true, requireBlockOnToolUse: true }));
+  check('AnthropicThinking: 空文本但带签名保留签名字段',
+    sigOnly.length === 1 && sigOnly[0].type === 'thinking' && sigOnly[0].thinking === '' &&
+    sigOnly[0].signature === 'sig-empty');
+  const nonEmpty = AnthropicThinking.blocks(mkInput({ reasoning: 'plan', thinkingSignature: 'sig-1', toolCallCount: 1 }),
+    mkPolicy({ thinkingEnabled: true, allowUnsignedHistory: true, requireBlockOnToolUse: true }));
+  check('AnthropicThinking: 非空思考原样回传且不重复注入',
+    nonEmpty.length === 1 && nonEmpty[0].type === 'thinking' && nonEmpty[0].thinking === 'plan' &&
+    nonEmpty[0].signature === 'sig-1');
+  const unsigned = AnthropicThinking.blocks(mkInput({ reasoning: 'plan', toolCallCount: 0 }),
+    mkPolicy({ thinkingEnabled: true, allowUnsignedHistory: true, requireBlockOnToolUse: true }));
+  check('AnthropicThinking: 兼容端点接受无签名非空思考',
+    unsigned.length === 1 && unsigned[0].thinking === 'plan' && unsigned[0].signature === undefined);
+  check('AnthropicThinking: DeepSeek 普通文本回复无思考不注入',
+    AnthropicThinking.blocks(mkInput({ reasoning: '', toolCallCount: 0 }),
+      mkPolicy({ thinkingEnabled: true, allowUnsignedHistory: true, requireBlockOnToolUse: true })).length === 0);
+  check('AnthropicThinking: 官方 Anthropic 不注入合成空块/不下发无签名历史思考',
+    AnthropicThinking.blocks(mkInput({ reasoning: '', toolCallCount: 1 }),
+      mkPolicy({ thinkingEnabled: true, allowUnsignedHistory: false, requireBlockOnToolUse: false })).length === 0 &&
+    AnthropicThinking.blocks(mkInput({ reasoning: 'hist', reasoningFromHistory: true, toolCallCount: 0 }),
+      mkPolicy({ thinkingEnabled: true, allowUnsignedHistory: false, requireBlockOnToolUse: false })).length === 0 &&
+    AnthropicThinking.blocks(mkInput({ reasoning: 'hist', thinkingSignature: 'signed', reasoningFromHistory: true, toolCallCount: 1 }),
+      mkPolicy({ thinkingEnabled: true, allowUnsignedHistory: false, requireBlockOnToolUse: false }))[0].signature === 'signed');
+  check('AnthropicThinking: 官方 redacted_thinking 保留，DeepSeek 改写为空 thinking 块',
+    AnthropicThinking.blocks(mkInput({ redactedThinking: 'enc', toolCallCount: 0 }),
+      mkPolicy({ thinkingEnabled: true, allowUnsignedHistory: false, allowRedactedThinking: true }))[0].type === 'redacted_thinking' &&
+    AnthropicThinking.blocks(mkInput({ redactedThinking: 'enc', toolCallCount: 1 }),
+      mkPolicy({ thinkingEnabled: true, allowUnsignedHistory: true, requireBlockOnToolUse: true, allowRedactedThinking: false }))[0].type === 'thinking');
 }
 
 // ===== DataUrl =====
@@ -3763,10 +3818,11 @@ console.log('[SlashCommand]');
   const compact = commands[0];
   const storage = commands[1];
   const purge = commands[2];
-  const purgeConfirm = commands[3];
-  check('斜杠命令: 注册 /compact、/storage、/purge-archive、/purge-archive-confirm',
-    commands.length === 4 && compact.name === '/compact' && storage.name === '/storage' &&
-    purge.name === '/purge-archive' && purgeConfirm.name === '/purge-archive-confirm');
+  check('斜杠命令: 面板只展示 /compact、/storage、/purge-archive 三个命令（确认合并进弹窗）',
+    commands.length === 3 && compact.name === '/compact' && storage.name === '/storage' &&
+    purge.name === '/purge-archive' &&
+    commands.every(c => c.name !== '/purge-archive-confirm') &&
+    SlashCommandCatalog.resolveInvocation('/purge-archive-confirm') !== null);
   check('斜杠命令: 弹窗展示中文标题与说明，不露出英文命令',
     compact.title === '压缩上下文' &&
     compact.description.indexOf('状态摘要') !== -1 &&
@@ -3778,14 +3834,15 @@ console.log('[SlashCommand]');
     !SlashCommandCatalog.isStorageCommand('/compact') &&
     SlashCommandCatalog.rank('/s', 10)[0].name === '/storage' &&
     SlashCommandCatalog.rank('存储', 10)[0].name === '/storage');
-  check('斜杠命令: 归档清理两步确认识别',
+  check('斜杠命令: 归档清理确认弹窗/旧确认命令兼容',
     SlashCommandCatalog.isPurgeArchiveCommand('/purge-archive') &&
     SlashCommandCatalog.isPurgeArchiveConfirmCommand('/purge-archive-confirm') &&
     !SlashCommandCatalog.isPurgeArchiveConfirmCommand('/purge-archive') &&
-    purgeConfirm.description.indexOf('不可恢复') >= 0);
+    purge.description.indexOf('再次确认') >= 0 &&
+    purge.description.indexOf('/purge-archive-confirm') < 0);
 
   check('斜杠命令候选: 空查询返回目录项',
-    SlashCommandCatalog.rank('', 10).length === 4);
+    SlashCommandCatalog.rank('', 10).length === 3);
   check('斜杠命令候选: 支持英文前缀及带斜杠前缀',
     SlashCommandCatalog.rank('/c', 10)[0].name === '/compact' &&
     SlashCommandCatalog.rank('COM', 10)[0].name === '/compact' &&
@@ -3847,6 +3904,21 @@ console.log('[SlashCommand]');
   check('斜杠命令面板: 生成中发送 /compact 进入当前会话安全边界队列',
     page.indexOf('this.vm.queueCompactAtSafeBoundary()') >= 0 &&
     page.indexOf('当前任务尚未结束，请稍后再压缩上下文') < 0);
+  check('斜杠命令面板: 清理归档为单命令 + 弹窗确认（不再暴露第二条确认命令）',
+    page.indexOf("text: '确认清理'") >= 0 &&
+    page.indexOf("this.handlePurgeArchiveConfirm()") >= 0 &&
+    page.indexOf('需再发送确认命令') < 0);
+  const inputViewSource = readFileSync(new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') +
+    '/entry/src/main/ets/views/MessageInputView.ets', 'utf8');
+  check('斜杠命令面板: 悬浮不顶布局、限高滚动条、文字不拦截点击、每条命令独立图标',
+    inputViewSource.indexOf('.bindPopup(this.slashPopupVisible') >= 0 &&
+    inputViewSource.indexOf('maxHeight: 168') >= 0 &&
+    inputViewSource.indexOf('.scrollBar(BarState.On)') >= 0 &&
+    inputViewSource.indexOf('copyOption') < 0 &&
+    inputViewSource.indexOf('hitTestBehavior(HitTestMode.None)') >= 0 &&
+    inputViewSource.indexOf('sys.symbol.rectangle_stack') >= 0 &&
+    inputViewSource.indexOf('sys.symbol.histogram') >= 0 &&
+    inputViewSource.indexOf('sys.symbol.trash') >= 0);
   const vmSource = readFileSync(
     new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') +
     '/entry/src/main/ets/viewmodel/ChatViewModel.ets', 'utf8');

@@ -41,10 +41,10 @@
 
 ## 3. 用户界面/命令
 
-- `/storage`：对话框展示存储占用/软硬阈值、活跃/归档/检查点、压缩安装拒绝计数、最近最多 6 条压缩明细（前后 tokens、节省、摘要输入输出、耗时、模型、丢弃数、拒绝码）与 active 钉住项列表。
-- `/purge-archive` 预览（对话框，明确不可恢复但保留上下文/检查点/钉住），`/purge-archive-confirm` 显式确认清空归档并报告释放与存储状态；执行中拒绝。
-- 工作/交互任务卡：用户消息“钉住/已钉住”按钮，调用内核 `pinItem/unpinItem`（sourceKind `user_message`，sourceMessageId=消息 id，文本=消息正文）。
-- `ask_user_question` 展开工具行：按钮文案根据内核 active pin 动态显示“钉住回答”/“已钉住（点击取消）”（通过 `WorkTurnView.pinnedAskKeys` + `ChatViewModel.pinnedAskAnswerKeys()`），以 `ask_user_question` 来源钉住/取消钉住工具回答文本，toast 反馈结果。
+- `/storage`：对话框展示存储占用/软硬阈值、活跃/归档/检查点、压缩安装拒绝计数、最近最多 6 条压缩明细（前后 tokens、节省、摘要输入输出、耗时、模型、丢弃数、拒绝码）；钉住项列表已随入口隐藏。
+- `/purge-archive` 为单条可见命令：先预览（不可恢复但保留上下文/检查点），在对话框中直接“取消/确认清理”后清空归档并报告释放与存储状态；旧 `/purge-archive-confirm` 仅隐藏兼容，不再出现在命令面板；执行中拒绝。
+- **钉住入口当前隐藏**（用户反馈按钮文案难看且暂无实际用途）：任务卡与 `ask_user_question` 的钉住按钮、`/storage` 中的钉住展示已从前端移除；内核 `pinItem/unpinItem`、持久化、压缩/fork 保留与测试仍保留，待后续重新设计入口。
+- `ask_user_question` 工具行钉住按钮随全局钉住入口一并隐藏；内核显式 `ask_user_question` pin 能力与测试保留。
 
 ## 4. 验证入口（无真机依赖）
 
@@ -67,10 +67,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools/context-kernel-check.p
 - **Anthropic 相邻同角色合并**：`buildAnthropicBody` 会把相邻 user 消息合并（强制角色交替兼容）。新增 user 尾块（host 快照/插话/提醒）紧邻已有 user 消息时，合并后旧内容作为 token/块前缀仍保留、更早消息完全一致，但 JSON 字节末尾封闭符变化；落在最后合并消息上的**字节级**缓存断点不命中，更早断点有效。Completions/Responses 无此问题。是否需要改协议适配需产品/缓存取舍决策。
 - **后续阶段（非本初稿范围）**：真机/模拟器运行、视觉/手势验收、RDB 实机性能由后续负责；本阶段交付初稿实现 + 真实 ArkTS 编译 + 确定性内核/协议/故障/协议体验证。
 - **旧 usage anchor**：`conv.contextState.usage` 仍由 `recordWorkUsage` 写入供 UI/兼容；旧压缩遥测路径（`appendCompactionTelemetry` 等）已删，`ContextCompression/ContextCheckpoint` 旧文件保留作资料但活跃路径不再调用。
-- **归档与附件清理**：附件二进制按会话隔离存储（`filesDir/context_attachments/<safeConvId>/<sha256>.bin`）；显式 purge 会在清 SQL 归档证据后删除本会话不再被活跃 item 或剩余归档证据引用的二进制文件，并返回 `removedAttachmentFiles`；`/purge-archive-confirm` 报告含文件数。注意旧版本无落盘数据/无正式发布库，不做旧扁平目录迁移。没有自动附件配额 GC（只有显式 purge 删除），现有 StorageSpacePage 仍针对旧工作区/会话文件。
+- **归档与附件清理**：附件二进制按会话隔离存储（`filesDir/context_attachments/<safeConvId>/<sha256>.bin`）；显式 purge 会在清 SQL 归档证据后删除本会话不再被活跃 item 或剩余归档证据引用的二进制文件，并返回 `removedAttachmentFiles`；`/purge-archive` 弹窗确认后报告含文件数。注意旧版本无落盘数据/无正式发布库，不做旧扁平目录迁移。没有自动附件配额 GC（只有显式 purge 删除），现有 StorageSpacePage 仍针对旧工作区/会话文件。
 - **摘要溢出网络重试路径**：`ChatViewModel.kernelCompactIfNeeded` 的重试循环与 `isContextOverflow` 分类只经 ArkTS 编译与纯裁剪策略测试，未用模拟 provider 端到端跑通。
 - **Fuzz 规模**：固定种子/2 种子，未在 CI 固化；更多 seed、hard-limit→purge→继续、附件大对象、真机时序未覆盖。
-- **ask_user_question 钉住**：按钮已按内核 active pin 显示“已钉住（点击取消）”；工具输出 item 匹配失败时仅按文本+key 钉住。
+- **ask_user_question 钉住**：前端按钮先隐藏；内核能力保留，工具输出 item 匹配失败时仅按文本+key 钉住。
 - **历史兼容**：旧 JSON contextState checkpoint 不再参与模型投影（旧会话原始消息全量导入内核）；旧检查点元数据可能被忽略。
 
 ## 6. 下一步（建议顺序）

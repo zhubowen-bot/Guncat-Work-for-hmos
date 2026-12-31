@@ -701,3 +701,38 @@ test('durable transcript identities survive compaction, explicit archive purge a
   assert.equal(JSON.parse(o.resultJson).skippedMessages, 2);
   assert.equal(ContextDigest.stateDigest(actor2.state, hash), digest);
 });
+
+test('live fast path: prepare+arm and pending tool completion each use one actor transaction/ledger row', () => {
+  const driver = new NodeSqliteDriver();
+  ContextSqlStore.init(driver);
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash, profile());
+  assert.ok(svc.initSession('fp-init', profile()).ok);
+  const inp = svc.acceptInput('fp-acc', 'fp-client', 'fp-payload');
+  assert.ok(inp.ok, inp.resultJson);
+  const inputId = JSON.parse(inp.resultJson).inputId;
+  const prep = svc.prepareTurnAndArm('fp-prep-arm', { [inputId]: 'fast path user input' });
+  assert.ok(prep.ok, prep.resultJson + ' ' + prep.message);
+  const plan = JSON.parse(prep.resultJson);
+  assert.equal(plan.ok, true);
+  assert.equal(plan.status, 'ARMED');
+  assert.ok(plan.attemptId.length > 0);
+  assert.equal(svc.getState().attempts.find(a => a.attemptId === plan.attemptId).state, 'armed');
+  assert.equal(driver.query('SELECT txn_id FROM txn_ledger WHERE txn_id=?', ['fp-prep-arm']).length, 1);
+  const done = svc.completeTurn('fp-done', plan.attemptId, {
+    text: '', complete: true, finishReason: 'tool_calls',
+    toolCalls: [{ name: 'run_python', argsJson: '{"code":"1"}' }],
+    promptTokens: 40, completionTokens: 4, responseHash: hash.sha256Hex('fp-done'),
+  });
+  assert.ok(done.ok, done.resultJson + ' ' + done.message);
+  const batch = JSON.parse(done.resultJson);
+  assert.equal(batch.status, 'TOOL_CALLS_PENDING');
+  const out = svc.recordToolOutcome('fp-tool-out', batch.batchId, batch.callUids[0], 'fast result', false);
+  assert.ok(out.ok, out.resultJson);
+  assert.equal(JSON.parse(out.resultJson).ok, true);
+  assert.equal(JSON.parse(out.resultJson).status, 'TOOL_BATCH_SEALED');
+  assert.equal(svc.getState().toolBatches.find(b => b.batchId === batch.batchId).state, 'sealed');
+  assert.equal(driver.query('SELECT txn_id FROM txn_ledger WHERE txn_id=?', ['fp-tool-out']).length, 1);
+  const reopened = new ContextActor(driver, hash, 2);
+  assert.equal(ContextDigest.stateDigest(reopened.state, hash), ContextDigest.stateDigest(actor.state, hash));
+});

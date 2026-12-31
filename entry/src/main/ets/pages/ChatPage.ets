@@ -1849,7 +1849,6 @@ struct ChatPage {
               msg.role === 'assistant',
             // 交互模式选「关闭」思考时不再挂空的"思考中"条(历史消息有思考内容仍会显示)
             thinkingExpected: this.vm.loopThinkingEnabled,
-            pinnedAskKeys: this.vm.pinnedAskAnswerKeys(),
             // 交互模式: 仅最新一轮界面可交互, 历史界面块与执行中的界面置灰防重复提交
             // 只有交互模式渲染交互卡片; 工作模式一律纯文本(同一个 WorkTurnView)
             allowUi: this.vm.interactiveMode,
@@ -1873,11 +1872,6 @@ struct ChatPage {
             onCopyMarkdown: (id: string) => {
               this.vm.copyMessageMarkdown(id);
               this.showToast('已复制 Markdown');
-            },
-            onPinAskAnswer: (messageId: string, callId: string): void => {
-              const pinMsg: string = this.vm.togglePinAskAnswer(messageId, callId);
-              this.showToast(pinMsg);
-              this.refreshTick++;
             },
             onExportWord: (id: string) => {
               this.handleExportWord(id);
@@ -1964,20 +1958,6 @@ struct ChatPage {
           this.vm.copyMessagePlain(msg.id).then((): void => {
             this.showToast('已复制');
           });
-        })
-        Button() {
-          Text(this.vm.isUserMessagePinned(msg.id) ? '已钉住' : '钉住')
-            .fontSize(11)
-            .fontColor(this.vm.isUserMessagePinned(msg.id) ? $r('app.color.brand') : $r('app.color.text_secondary'))
-        }
-        .height(26)
-        .borderRadius(13)
-        .padding({ left: 9, right: 9 })
-        .backgroundColor(Color.Transparent)
-        .onClick(() => {
-          const pinResult: string = this.vm.togglePinUserMessage(msg.id);
-          this.showToast(pinResult);
-          this.refreshTick++;
         })
       }
       .width('100%')
@@ -2089,15 +2069,38 @@ struct ChatPage {
   private async handlePurgeArchivePreview(): Promise<boolean> {
     try {
       let result: SlashCommandExecutionResult = await this.vm.contextArchivePurgePreview();
+      if (!result.ok) {
+        if (result.message !== '') {
+          try {
+            await promptAction.showDialog({
+              title: '清理上下文归档',
+              message: result.message,
+              buttons: [{ text: '知道了', color: '#666666' }]
+            });
+          } catch (e) {
+            this.showToast(result.message);
+          }
+        }
+        return true;
+      }
       if (result.message !== '') {
+        let confirmIndex: number = 0;
         try {
-          await promptAction.showDialog({
+          const dialogResult = await promptAction.showDialog({
             title: '清理上下文归档',
             message: result.message,
-            buttons: [{ text: '知道了', color: '#666666' }]
+            buttons: [
+              { text: '取消', color: '#666666' },
+              { text: '确认清理', color: '#D93025' }
+            ]
           });
+          confirmIndex = dialogResult.index;
         } catch (e) {
           this.showToast(result.message);
+          return true;
+        }
+        if (confirmIndex === 1) {
+          await this.handlePurgeArchiveConfirm();
         }
       }
       return result.ok;

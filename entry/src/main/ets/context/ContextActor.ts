@@ -85,12 +85,17 @@ export class ContextActor {
     // Mutate the live state in place: the SQL transaction is the rollback authority, and on any
     // failure we reload the committed state from the database. This avoids O(state size) deep copies
     // per command during long runs (raw items are archived out on compaction).
-    const storage: StorageReport = ContextStorageGuard.evaluate(this.state, this.externalBytes(), this.storageBudgetBytes);
-    if (storage.level === 'hard_readonly' && !ContextActor.isAllowedAtHardLimit(commandType)) {
-      out.ok = false;
-      out.committed = false;
-      out.message = 'STORAGE_HARD_LIMIT_READONLY';
-      return out;
+    // Only commands that can add new data need the hard-limit gate. Maintenance/tool lifecycle
+    // commands are always allowed at the hard limit and previously paid a full-state storage scan
+    // (including an attachment directory walk) on every single tool begin/record.
+    if (!ContextActor.isAllowedAtHardLimit(commandType)) {
+      const storage: StorageReport = ContextStorageGuard.evaluate(this.state, this.externalBytes(), this.storageBudgetBytes);
+      if (storage.level === 'hard_readonly') {
+        out.ok = false;
+        out.committed = false;
+        out.message = 'STORAGE_HARD_LIMIT_READONLY';
+        return out;
+      }
     }
     const working: ContextState = this.state;
     let resultJson: string = '{}';

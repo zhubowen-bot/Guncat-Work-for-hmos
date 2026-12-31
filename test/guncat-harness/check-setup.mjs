@@ -69,6 +69,7 @@ for (const [relSrc, relDst, replaces] of [
   ['common/ToolScheduler.ts', 'ToolScheduler.ts', []],
   ['common/SessionLogAggregator.ts', 'SessionLogAggregator.ts', []],
   ['common/SessionLogSearch.ts', 'SessionLogSearch.ts', []],
+  ['common/AnthropicThinking.ts', 'AnthropicThinking.ts', []],
   ['common/PromptBudget.ts', 'PromptBudget.ts', []],
   ['common/ContextCompression.ts', 'ContextCompression.ts', []],
   ['common/FaultInjector.ts', 'FaultInjector.ts', []],

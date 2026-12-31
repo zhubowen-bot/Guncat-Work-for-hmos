@@ -19,6 +19,7 @@ const root = fileURLToPath(new URL('../../entry/src/main/ets/', import.meta.url)
 const bridgeSource = readFileSync(root + 'service/ContextLoopBridge.ts', 'utf8');
 const loopSource = readFileSync(root + 'service/AgentLoopService.ts', 'utf8');
 const chatServiceSource = readFileSync(root + 'service/ChatService.ts', 'utf8');
+const thinkingSource = readFileSync(root + 'common/AnthropicThinking.ts', 'utf8');
 
 function extractBalanced(source, startIdx) {
   const bodyStart = source.indexOf('{', startIdx);
@@ -95,7 +96,11 @@ const builderMethods = [
   'private static appendAnthropicBlocks(msgs: Record<string, Object>[], role: string, blocks: Object[]): void {',
   'private static parseArgsObject(argsJson: string): Record<string, Object> {',
 ].map(sig => extractMethod(loopSource, sig)).join('\n');
+const AnthropicThinkingModule = new Function(
+  stripTypeScriptTypes(thinkingSource.replace(/export\s+/g, '')) +
+  '\nreturn { AnthropicThinking, ThinkingBlockInput, ThinkingBlockPolicy };')();
 const AgentLoopServiceReal = new Function('ToolDefAdapter', 'Constants', 'LLMProtocol', 'responsesReasoningItems',
+  'AnthropicThinking', 'ThinkingBlockInput', 'ThinkingBlockPolicy',
   stripTypeScriptTypes('class AgentLoopService {\n' + builderMethods + '\n}') + '\nreturn AgentLoopService;')(
   {
     completionsTools: (tools) => tools.map(t => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters } })),
@@ -107,7 +112,14 @@ const AgentLoopServiceReal = new Function('ToolDefAdapter', 'Constants', 'LLMPro
     isOfficialOpenAI: (baseUrl) => baseUrl.indexOf('api.openai.com') >= 0,
     isOfficialAnthropic: (baseUrl) => baseUrl.indexOf('api.anthropic.com') >= 0,
   },
-  responsesReasoningItemsReal);
+  responsesReasoningItemsReal,
+  AnthropicThinkingModule.AnthropicThinking, AnthropicThinkingModule.ThinkingBlockInput,
+  AnthropicThinkingModule.ThinkingBlockPolicy);
+
+const chatThinkingBlocksReal = new Function('AnthropicThinking', 'ThinkingBlockInput', 'ThinkingBlockPolicy',
+  stripTypeScriptTypes(extractFunction(chatServiceSource, 'function chatThinkingBlocks(')) +
+  '\nreturn chatThinkingBlocks;')(AnthropicThinkingModule.AnthropicThinking,
+  AnthropicThinkingModule.ThinkingBlockInput, AnthropicThinkingModule.ThinkingBlockPolicy);
 
 class NodeHashProvider extends HashProvider { sha256Hex(text) { return createHash('sha256').update(text, 'utf8').digest('hex'); } }
 const hash = new NodeHashProvider();
@@ -320,4 +332,115 @@ test('protocol golden: REAL ContextLoopBridge + REAL protocol body builders prod
       'anthropic messages prefix must be stable when previous role is assistant');
     assert.equal(b2.anthropic.messages.length, anth.messages.length + 1);
   }
+});
+
+test('DeepSeek Anthropic-compatible thinking replay: tool_use turns with empty thinking get a synthetic thinking block; real reasoning is preserved; official Anthropic unchanged', () => {
+  const p = new ContextProfile();
+  p.provider = 'anthropic-messages';
+  p.model = 'deepseek-flash';
+  p.protocol = 'anthropic-messages';
+  p.baseUrl = 'https://api.deepseek.com/anthropic';
+  p.endpointClass = 'deepseek-official';
+  p.systemPrompt = 'PPT SYSTEM';
+  p.fixedUiPrompt = '';
+  p.toolRegistryHash = 'tools-ppt';
+  const P2 = (o) => JSON.parse(o.resultJson);
+  const config = (overrides = {}) => Object.assign({
+    model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/anthropic',
+    extraBody: '', temperature: null, topP: null, maxTokens: 777,
+  }, overrides);
+  const build = (state, cfg = config(), thinking = true) => {
+    const proj = ContextLoopProjection.project(state, hash);
+    const loopMsgs = ContextLoopBridgeReal.toLoopMessages(proj, resolveBinary);
+    return AgentLoopServiceReal.buildAnthropicBody(cfg, loopMsgs, [], thinking, 'high', false);
+  };
+
+  // 1) DeepSeek tool_use turn with empty reasoning: the exact production 400 trigger.
+  const s1 = ContextStateOps.newState(p, hash);
+  ContextStateOps.appendUserMessage(s1, '做一份年度复盘 PPT');
+  ContextStateOps.appendAssistantMessage(s1, '', '', '', '', '');
+  ContextStateOps.appendToolCall(s1, 'tb:0', 'run_python', '{"code":"print(1)"}');
+  ContextStateOps.appendToolOutput(s1, 'tb:0', 'python failed', true);
+  const b1 = build(s1);
+  const a1 = b1.messages.find(m => m.role === 'assistant');
+  assert.ok(Array.isArray(a1.content), 'empty-thinking tool turn must still become an Anthropic blocks array');
+  assert.equal(a1.content[0].type, 'thinking', 'DeepSeek requires thinking block before tool_use');
+  assert.equal(a1.content[0].thinking, '');
+  assert.ok(a1.content.some(b => b.type === 'tool_use'));
+  const tr1 = b1.messages.find(m => m.role === 'user' && Array.isArray(m.content) && m.content.some(b => b.type === 'tool_result'));
+  assert.ok(tr1, 'tool_result must follow the normalized assistant turn');
+
+  // 2) Real thinking text from the kernel is replayed verbatim (not replaced by synthetic empty text).
+  const s2 = ContextStateOps.newState(p, hash);
+  ContextStateOps.appendUserMessage(s2, '继续');
+  ContextStateOps.appendAssistantMessage(s2, '开始做 PPT', '先查技能再调用工具', 'ds-sig', '', '');
+  ContextStateOps.appendToolCall(s2, 'tb:1', 'Skill', '{"name":"ppt"}');
+  ContextStateOps.appendToolOutput(s2, 'tb:1', 'skill loaded', false);
+  const b2 = build(s2);
+  const a2 = b2.messages.find(m => m.role === 'assistant');
+  assert.equal(a2.content[0].type, 'thinking');
+  assert.equal(a2.content[0].thinking, '先查技能再调用工具');
+  assert.equal(a2.content[0].signature, 'ds-sig');
+  assert.ok(a2.content.some(b => b.type === 'text' && b.text === '开始做 PPT'));
+
+  // 3) DeepSeek plain assistant text without thinking and without tool_use stays unchanged (no injection).
+  const s3 = ContextStateOps.newState(p, hash);
+  ContextStateOps.appendUserMessage(s3, '你好');
+  ContextStateOps.appendAssistantMessage(s3, '直接回答', '', '', '', '');
+  const b3 = build(s3);
+  const a3 = b3.messages.find(m => m.role === 'assistant');
+  assert.equal(a3.content, '直接回答');
+
+  // 4) thinking off: no synthetic thinking block.
+  const b4 = build(s1, config(), false);
+  const a4 = b4.messages.find(m => m.role === 'assistant');
+  assert.equal(a4.content[0].type, 'tool_use');
+
+  // 5) Official Anthropic keeps legacy behavior (no synthetic unsigned/empty thinking injection).
+  const official = build(s1, config({ baseUrl: 'https://api.anthropic.com/v1', model: 'claude-sonnet' }));
+  const ao = official.messages.find(m => m.role === 'assistant');
+  assert.equal(ao.content[0].type, 'tool_use');
+
+  // 6) ChatService shares the same policy helper (no divergent chat-mode builder).
+  assert.ok(chatServiceSource.includes('AnthropicThinking.blocks('));
+  const chatBlocks = chatThinkingBlocksReal({
+    reasoning: '', thinkingSignature: '', redactedThinking: '',
+  }, true, true, true, 2);
+  assert.equal(chatBlocks.length, 1);
+  assert.equal(chatBlocks[0].type, 'thinking');
+  assert.equal(chatBlocks[0].thinking, '');
+
+  // 7) End-to-end through the real kernel/session/actor path: model returns tool_use with empty
+  //    thinking text; the next request after tool execution must replay a thinking block.
+  const driver = new NodeSqliteDriver();
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash, p);
+  assert.ok(svc.initSession('dp-init', p).ok);
+  const user = new LegacyMessageView();
+  user.id = 'DS-TURN-U1'; user.role = 'user'; user.content = '做一份年度复盘 PPT';
+  assert.ok(svc.ingestConversation('dp-ing', [user], null).ok);
+  const prep = svc.prepareTurn('dp-prep1', {});
+  assert.ok(prep.ok, prep.resultJson + ' ' + prep.message);
+  const plan = P2(prep);
+  assert.equal(plan.status, 'TURN_PLAN');
+  assert.equal(svc.armAttempt('dp-arm1', plan.attemptId, 0).ok, true);
+  const done = svc.completeTurn('dp-done1', plan.attemptId, {
+    text: '开始做 PPT', complete: true, finishReason: 'tool_calls',
+    reasoning: '', thinkingSignature: '', redactedThinking: '', reasoningItems: '',
+    toolCalls: [{ name: 'run_python', argsJson: '{"code":"print(1)"}' }],
+    promptTokens: 100, completionTokens: 5, responseHash: hash.sha256Hex('ds-empty-thinking'),
+  });
+  assert.ok(done.ok, done.resultJson + ' ' + done.message);
+  const batch = P2(done);
+  assert.equal(batch.status, 'TOOL_CALLS_PENDING');
+  // Live UI fast path: one transaction completes the pending tool call and seals the batch.
+  assert.equal(P2(svc.recordToolOutcome('dp-tr1', batch.batchId, batch.callUids[0], 'failed', true)).status, 'TOOL_BATCH_SEALED');
+  const prep2 = svc.prepareTurn('dp-prep2', {});
+  assert.ok(prep2.ok, prep2.resultJson + ' ' + prep2.message);
+  const bodyAfterTool = build(svc.getState());
+  const asstAfterTool = bodyAfterTool.messages.find(m => m.role === 'assistant' && Array.isArray(m.content) && m.content.some(b => b.type === 'tool_use'));
+  assert.ok(asstAfterTool, 'assistant tool_use turn must be present in next request');
+  assert.equal(asstAfterTool.content[0].type, 'thinking');
+  assert.equal(asstAfterTool.content[0].thinking, '');
+  assert.ok(asstAfterTool.content.some(b => b.type === 'text' && b.text === '开始做 PPT'));
 });
