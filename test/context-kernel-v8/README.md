@@ -1,0 +1,37 @@
+# v8 Context Kernel — Independent Validation Engineering
+
+This directory is **validation-only**. It does **not** modify `entry/src/main/ets/` production code, does not build the production kernel, and is not connected to UI/API code. It exists to prove/refute v8 architectural invariants with deterministic, adversary-controllable executable checks (per user authorization 2026-12-31).
+
+## Run
+
+```bash
+# Sandbox blocks node --test worker spawn (EPERM); run test files directly in-process:
+for f in test/context-kernel-v8/*.test.mjs; do "C:/Program Files/nodejs/node.exe" "$f"; done
+```
+
+Node 25 built-in test runner; no external packages.
+
+## Scope (first slice)
+
+1. **Cache prefix byte stability (INV-CACHE1–4)** — cache is a first-class engineering requirement:
+   - append-only turns/tool batches/host runtime snapshots keep previous request bytes as an exact prefix;
+   - unchanged snapshots do not append; changed snapshots append at history tail only;
+   - restart from persisted state reproduces byte-identical request;
+   - in-place rewriting old history without compaction throws `CACHE_PREFIX_BROKEN`;
+   - compaction/profile change requires explicit invalidation and records `cache_prefix_invalidated`.
+2. **Files API attachments** (matching existing Guncat `prepareAttachmentFileIds`/`prepareLoopImages` behavior):
+   - file_id resolved/uploaded once before first request and reused across turns/tool loops/restart (`uploadCalls` unchanged, `encodeCalls=0`);
+   - all attachments retained in place (no recent-3 image dropping/marker);
+   - upload failure/lack of Files API fixes immutable `base64_fallback` binding; later requests keep identical bytes;
+   - public URLs direct; tool images uploaded via Files API and placed after their function_call_output.
+3. **Free-text summary** (user decision: Codex-style, no rigid contract):
+   - unstructured prose accepted; only basic checks (complete, normal finish reason, no tool calls, non-empty, output budget);
+   - no sections/markers/citation/alias/hint constraints.
+4. **Fixed 1M budget**: 1,000,000 hard budget, 850,000 auto-compact threshold, models below 1M unsupported (no small-window modes).
+5. **Recovery baseline**: commit-unknown ledger recovery, crash-before-commit leaves state unchanged, restart reproduces request bytes.
+
+## Current Status & Limits
+
+- This is an **executable validation model**, not the production RDB/ArkTS kernel and not proof of real provider behavior. Passing these tests only proves the modeled invariants in this harness.
+- Not yet covered: real provider Files API API-shape tests, real tokenizer/usage calibration, real HarmonyOS RDB probes (`hdc list targets` currently empty), full compaction/fork/GC/CommitUnknown matrix, 240+ step no-note Oracle. These are next slices under design/33 (updated for v8).
+- Results are recorded in `validation-report.md` after each run.

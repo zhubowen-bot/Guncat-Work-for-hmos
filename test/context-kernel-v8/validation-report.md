@@ -1,0 +1,35 @@
+# v8 Validation Run Report — Slice 1 (2026-12-31)
+
+Scope: independent executable validation model in `test/context-kernel-v8/` (not production kernel; no `entry/src/main/ets/` change).
+Run command (sandbox blocks `node --test` worker spawn with EPERM; direct in-process execution):
+```bash
+for f in test/context-kernel-v8/*.test.mjs; do "C:/Program Files/nodejs/node.exe" "$f"; done
+```
+Result: **11/11 tests passed** (4 cache + 3 Files API + 4 summary/budget/fault); log in `last-run.log`.
+
+## What was proven in the validation model (not yet in production/RDB/real provider)
+
+1. **Cache prefix stability (4/4)**:
+   - append user/assistant/tool batch outputs keeps previous request framed bytes as exact prefix;
+   - unchanged host snapshot doesn't append; changed runtime snapshot appends at history tail only;
+   - restart from persisted state reproduces identical request bytes/hash;
+   - in-place old history rewrite without compaction triggers `CACHE_PREFIX_BROKEN`;
+   - compaction/profile change requires explicit invalidation and records `cache_prefix_invalidated`; append-only resumes after compaction.
+   - Note discovered while validating: cache prefix is token/block-level framing, not raw JSON array bracket string; validation model uses canonical block frames + fixed header, so appending a block appends bytes. Production protocol projection must guarantee equivalent token-level prefix stability (no changing trailing wrappers/IDs/representation).
+2. **Files API binding (3/3)**:
+   - 5 images uploaded once before first request; later turn/tool loop/restart reuses file_id with zero new uploads and zero base64 encodes; all images retained (no recent-3 dropping/marker);
+   - upload failure/no Files API fixes immutable base64_fallback; later requests identical bytes and no upload;
+   - URL direct; tool image uploaded once, projected after its function_call_output, not between calls/outputs.
+3. **Free-text summary basic gate (2/2)**:
+   - unstructured prose accepted; rejects empty/complete=false/finish=length/toolCalls/overbudget only; no sections/markers/alias/hint requirements.
+4. **Fixed 1M budget (1/1)**: 1,000,000 hard, 850,000 auto threshold, models <1M rejected (no small-window modes).
+5. **Recovery baseline (1/1)**: commit-lost-response recovered from ledger; pre-commit crash leaves state/fingerprint unchanged and ledger absent; restart reproduces request bytes.
+6. **Compaction free summary explicit invalidation (1/1)**.
+
+## Limits / Not yet proven
+
+- This validation model is not production ArkTS/RDB; storage transactions/fault injection are simplified; real HarmonyOS RDB T-list (WAL/强杀/掉电/2MB/512MB/加密擦除/DDL-in-tx/句柄失效/P95) not run (hdc targets empty).
+- Real provider Files API behavior (DeepSeek/Files upload response, file_id validity/lifetime, endpoint key scope, base64 fallback parity) not tested against live API; needs user-approved real usage samples later.
+- Real tokenizer/window/cost calibration not done; 1M budget/threshold is fixed policy, actual usage measurement pending.
+- Full compaction matrix (pending inputs, tool T_tail, fork atomic groups), 240+ step no-note Oracle, concurrency/fault matrix, GC/storage, multi-protocol golden are next slices under design/33 updated for v8.
+- No production kernel code written; design/34 v8 remains candidate; validation results do not by themselves authorize kernel implementation beyond user's explicit permission for verification engineering.
