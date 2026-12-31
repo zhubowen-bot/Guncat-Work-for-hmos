@@ -188,6 +188,8 @@ export class ContextKernel {
     ledgerEntry.thresholdTokens = evaluation.thresholdTokens;
     ledgerEntry.decisionCode = evaluation.code;
     this.state.budgetLedger.push(ledgerEntry);
+    this.markAttemptDirty(a.attemptId);
+    this.markBudgetDirty(a.attemptId);
     const vis: ContextItem[] = ContextProjection.visibleItems(this.state);
     const coveredItems: string[] = [];
     for (let i: number = 0; i < vis.length; i++) {
@@ -229,7 +231,11 @@ export class ContextKernel {
       res.code = 'STALE_PLAN';
       return res;
     }
-    const rawEst: number = actualEstimatedPromptTokens > 0 ? actualEstimatedPromptTokens : a.estimatedTokens;
+    let rawEst: number = actualEstimatedPromptTokens;
+    if (rawEst <= 0) {
+      const existing: BudgetLedgerEntry | null = this.findBudgetEntry(a.attemptId);
+      rawEst = existing !== null && existing.rawEstimateTokens > 0 ? existing.rawEstimateTokens : a.estimatedTokens;
+    }
     const ev: BudgetEvaluation = BudgetLedger.evaluate(rawEst, this.state.budgetLedger);
     if (!ev.ok) {
       res.code = ev.code;
@@ -244,6 +250,8 @@ export class ContextKernel {
       le.decisionCode = ev.code;
     }
     a.state = 'armed';
+    this.markAttemptDirty(a.attemptId);
+    this.markBudgetDirty(a.attemptId);
     res.ok = true;
     res.status = 'ARMED';
     res.attemptId = a.attemptId;
@@ -261,6 +269,7 @@ export class ContextKernel {
       res.code = 'NOT_ARMED';
       return res;
     }
+    this.markAttemptDirty(a.attemptId);
     const t: ContextThreadState | null = ContextProjection.findThread(this.state, a.threadId);
     if (t === null || t.generation !== a.baseGeneration || t.headSequence !== a.baseHeadSequence || t.currentCheckpointId !== a.baseCheckpointId) {
       res.code = 'STALE_PLAN';
@@ -312,6 +321,7 @@ export class ContextKernel {
         batch.calls.push(cs);
       }
       this.state.toolBatches.push(batch);
+      this.markBatchDirty(batch.batchId);
       res.status = 'TOOL_CALLS_PENDING';
       res.batchId = batch.batchId;
       for (let i: number = 0; i < batch.calls.length; i++) {
@@ -322,6 +332,24 @@ export class ContextKernel {
     res.status = res.status !== '' ? res.status : 'TURN_COMPLETED';
     res.attemptId = a.attemptId;
     return res;
+  }
+
+  private markAttemptDirty(attemptId: string): void {
+    if (this.state.dirtyAttemptIds.indexOf(attemptId) < 0) {
+      this.state.dirtyAttemptIds.push(attemptId);
+    }
+  }
+
+  private markBatchDirty(batchId: string): void {
+    if (this.state.dirtyBatchIds.indexOf(batchId) < 0) {
+      this.state.dirtyBatchIds.push(batchId);
+    }
+  }
+
+  private markBudgetDirty(attemptId: string): void {
+    if (this.state.dirtyBudgetIds.indexOf(attemptId) < 0) {
+      this.state.dirtyBudgetIds.push(attemptId);
+    }
   }
 
   private findBudgetEntry(attemptId: string): BudgetLedgerEntry | null {
@@ -346,6 +374,7 @@ export class ContextKernel {
     }
     le.providerPromptTokens = promptTokens;
     le.providerCompletionTokens = completionTokens;
+    this.markBudgetDirty(a.attemptId);
     const u: ContextUsageRecord = new ContextUsageRecord();
     u.attemptId = a.attemptId;
     u.provider = this.state.profile.provider;
@@ -370,6 +399,7 @@ export class ContextKernel {
           return res;
         }
         c.state = 'executing';
+        this.markBatchDirty(batch.batchId);
         res.ok = true;
         return res;
       }
@@ -396,6 +426,7 @@ export class ContextKernel {
       res.code = 'CALL_NOT_EXECUTING';
       return res;
     }
+    this.markBatchDirty(batch.batchId);
     target.state = 'completed';
     target.resultText = outputText;
     target.isError = isError;
@@ -440,6 +471,7 @@ export class ContextKernel {
     }
     a.state = 'failed_request';
     a.errorCode = errorCode !== '' ? errorCode : 'request_failed';
+    this.markAttemptDirty(a.attemptId);
     res.ok = true;
     res.status = 'ATTEMPT_FAILED';
     res.attemptId = attemptId;
@@ -461,6 +493,7 @@ export class ContextKernel {
       res.batchId = batchId;
       return res;
     }
+    this.markBatchDirty(batch.batchId);
     const reason: string = reasonText !== '' ? reasonText : '(执行被取消, 无结果)';
     for (let i: number = 0; i < batch.calls.length; i++) {
       const c: ToolCallState = batch.calls[i];
@@ -499,10 +532,12 @@ export class ContextKernel {
         a.state === 'delivery_unknown' || a.state === 'cancelled_unknown')) {
         a.state = 'failed_request';
         a.errorCode = 'recovered_after_restart';
+        this.markAttemptDirty(a.attemptId);
         repaired++;
       } else if (a.kind === 'compaction' && (a.state === 'prepared' || a.state === 'armed')) {
         a.state = 'failed_validation';
         a.errorCode = 'recovered_after_restart';
+        this.markAttemptDirty(a.attemptId);
         repaired++;
       }
     }
@@ -528,6 +563,7 @@ export class ContextKernel {
         b.outputItemIds.push(outItem.itemId);
       }
       b.state = 'sealed';
+      this.markBatchDirty(b.batchId);
       repaired++;
     }
     if (repaired > 0) {
@@ -569,6 +605,8 @@ export class ContextKernel {
     cpLedger.protocol = this.state.profile.protocol;
     cpLedger.decisionCode = 'compaction';
     this.state.budgetLedger.push(cpLedger);
+    this.markAttemptDirty(a.attemptId);
+    this.markBudgetDirty(a.attemptId);
     if (this.state.activeRunId !== '') {
       this.state.compactionsInRun++;
     }
@@ -589,6 +627,8 @@ export class ContextKernel {
       res.code = 'NOT_ARMED';
       return res;
     }
+    this.markAttemptDirty(a.attemptId);
+    this.markBudgetDirty(a.attemptId);
     const t: ContextThreadState | null = ContextProjection.findThread(this.state, a.threadId);
     if (t === null || t.generation !== a.baseGeneration || t.headSequence !== a.baseHeadSequence || t.currentCheckpointId !== a.baseCheckpointId) {
       a.state = 'rejected';
@@ -640,7 +680,7 @@ export class ContextKernel {
     const renderedPins: string = ContextStateOps.renderPinnedConstraints(this.state);
     const effectivePinned: string = pinnedText !== '' && renderedPins !== '' ?
       pinnedText + '\n' + renderedPins : (pinnedText !== '' ? pinnedText : renderedPins);
-    const cp = ContextStateOps.compactThread(this.state, resp.summaryText, effectivePinned, 0);
+    const cp = ContextStateOps.compactThread(this.state, resp.summaryText, effectivePinned, 0, this.hash);
     a.state = 'finished';
     a.summaryText = resp.summaryText;
     a.responseHash = resp.responseHash;

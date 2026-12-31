@@ -50,11 +50,15 @@ export class ContextActor {
       this.reload();
       return out;
     }
-    const working: ContextState = JSON.parse(JSON.stringify(this.state)) as ContextState;
+    // Mutate the live state in place: the SQL transaction is the rollback authority, and on any
+    // failure we reload the committed state from the database. This avoids O(state size) deep copies
+    // per command during long runs (raw items are archived out on compaction).
+    const working: ContextState = this.state;
     let resultJson: string = '{}';
     try {
       resultJson = mutate(working);
     } catch (e) {
+      this.reload();
       out.ok = false;
       out.message = (e as Error).message !== undefined ? (e as Error).message : 'MUTATION_FAILED';
       return out;
@@ -62,7 +66,11 @@ export class ContextActor {
     const postDigest: string = ContextDigest.stateDigest(working, this.hash);
     try {
       ContextSqlStore.commitState(this.driver, working, txnId, commandType, this.epoch, this.hash, postDigest, resultJson);
-      this.state = working;
+      working.pendingArchivedItems = [];
+      working.dirtyItemIds = [];
+      working.dirtyAttemptIds = [];
+      working.dirtyBatchIds = [];
+      working.dirtyBudgetIds = [];
       out.ok = true;
       out.committed = true;
       out.resultJson = resultJson;

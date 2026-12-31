@@ -50,6 +50,7 @@ export class ContextSqlStore {
     'CREATE TABLE IF NOT EXISTS budget_ledger(attempt_id TEXT PRIMARY KEY, kind TEXT, model TEXT, protocol TEXT, frame_chars INTEGER, estimated_tokens INTEGER, raw_estimate_tokens INTEGER, threshold_tokens INTEGER, decision_code TEXT, provider_prompt_tokens INTEGER, provider_completion_tokens INTEGER)',
     'CREATE TABLE IF NOT EXISTS compaction_records(attempt_id TEXT PRIMARY KEY, checkpoint_id TEXT, trigger_name TEXT, installed INTEGER, rejected_code TEXT, model TEXT, protocol TEXT, before_frame_chars INTEGER, after_frame_chars INTEGER, before_estimated_tokens INTEGER, after_estimated_tokens INTEGER, saved_tokens INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER, summary_chars INTEGER, duration_ms INTEGER)',
     'CREATE TABLE IF NOT EXISTS pins(pin_id TEXT PRIMARY KEY, source_kind TEXT, source_item_id TEXT, source_message_id TEXT, text TEXT, seq INTEGER, active INTEGER)',
+    'CREATE TABLE IF NOT EXISTS archived_items(item_id TEXT PRIMARY KEY, archived_seq INTEGER, owner_thread_id TEXT, history_sequence INTEGER, payload_json TEXT)',
     'CREATE TABLE IF NOT EXISTS txn_ledger(txn_id TEXT PRIMARY KEY, command_type TEXT, actor_epoch INTEGER, post_digest TEXT, result_json TEXT)',
   ];
 
@@ -103,17 +104,38 @@ export class ContextSqlStore {
     ContextSqlStore.setMeta(driver, 'nextAttemptNum', state.nextAttemptNum.toString());
     ContextSqlStore.setMeta(driver, 'nextBatchNum', state.nextBatchNum.toString());
     ContextSqlStore.setMeta(driver, 'nextPinNum', state.nextPinNum.toString());
+    ContextSqlStore.setMeta(driver, 'archivedItemCount', state.archivedItemCount.toString());
+    ContextSqlStore.setMeta(driver, 'archivedDigestTail', state.archivedDigestTail);
     ContextSqlStore.setMeta(driver, 'lastRequestBytes', state.lastRequestBytes);
     ContextSqlStore.setMeta(driver, 'lastRequestHash', state.lastRequestHash);
+
+    // Append-only archive: summarized raw items live here forever (full evidence), never rewritten.
+    for (let i: number = 0; i < state.pendingArchivedItems.length; i++) {
+      const ai: ContextItem = state.pendingArchivedItems[i];
+      const seq: number = state.archivedItemCount - state.pendingArchivedItems.length + i + 1;
+      driver.execute('INSERT OR REPLACE INTO archived_items(item_id,archived_seq,owner_thread_id,history_sequence,payload_json) VALUES(?,?,?,?,?)',
+        [ai.itemId, seq, ai.ownerThreadId, ai.historySequence, JSON.stringify(ai)]);
+    }
 
     driver.execute('DELETE FROM conversation_state', []);
     driver.execute('INSERT INTO conversation_state(id,active_thread_id,active_run_id,run_generation,compactions_in_run,pending_invalidation_reason,pending_invalidation_checkpoint_id,last_profile_hash) VALUES(1,?,?,?,?,?,?,?)',
       [state.activeThreadId, state.activeRunId, state.runGeneration, state.compactionsInRun, state.pendingInvalidationReason, state.pendingInvalidationCheckpointId, state.lastProfileHash]);
 
-    driver.execute('DELETE FROM items', []);
+    // Incremental item writes: immutability means only new/mutated items (dirtyItemIds) are upserted;
+    // archived raw items are removed from the active table (full evidence lives in archived_items).
+    for (let i: number = 0; i < state.pendingArchivedItems.length; i++) {
+      driver.execute('DELETE FROM items WHERE item_id=?', [state.pendingArchivedItems[i].itemId]);
+    }
+    const dirtyMark: Record<string, boolean> = {};
+    for (let i: number = 0; i < state.dirtyItemIds.length; i++) {
+      dirtyMark[state.dirtyItemIds[i]] = true;
+    }
     for (let i: number = 0; i < state.items.length; i++) {
       const it: ContextItem = state.items[i];
-      driver.execute('INSERT INTO items(item_id,owner_thread_id,history_sequence,kind,role,text,payload_ref,meta_json,source,install_artifact,turn_id,input_id,parent_item_id,parent_kind,ordinal,call_uid,channel,snapshot_seq,content_hash,attachment_id,attachment_ids_json,reasoning,thinking_signature,redacted_thinking,reasoning_items,is_error,parsed_text,legacy_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      if (dirtyMark[it.itemId] !== true) {
+        continue;
+      }
+      driver.execute('INSERT OR REPLACE INTO items(item_id,owner_thread_id,history_sequence,kind,role,text,payload_ref,meta_json,source,install_artifact,turn_id,input_id,parent_item_id,parent_kind,ordinal,call_uid,channel,snapshot_seq,content_hash,attachment_id,attachment_ids_json,reasoning,thinking_signature,redacted_thinking,reasoning_items,is_error,parsed_text,legacy_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         [it.itemId, it.ownerThreadId, it.historySequence, it.kind, it.role, it.text, it.payloadRef, it.metaJson, it.source, ContextSqlStore.boolInt(it.installArtifact), it.turnId, it.inputId, it.parentItemId, it.parentKind, it.ordinal, it.callUid, it.channel, it.snapshotSeq, it.contentHash, it.attachmentId, JSON.stringify(it.attachmentIds), it.reasoning, it.thinkingSignature, it.redactedThinking, it.reasoningItems, ContextSqlStore.boolInt(it.isError), it.parsedText, it.legacyRef]);
     }
 
@@ -164,47 +186,87 @@ export class ContextSqlStore {
         [inp.inputId, inp.clientMessageId, inp.kind, inp.payloadRef, inp.state, inp.acceptanceOrder, inp.materializedThreadId, inp.materializedItemId, inp.historySequence]);
     }
 
-    driver.execute('DELETE FROM attempts', []);
-    for (let i: number = 0; i < state.attempts.length; i++) {
-      const a: OutboundAttempt = state.attempts[i];
-      driver.execute('INSERT INTO attempts(attempt_id,kind,state,thread_id,base_generation,base_head_sequence,base_checkpoint_id,covered_item_ids_json,covered_input_ids_json,request_digest,estimated_tokens,response_hash,error_code,summary_text,request_bytes_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [a.attemptId, a.kind, a.state, a.threadId, a.baseGeneration, a.baseHeadSequence, a.baseCheckpointId, JSON.stringify(a.coveredItemIds), JSON.stringify(a.coveredInputIds), a.requestDigest, a.estimatedTokens, a.responseHash, a.errorCode, a.summaryText, a.requestBytesHash, a.createdAt]);
-    }
-
-    driver.execute('DELETE FROM tool_batches', []);
-    driver.execute('DELETE FROM tool_calls', []);
-    for (let i: number = 0; i < state.toolBatches.length; i++) {
-      const b: ToolBatchState = state.toolBatches[i];
-      driver.execute('INSERT INTO tool_batches(batch_id,thread_id,state,output_item_ids_json,legacy_ref_base) VALUES(?,?,?,?,?)', [b.batchId, b.threadId, b.state, JSON.stringify(b.outputItemIds), b.legacyRefBase]);
-      for (let k: number = 0; k < b.calls.length; k++) {
-        const c: ToolCallState = b.calls[k];
-        driver.execute('INSERT INTO tool_calls(call_uid,batch_id,ordinal,tool_name,state,result_text,item_id,is_error) VALUES(?,?,?,?,?,?,?,?)', [c.callUid, b.batchId, c.ordinal, c.toolName, c.state, c.resultText, c.itemId, ContextSqlStore.boolInt(c.isError)]);
+    // Attempts / tool batches / budget ledger are mutable but small: upsert only dirty rows.
+    const seenDirtyAttempt: Record<string, boolean> = {};
+    for (let i: number = 0; i < state.dirtyAttemptIds.length; i++) {
+      const aid: string = state.dirtyAttemptIds[i];
+      if (seenDirtyAttempt[aid] === true) {
+        continue;
+      }
+      seenDirtyAttempt[aid] = true;
+      for (let k: number = 0; k < state.attempts.length; k++) {
+        const a: OutboundAttempt = state.attempts[k];
+        if (a.attemptId !== aid) {
+          continue;
+        }
+        driver.execute('INSERT OR REPLACE INTO attempts(attempt_id,kind,state,thread_id,base_generation,base_head_sequence,base_checkpoint_id,covered_item_ids_json,covered_input_ids_json,request_digest,estimated_tokens,response_hash,error_code,summary_text,request_bytes_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          [a.attemptId, a.kind, a.state, a.threadId, a.baseGeneration, a.baseHeadSequence, a.baseCheckpointId, JSON.stringify(a.coveredItemIds), JSON.stringify(a.coveredInputIds), a.requestDigest, a.estimatedTokens, a.responseHash, a.errorCode, a.summaryText, a.requestBytesHash, a.createdAt]);
+        break;
       }
     }
 
-    driver.execute('DELETE FROM usage_records', []);
-    for (let i: number = 0; i < state.usageRecords.length; i++) {
+    const seenDirtyBatch: Record<string, boolean> = {};
+    for (let i: number = 0; i < state.dirtyBatchIds.length; i++) {
+      const bid: string = state.dirtyBatchIds[i];
+      if (seenDirtyBatch[bid] === true) {
+        continue;
+      }
+      seenDirtyBatch[bid] = true;
+      for (let k: number = 0; k < state.toolBatches.length; k++) {
+        const b: ToolBatchState = state.toolBatches[k];
+        if (b.batchId !== bid) {
+          continue;
+        }
+        driver.execute('INSERT OR REPLACE INTO tool_batches(batch_id,thread_id,state,output_item_ids_json,legacy_ref_base) VALUES(?,?,?,?,?)',
+          [b.batchId, b.threadId, b.state, JSON.stringify(b.outputItemIds), b.legacyRefBase]);
+        driver.execute('DELETE FROM tool_calls WHERE batch_id=?', [b.batchId]);
+        for (let c: number = 0; c < b.calls.length; c++) {
+          const call: ToolCallState = b.calls[c];
+          driver.execute('INSERT OR REPLACE INTO tool_calls(call_uid,batch_id,ordinal,tool_name,state,result_text,item_id,is_error) VALUES(?,?,?,?,?,?,?,?)',
+            [call.callUid, b.batchId, call.ordinal, call.toolName, call.state, call.resultText, call.itemId, ContextSqlStore.boolInt(call.isError)]);
+        }
+        break;
+      }
+    }
+
+    // Append-only audit tables: insert only entries beyond the persisted count.
+    const usagePersisted: number = parseInt(ContextSqlStore.getMeta(driver, 'persisted_usage_count') || '0', 10);
+    for (let i: number = usagePersisted; i < state.usageRecords.length; i++) {
       const u: ContextUsageRecord = state.usageRecords[i];
       driver.execute('INSERT INTO usage_records(attempt_id,provider,model,prompt_tokens,completion_tokens,cost_micros) VALUES(?,?,?,?,?,?)', [u.attemptId, u.provider, u.model, u.promptTokens, u.completionTokens, u.costMicros]);
     }
+    ContextSqlStore.setMeta(driver, 'persisted_usage_count', state.usageRecords.length.toString());
 
-    driver.execute('DELETE FROM events', []);
-    for (let i: number = 0; i < state.events.length; i++) {
+    const eventsPersisted: number = parseInt(ContextSqlStore.getMeta(driver, 'persisted_events_count') || '0', 10);
+    for (let i: number = eventsPersisted; i < state.events.length; i++) {
       const e: ContextEvent = state.events[i];
       driver.execute('INSERT INTO events(event_type,payload_json) VALUES(?,?)', [e.eventType, e.payloadJson]);
     }
+    ContextSqlStore.setMeta(driver, 'persisted_events_count', state.events.length.toString());
 
-    driver.execute('DELETE FROM cache_invalidations', []);
-    for (let i: number = 0; i < state.invalidations.length; i++) {
+    const invPersisted: number = parseInt(ContextSqlStore.getMeta(driver, 'persisted_invalidations_count') || '0', 10);
+    for (let i: number = invPersisted; i < state.invalidations.length; i++) {
       const c: CacheInvalidation = state.invalidations[i];
       driver.execute('INSERT INTO cache_invalidations(reason,old_hash,new_hash,checkpoint_id,profile_hash) VALUES(?,?,?,?,?)', [c.reason, c.oldHash, c.newHash, c.checkpointId, c.profileHash]);
     }
+    ContextSqlStore.setMeta(driver, 'persisted_invalidations_count', state.invalidations.length.toString());
 
-    driver.execute('DELETE FROM budget_ledger', []);
-    for (let i: number = 0; i < state.budgetLedger.length; i++) {
-      const b: BudgetLedgerEntry = state.budgetLedger[i];
-      driver.execute('INSERT INTO budget_ledger(attempt_id,kind,model,protocol,frame_chars,estimated_tokens,raw_estimate_tokens,threshold_tokens,decision_code,provider_prompt_tokens,provider_completion_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-        [b.attemptId, b.kind, b.model, b.protocol, b.frameChars, b.estimatedTokens, b.rawEstimateTokens, b.thresholdTokens, b.decisionCode, b.providerPromptTokens, b.providerCompletionTokens]);
+    const seenDirtyBudget: Record<string, boolean> = {};
+    for (let i: number = 0; i < state.dirtyBudgetIds.length; i++) {
+      const bid: string = state.dirtyBudgetIds[i];
+      if (seenDirtyBudget[bid] === true) {
+        continue;
+      }
+      seenDirtyBudget[bid] = true;
+      for (let k: number = 0; k < state.budgetLedger.length; k++) {
+        const b: BudgetLedgerEntry = state.budgetLedger[k];
+        if (b.attemptId !== bid) {
+          continue;
+        }
+        driver.execute('INSERT OR REPLACE INTO budget_ledger(attempt_id,kind,model,protocol,frame_chars,estimated_tokens,raw_estimate_tokens,threshold_tokens,decision_code,provider_prompt_tokens,provider_completion_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+          [b.attemptId, b.kind, b.model, b.protocol, b.frameChars, b.estimatedTokens, b.rawEstimateTokens, b.thresholdTokens, b.decisionCode, b.providerPromptTokens, b.providerCompletionTokens]);
+        break;
+      }
     }
 
     driver.execute('DELETE FROM pins', []);
@@ -214,12 +276,13 @@ export class ContextSqlStore {
         [p.pinId, p.sourceKind, p.sourceItemId, p.sourceMessageId, p.text, p.seq, ContextSqlStore.boolInt(p.active)]);
     }
 
-    driver.execute('DELETE FROM compaction_records', []);
-    for (let i: number = 0; i < state.compactionRecords.length; i++) {
+    const compPersisted: number = parseInt(ContextSqlStore.getMeta(driver, 'persisted_compaction_records_count') || '0', 10);
+    for (let i: number = compPersisted; i < state.compactionRecords.length; i++) {
       const c: CompactionRecord = state.compactionRecords[i];
-      driver.execute('INSERT INTO compaction_records(attempt_id,checkpoint_id,trigger_name,installed,rejected_code,model,protocol,before_frame_chars,after_frame_chars,before_estimated_tokens,after_estimated_tokens,saved_tokens,prompt_tokens,completion_tokens,summary_chars,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      driver.execute('INSERT OR REPLACE INTO compaction_records(attempt_id,checkpoint_id,trigger_name,installed,rejected_code,model,protocol,before_frame_chars,after_frame_chars,before_estimated_tokens,after_estimated_tokens,saved_tokens,prompt_tokens,completion_tokens,summary_chars,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         [c.attemptId, c.checkpointId, c.trigger, ContextSqlStore.boolInt(c.installed), c.rejectedCode, c.model, c.protocol, c.beforeFrameChars, c.afterFrameChars, c.beforeEstimatedTokens, c.afterEstimatedTokens, c.savedTokens, c.promptTokens, c.completionTokens, c.summaryChars, c.durationMs]);
     }
+    ContextSqlStore.setMeta(driver, 'persisted_compaction_records_count', state.compactionRecords.length.toString());
   }
 
   static loadState(driver: SqlDriver): ContextState {
@@ -240,6 +303,8 @@ export class ContextSqlStore {
     state.nextAttemptNum = parseNum('nextAttemptNum', 1);
     state.nextBatchNum = parseNum('nextBatchNum', 1);
     state.nextPinNum = parseNum('nextPinNum', 1);
+    state.archivedItemCount = parseNum('archivedItemCount', 0);
+    state.archivedDigestTail = ContextSqlStore.getMeta(driver, 'archivedDigestTail');
     state.lastRequestBytes = ContextSqlStore.getMeta(driver, 'lastRequestBytes');
     state.lastRequestHash = ContextSqlStore.getMeta(driver, 'lastRequestHash');
 

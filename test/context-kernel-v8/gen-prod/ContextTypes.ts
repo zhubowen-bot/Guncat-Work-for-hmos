@@ -298,6 +298,18 @@ export class ContextState {
   compactionRecords: CompactionRecord[] = [];
   pins: PinConstraint[] = [];
   nextPinNum: number = 1;
+  // Transient outbox of raw items moved out of the active state by compaction; SQL persists them
+  // into append-only archived_items and the actor clears the outbox after commit.
+  pendingArchivedItems: ContextItem[] = [];
+  // Transient incremental-write marker: newly appended or mutated item ids since last commit.
+  dirtyItemIds: string[] = [];
+  dirtyAttemptIds: string[] = [];
+  dirtyBatchIds: string[] = [];
+  dirtyBudgetIds: string[] = [];
+  // Transient per-item content-digest cache so ledger stateDigest only hashes new/changed items.
+  itemDigestCache: Record<string, string> = {};
+  archivedItemCount: number = 0;
+  archivedDigestTail: string = '';
   nextSeq: number = 1;
   nextItemNum: number = 1;
   nextCheckpointNum: number = 1;

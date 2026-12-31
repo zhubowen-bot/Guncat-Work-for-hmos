@@ -8,7 +8,7 @@ This directory is **validation-only**. It does **not** modify `entry/src/main/et
 # Sandbox blocks node --test worker spawn (EPERM); run test files directly in-process.
 # port-production copies pure ArkTS-compatible TS from entry/src/main/ets/context into gen-prod.
 "C:/Program Files/nodejs/node.exe" test/context-kernel-v8/port-production.mjs
-for f in test/context-kernel-v8/cache-prefix.test.mjs test/context-kernel-v8/files-api.test.mjs test/context-kernel-v8/summary-budget-fault.test.mjs test/context-kernel-v8/production-core.test.mjs test/context-kernel-v8/legacy-ingest.test.mjs test/context-kernel-v8/sql-persistence.test.mjs test/context-kernel-v8/live-sync.test.mjs; do "C:/Program Files/nodejs/node.exe" "$f"; done
+for f in test/context-kernel-v8/cache-prefix.test.mjs test/context-kernel-v8/files-api.test.mjs test/context-kernel-v8/summary-budget-fault.test.mjs test/context-kernel-v8/production-core.test.mjs test/context-kernel-v8/legacy-ingest.test.mjs test/context-kernel-v8/sql-persistence.test.mjs test/context-kernel-v8/live-sync.test.mjs test/context-kernel-v8/long-run.test.mjs; do "C:/Program Files/nodejs/node.exe" "$f"; done
 ```
 
 Node 25 built-in test runner; no external packages.

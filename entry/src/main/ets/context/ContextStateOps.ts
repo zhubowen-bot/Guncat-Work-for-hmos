@@ -52,6 +52,7 @@ export class ContextStateOps {
       state.nextItemNum++;
     }
     state.items.push(item);
+    state.dirtyItemIds.push(item.itemId);
     if (item.historySequence > t.headSequence) {
       t.headSequence = item.historySequence;
     }
@@ -137,6 +138,7 @@ export class ContextStateOps {
     const parent: ContextItem | null = ContextProjection.findItem(state, parentItemId);
     if (parent !== null) {
       parent.attachmentIds.push(attItem2.itemId);
+      state.dirtyItemIds.push(parent.itemId);
     }
     return attItem2;
   }
@@ -272,7 +274,8 @@ export class ContextStateOps {
     return '【用户显式钉住的约束/回答（必须保留）】\n' + lines.join('\n');
   }
 
-  static compactThread(state: ContextState, summaryText: string, pinnedText: string = '', keepTailCount: number = 0): ContextCheckpoint {
+  static compactThread(state: ContextState, summaryText: string, pinnedText: string = '', keepTailCount: number = 0,
+    hash: HashProvider | null = null): ContextCheckpoint {
     const t: ContextThreadState = ContextStateOps.activeThread(state);
     const visible: ContextItem[] = ContextProjection.visibleItems(state);
     const cut: number = Math.max(0, visible.length - keepTailCount);
@@ -343,6 +346,46 @@ export class ContextStateOps {
     ev.eventType = 'checkpoint_installed';
     ev.payloadJson = '{"checkpointId":"' + cp.checkpointId + '","summaryItemId":"' + savedSummary.itemId + '"}';
     state.events.push(ev);
+    // Archive raw items covered by the installed checkpoint so active state stays bounded over long runs.
+    // Only when no fork branch exists (fork needs raw lineage); attachments metadata remains in state.attachments.
+    if (state.threads.length === 1) {
+      const keep: Record<string, boolean> = {};
+      for (let ci: number = 0; ci < state.checkpoints.length; ci++) {
+        const cpKeep = state.checkpoints[ci];
+        for (let ki: number = 0; ki < cpKeep.replacementItemIds.length; ki++) {
+          keep[cpKeep.replacementItemIds[ki]] = true;
+        }
+      }
+      const active: ContextItem[] = [];
+      const archived: ContextItem[] = [];
+      for (let i: number = 0; i < state.items.length; i++) {
+        const it: ContextItem = state.items[i];
+        const ownedByActive: boolean = it.ownerThreadId === state.activeThreadId || it.ownerThreadId === '';
+        const covered: boolean = it.historySequence <= cp.installedThroughSequence;
+        if (covered && ownedByActive && keep[it.itemId] !== true && !it.installArtifact) {
+          archived.push(it);
+        } else {
+          active.push(it);
+        }
+      }
+      if (archived.length > 0) {
+        state.items = active;
+        let tail: string = state.archivedDigestTail;
+        for (let i: number = 0; i < archived.length; i++) {
+          const it: ContextItem = archived[i];
+          const itemDigest: string = hash !== null ? hash.sha256Hex(it.itemId + '|' + it.kind + '|' + it.text) : it.itemId;
+          tail = hash !== null ? hash.sha256Hex(tail + '|' + itemDigest) : (tail + '|' + itemDigest);
+          state.pendingArchivedItems.push(it);
+          state.archivedItemCount++;
+        }
+        state.archivedDigestTail = tail;
+        const aev: ContextEvent = new ContextEvent();
+        aev.eventType = 'items_archived';
+        aev.payloadJson = '{"checkpointId":"' + cp.checkpointId + '","count":' + archived.length.toString() +
+          ',"archivedTotal":' + state.archivedItemCount.toString() + '}';
+        state.events.push(aev);
+      }
+    }
     return cp;
   }
 }
