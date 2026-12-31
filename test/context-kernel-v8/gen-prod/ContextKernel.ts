@@ -45,6 +45,8 @@ export class KernelResult {
   code: string = '';
   attemptId: string = '';
   checkpointId: string = '';
+  batchId: string = '';
+  callUids: string[] = [];
 }
 
 export class ContextKernel {
@@ -278,6 +280,10 @@ export class ContextKernel {
       }
       this.state.toolBatches.push(batch);
       res.status = 'TOOL_CALLS_PENDING';
+      res.batchId = batch.batchId;
+      for (let i: number = 0; i < batch.calls.length; i++) {
+        res.callUids.push(batch.calls[i].callUid);
+      }
     }
     res.ok = true;
     res.status = res.status !== '' ? res.status : 'TURN_COMPLETED';

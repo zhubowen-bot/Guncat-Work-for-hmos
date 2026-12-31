@@ -11,6 +11,7 @@ export class CommandOutcome {
   committed: boolean = true;
   txnId: string = '';
   message: string = '';
+  resultJson: string = '';
 }
 
 export class ContextActor {
@@ -45,6 +46,7 @@ export class ContextActor {
     if (existing !== null) {
       out.ok = true;
       out.replayed = true;
+      out.resultJson = existing.resultJson;
       this.reload();
       return out;
     }
@@ -63,6 +65,7 @@ export class ContextActor {
       this.state = working;
       out.ok = true;
       out.committed = true;
+      out.resultJson = resultJson;
       return out;
     } catch (e) {
       const led: LedgerEntry | null = ContextSqlStore.lookupLedger(this.driver, txnId);
@@ -72,6 +75,7 @@ export class ContextActor {
         out.ok = true;
         out.committed = true;
         out.replayed = true;
+        out.resultJson = led.resultJson;
         return out;
       }
       this.reload();

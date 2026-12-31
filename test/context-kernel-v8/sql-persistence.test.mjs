@@ -149,3 +149,137 @@ test('production actor: ledger idempotency, commit-unknown reconciliation, reope
   const rReopen = ContextProjection.buildRequestFrame(reopened.state, hashP);
   assert.equal(rReopen.bytes, rLost.bytes);
 });
+
+import { ContextSessionService } from './gen-prod/ContextSessionService.ts';
+
+test('production session service: full turn/tool/compaction flow through actor+SQLite; idempotent replay; reopen digest/prefix identical', () => {
+  const driver = new NodeSqliteDriver();
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash);
+
+  let o = svc.initSession('txn-init', profile());
+  assert.ok(o.ok, o.message);
+  o = svc.acceptInput('txn-in1', 'client-1', 'payload-1');
+  assert.ok(o.ok, o.message);
+  const in1 = JSON.parse(o.resultJson);
+  assert.ok(in1.inputId.length > 0);
+
+  o = svc.prepareTurn('txn-prep1', { [in1.inputId]: 'fix the cache prefix bug' });
+  assert.ok(o.ok, o.resultJson + ' ' + o.message);
+  const plan1 = JSON.parse(o.resultJson);
+  assert.equal(plan1.status, 'TURN_PLAN');
+  const frame1 = svc.requestFrameJson();
+
+  o = svc.armAttempt('txn-arm1', plan1.attemptId, 0);
+  assert.ok(o.ok, o.resultJson);
+  assert.equal(JSON.parse(o.resultJson).status, 'ARMED');
+
+  o = svc.completeTurn('txn-done1', plan1.attemptId, {
+    text: '', complete: true, finishReason: 'tool_calls',
+    toolCalls: [{ name: 'read_file', argsJson: '{"path":"a.ets"}' }],
+    promptTokens: 120, completionTokens: 30, responseHash: hash.sha256Hex('resp-1'),
+  });
+  assert.ok(o.ok, o.resultJson + ' ' + o.message);
+  const done1 = JSON.parse(o.resultJson);
+  assert.equal(done1.status, 'TOOL_CALLS_PENDING');
+  assert.equal(done1.callUids.length, 1);
+
+  // idempotent replay of the same txnId does not duplicate state
+  const itemsAfterComplete = svc.getState().items.length;
+  o = svc.completeTurn('txn-done1', plan1.attemptId, {
+    text: 'must not commit twice', complete: true, finishReason: 'stop', toolCalls: [{ name: 'x', argsJson: '{}' }],
+  });
+  assert.ok(o.ok); assert.equal(o.replayed, true);
+  assert.equal(svc.getState().items.length, itemsAfterComplete);
+
+  o = svc.beginToolExecution('txn-tb1', done1.batchId, done1.callUids[0]);
+  assert.ok(o.ok, o.resultJson);
+  o = svc.recordToolResult('txn-tr1', done1.batchId, done1.callUids[0], 'file content: cache prefix assertion');
+  assert.ok(o.ok, o.resultJson);
+  assert.equal(JSON.parse(o.resultJson).status, 'TOOL_BATCH_SEALED');
+  const frame2 = svc.requestFrameJson();
+  assert.ok(frame2.startsWith(frame1));
+
+  // second turn completes run
+  o = svc.prepareTurn('txn-prep2', {});
+  assert.ok(o.ok, o.resultJson + ' ' + o.message);
+  const plan2 = JSON.parse(o.resultJson);
+  o = svc.armAttempt('txn-arm2', plan2.attemptId, 0);
+  o = svc.completeTurn('txn-done2', plan2.attemptId, {
+    text: 'fixed', complete: true, finishReason: 'stop', toolCalls: [],
+    promptTokens: 140, completionTokens: 10, responseHash: hash.sha256Hex('resp-2'),
+  });
+  assert.ok(o.ok, o.resultJson + ' ' + o.message);
+  assert.equal(JSON.parse(o.resultJson).status, 'RUN_COMPLETED');
+  const frame3 = svc.requestFrameJson();
+  assert.ok(frame3.startsWith(frame2));
+
+  // compaction: invalid summary rejected, history unchanged
+  o = svc.requestCompaction('txn-creq1');
+  assert.ok(o.ok, o.resultJson + ' ' + o.message);
+  const creq1 = JSON.parse(o.resultJson);
+  assert.equal(creq1.status, 'COMPACTION_REQUEST');
+  o = svc.armAttempt('txn-carm1', creq1.attemptId, 0);
+  assert.ok(o.ok, o.resultJson);
+  const itemsBeforeBad = svc.getState().items.length;
+  o = svc.recordCompactionResult('txn-cbad', creq1.attemptId, {
+    summaryText: '   ', complete: true, finishReason: 'stop', estimatedOutputTokens: 0,
+    promptTokens: 50, completionTokens: 0, responseHash: hash.sha256Hex('bad'),
+  });
+  assert.ok(o.ok);
+  assert.equal(JSON.parse(o.resultJson).ok, false);
+  assert.equal(svc.getState().items.length, itemsBeforeBad);
+  const frameAfterBad = svc.requestFrameJson();
+  assert.equal(frameAfterBad, frame3);
+
+  // valid free-text summary installs checkpoint and next request carries explicit invalidation
+  o = svc.requestCompaction('txn-creq2');
+  assert.ok(o.ok, o.resultJson + ' ' + o.message);
+  const creq2 = JSON.parse(o.resultJson);
+  o = svc.armAttempt('txn-carm2', creq2.attemptId, 0);
+  assert.ok(o.ok, o.resultJson);
+  const invBefore = svc.getState().invalidations.length;
+  o = svc.recordCompactionResult('txn-cok', creq2.attemptId, {
+    summaryText: 'Goal: keep cache prefix stable. Fixed a.ets. Next: verify on device.',
+    complete: true, finishReason: 'stop', estimatedOutputTokens: 30,
+    promptTokens: 200, completionTokens: 30, responseHash: hash.sha256Hex('good'),
+  });
+  assert.ok(o.ok, o.resultJson + ' ' + o.message);
+  assert.equal(JSON.parse(o.resultJson).status, 'INSTALLED');
+
+  // committed invalidation pending before reopen; two fresh opens produce identical bytes
+  const a2 = new ContextActor(driver, hash, 2);
+  const a3 = new ContextActor(driver, hash, 3);
+  const d2 = ContextDigest.stateDigest(a2.state, hash);
+  const d3 = ContextDigest.stateDigest(a3.state, hash);
+  assert.equal(d2, d3);
+  const f2 = ContextProjection.buildRequestFrame(a2.state, hash);
+  const f3 = ContextProjection.buildRequestFrame(a3.state, hash);
+  assert.equal(f2.bytes, f3.bytes);
+  assert.notEqual(f2.bytes, frame3);
+
+  // continue on reopened service: invalidation gets committed with next prepareTurn, then append-only resumes
+  const svc2 = new ContextSessionService(a2, hash);
+  o = svc2.acceptInput('txn-in2', 'client-2', 'payload-2');
+  assert.ok(o.ok, o.message);
+  const in2 = JSON.parse(o.resultJson);
+  o = svc2.prepareTurn('txn-prep3', { [in2.inputId]: 'go on after reload' });
+  assert.ok(o.ok, o.resultJson + ' ' + o.message);
+  const plan3 = JSON.parse(o.resultJson);
+  o = svc2.armAttempt('txn-arm3', plan3.attemptId, 0);
+  assert.ok(o.ok, o.resultJson);
+  o = svc2.completeTurn('txn-done3', plan3.attemptId, {
+    text: 'done', complete: true, finishReason: 'stop', toolCalls: [],
+    promptTokens: 210, completionTokens: 5, responseHash: hash.sha256Hex('resp-3'),
+  });
+  assert.ok(o.ok, o.resultJson + ' ' + o.message);
+  assert.ok(svc2.getState().invalidations.length > invBefore);
+  const frame4 = svc2.requestFrameJson();
+  assert.ok(frame4.startsWith(f2.bytes));
+
+  // third open after further commits is consistent
+  const a4 = new ContextActor(driver, hash, 4);
+  assert.equal(ContextDigest.stateDigest(a4.state, hash), ContextDigest.stateDigest(svc2.getState(), hash));
+  const f4 = ContextProjection.buildRequestFrame(a4.state, hash);
+  assert.equal(f4.bytes, frame4);
+});

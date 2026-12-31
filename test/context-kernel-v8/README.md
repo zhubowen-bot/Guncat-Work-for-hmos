@@ -34,6 +34,6 @@ Node 25 built-in test runner; no external packages.
 
 ## Current Status & Limits
 
-- This is an **executable validation model**, not the production RDB/ArkTS kernel and not proof of real provider behavior. Passing these tests only proves the modeled invariants in this harness.
+- The independent model tests are **validation-only**; additionally `production-core.test.mjs` and `sql-persistence.test.mjs` import production pure TS from `entry/src/main/ets/context/` (ported to `gen-prod/`) and run against Node SQLite with real transactions. None of this is proof of real HarmonyOS RDB or real provider behavior. The production kernel is landed as pure/SQL/actor/service modules (`ContextTypes`, `ContextJson`, `ContextProjection`, `ContextSummary`, `ContextStateOps`, `ContextDeliveryOps`, `ContextDigest`, `ContextFork`, `ContextKernel`, `ContextSqlStore`, `ContextActor`, `ContextSessionService`, plus `ContextRdbDriver.ets` adapter) but is **not yet wired into `AgentLoopService`/`ChatViewModel`**.
 - Not yet covered: real provider Files API API-shape tests, real tokenizer/usage calibration, real HarmonyOS RDB probes (`hdc list targets` currently empty), full compaction/fork/GC/CommitUnknown matrix, 240+ step no-note Oracle. These are next slices under design/33 (updated for v8).
 - Results are recorded in `validation-report.md` after each run.

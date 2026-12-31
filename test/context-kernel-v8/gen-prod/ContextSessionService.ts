@@ -1,0 +1,141 @@
+// ContextSessionService: production integration entry for ChatViewModel/AgentLoop adapters.
+// Every command runs through ContextActor (SQL/RDB transaction + ledger idempotency + recovery),
+// while kernel behavior stays in ContextKernel/ContextStateOps. No HarmonyOS imports here.
+import { ContextState, ContextProfile, HashProvider } from './ContextTypes.ts';
+import { ContextActor, CommandOutcome } from './ContextActor.ts';
+import { ContextKernel, CompleteResponse, SummaryResponse, KernelResult } from './ContextKernel.ts';
+import { ContextStateOps } from './ContextStateOps.ts';
+import { ContextFork } from './ContextFork.ts';
+import { ContextDeliveryOps } from './ContextDeliveryOps.ts';
+import { ContextProjection } from './ContextProjection.ts';
+
+function encodeKernel(res: KernelResult): string {
+  const uids: string[] = [];
+  for (let i: number = 0; i < res.callUids.length; i++) {
+    uids.push('"' + res.callUids[i] + '"');
+  }
+  return '{"ok":' + (res.ok ? 'true' : 'false') + ',"status":"' + res.status + '","code":"' + res.code +
+    '","attemptId":"' + res.attemptId + '","checkpointId":"' + res.checkpointId +
+    '","batchId":"' + res.batchId + '","callUids":[' + uids.join(',') + ']}';
+}
+
+export class ContextSessionService {
+  private actor: ContextActor;
+  private hash: HashProvider;
+  private profile: ContextProfile | null = null;
+
+  constructor(actor: ContextActor, hash: HashProvider, profile: ContextProfile | null = null) {
+    this.actor = actor;
+    this.hash = hash;
+    this.profile = profile;
+  }
+
+  getState(): ContextState {
+    return this.actor.state;
+  }
+
+  // Idempotent session initialization (profile + T1 thread).
+  initSession(txnId: string, profile: ContextProfile): CommandOutcome {
+    const o: CommandOutcome = this.actor.submit(txnId, 'init_session', (st: ContextState): string => {
+      if (st.threads.length === 0) {
+        const fresh: ContextState = ContextStateOps.newState(profile, this.hash);
+        st.profile = fresh.profile;
+        st.threads = fresh.threads;
+        st.activeThreadId = fresh.activeThreadId;
+        st.nextSeq = fresh.nextSeq;
+        st.nextItemNum = fresh.nextItemNum;
+        st.nextCheckpointNum = fresh.nextCheckpointNum;
+        st.nextInputNum = fresh.nextInputNum;
+        st.nextInputOrder = fresh.nextInputOrder;
+        st.lastProfileHash = fresh.lastProfileHash;
+      } else {
+        st.profile = profile;
+      }
+      return '{"ok":true}';
+    });
+    this.profile = profile;
+    return o;
+  }
+
+  private kernel(st: ContextState): ContextKernel {
+    return new ContextKernel(st, this.hash);
+  }
+
+  private run(txnId: string, commandType: string, fn: (st: ContextState, kernel: ContextKernel) => KernelResult): CommandOutcome {
+    return this.actor.submit(txnId, commandType, (st: ContextState): string => {
+      const k: ContextKernel = this.kernel(st);
+      const r: KernelResult = fn(st, k);
+      return encodeKernel(r);
+    });
+  }
+
+  acceptInput(txnId: string, clientMessageId: string, payloadRef: string): CommandOutcome {
+    return this.actor.submit(txnId, 'accept_input', (st: ContextState): string => {
+      const existing = ContextDeliveryOps.findInputByClientId(st, clientMessageId);
+      const inp = ContextDeliveryOps.acceptInput(st, clientMessageId, payloadRef);
+      return '{"ok":true,"inputId":"' + inp.inputId + '","replayed":' + (existing !== null ? 'true' : 'false') + '}';
+    });
+  }
+
+  failInput(txnId: string, inputId: string): CommandOutcome {
+    return this.actor.submit(txnId, 'fail_input', (st: ContextState): string => {
+      try {
+        ContextDeliveryOps.cancelInput(st, inputId);
+        return '{"ok":true}';
+      } catch (e) {
+        return '{"ok":false,"code":"' + (e as Error).message + '"}';
+      }
+    });
+  }
+
+  prepareTurn(txnId: string, inputTexts: Record<string, string>): CommandOutcome {
+    return this.run(txnId, 'prepare_turn', (st: ContextState, k: ContextKernel): KernelResult => k.prepareTurn(inputTexts));
+  }
+
+  armAttempt(txnId: string, attemptId: string, actualTokens: number): CommandOutcome {
+    return this.run(txnId, 'arm_attempt', (st: ContextState, k: ContextKernel): KernelResult => k.armAttempt(attemptId, actualTokens));
+  }
+
+  completeTurn(txnId: string, attemptId: string, response: CompleteResponse): CommandOutcome {
+    return this.run(txnId, 'complete_turn', (st: ContextState, k: ContextKernel): KernelResult => k.completeTurn(attemptId, response));
+  }
+
+  beginToolExecution(txnId: string, batchId: string, callUid: string): CommandOutcome {
+    return this.run(txnId, 'begin_tool', (st: ContextState, k: ContextKernel): KernelResult => k.beginToolExecution(batchId, callUid));
+  }
+
+  recordToolResult(txnId: string, batchId: string, callUid: string, outputText: string): CommandOutcome {
+    return this.run(txnId, 'record_tool', (st: ContextState, k: ContextKernel): KernelResult => k.recordToolResult(batchId, callUid, outputText));
+  }
+
+  requestCompaction(txnId: string): CommandOutcome {
+    return this.run(txnId, 'request_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.requestCompaction());
+  }
+
+  recordCompactionResult(txnId: string, attemptId: string, resp: SummaryResponse): CommandOutcome {
+    return this.run(txnId, 'record_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.recordCompactionResult(attemptId, resp));
+  }
+
+  appendHostContext(txnId: string, channel: string, text: string): CommandOutcome {
+    return this.actor.submit(txnId, 'append_host_context', (st: ContextState): string => {
+      const res = ContextStateOps.appendHostContextIfChanged(st, channel, text, this.hash);
+      return '{"ok":true,"appended":' + (res.appended ? 'true' : 'false') + '}';
+    });
+  }
+
+  forkThread(txnId: string, fromThreadId: string, boundaryItemId: string, mode: string): CommandOutcome {
+    return this.actor.submit(txnId, 'fork_thread', (st: ContextState): string => {
+      const r = ContextFork.forkThread(st, fromThreadId, boundaryItemId, mode, this.hash);
+      return '{"ok":true,"threadId":"' + r.threadId + '","checkpointId":"' + r.checkpointId + '"}';
+    });
+  }
+
+  requestFrameJson(explicitInvalidation: string = '', checkpointId: string = ''): string {
+    const frame = ContextProjection.buildRequestFrame(this.actor.state, this.hash, explicitInvalidation, checkpointId);
+    return frame.bytes;
+  }
+
+  requestFrameHash(explicitInvalidation: string = '', checkpointId: string = ''): string {
+    return ContextProjection.buildRequestFrame(this.actor.state, this.hash, explicitInvalidation, checkpointId).hash;
+  }
+}
