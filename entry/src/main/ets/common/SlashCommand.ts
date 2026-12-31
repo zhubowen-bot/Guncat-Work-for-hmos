@@ -34,7 +34,7 @@ export class SlashCommandCatalog {
     let purge: SlashCommandDefinition = new SlashCommandDefinition();
     purge.name = SlashCommandCatalog.PURGE_NAME;
     purge.title = '清理上下文归档';
-    purge.description = '查看并清理本会话压缩后归档的原始证据；执行前会弹窗再次确认，释放存储且不可恢复，不影响当前上下文与钉住约束。';
+    purge.description = '查看并清理本会话压缩后归档的原始证据；执行前会弹窗再次确认，释放存储且不可恢复，不影响当前上下文与检查点。';
     return [compact, storage, purge];
   }
 

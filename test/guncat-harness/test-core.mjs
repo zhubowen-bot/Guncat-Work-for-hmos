@@ -3910,7 +3910,11 @@ console.log('[SlashCommand]');
     page.indexOf('需再发送确认命令') < 0);
   const inputViewSource = readFileSync(new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') +
     '/entry/src/main/ets/views/MessageInputView.ets', 'utf8');
-  check('斜杠命令面板: 悬浮不顶布局、限高滚动条、文字不拦截点击、每条命令独立图标',
+  const slashBuilderStart = inputViewSource.indexOf('buildSlashCommandPopup()');
+  const slashBuilderEnd = inputViewSource.indexOf('slashCommandIcon(command:', slashBuilderStart);
+  const slashBuilder = slashBuilderStart >= 0 && slashBuilderEnd > slashBuilderStart
+    ? inputViewSource.substring(slashBuilderStart, slashBuilderEnd) : '';
+  check('斜杠命令面板: 与输入框同宽悬浮、无阴影模糊、限高滚动条、文字不拦截点击、每条命令独立图标',
     inputViewSource.indexOf('.bindPopup(this.slashPopupVisible') >= 0 &&
     inputViewSource.indexOf('maxHeight: 168') >= 0 &&
     inputViewSource.indexOf('.scrollBar(BarState.On)') >= 0 &&
@@ -3918,7 +3922,12 @@ console.log('[SlashCommand]');
     inputViewSource.indexOf('hitTestBehavior(HitTestMode.None)') >= 0 &&
     inputViewSource.indexOf('sys.symbol.rectangle_stack') >= 0 &&
     inputViewSource.indexOf('sys.symbol.histogram') >= 0 &&
-    inputViewSource.indexOf('sys.symbol.trash') >= 0);
+    inputViewSource.indexOf('sys.symbol.trash') >= 0 &&
+    inputViewSource.indexOf('onAreaChange((_old: Area, next: Area)') >= 0 &&
+    inputViewSource.indexOf('width: this.inputWidth > 0 ? this.inputWidth') >= 0 &&
+    inputViewSource.indexOf('shadow: { radius: 0, color: \'#00000000\'') >= 0 &&
+    slashBuilder.length > 0 && slashBuilder.indexOf('.shadow(') < 0 &&
+    slashBuilder.indexOf('.margin(') < 0);
   const vmSource = readFileSync(
     new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') +
     '/entry/src/main/ets/viewmodel/ChatViewModel.ets', 'utf8');

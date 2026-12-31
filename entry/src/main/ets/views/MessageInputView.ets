@@ -59,6 +59,8 @@ export struct MessageInputView {
   // The popup is rendered as an overlay via bindPopup so it never grows the input column and never
   // pushes the tool-capsule row / input box under the keyboard.
   @State private slashPopupVisible: boolean = false;
+  // 实测输入容器宽度：悬浮命令面板与输入框同宽对齐，不再撑到屏幕左右边缘
+  @State private inputWidth: number = 0;
   private textCtl: TextAreaController = new TextAreaController();
 
   aboutToAppear(): void {
@@ -272,6 +274,12 @@ export struct MessageInputView {
       // 浅色模式下页面与容器同为白色, 一圈 10% 黑描边给悬浮层收边; 深色模式是 12% 白
       .border({ width: 1, color: $r('app.color.border') })
       .shadow({ radius: 24, color: '#14000000', offsetX: 0, offsetY: 6 })
+      .onAreaChange((_old: Area, next: Area) => {
+        const w: number = Number(next.width);
+        if (w > 0 && Math.abs(w - this.inputWidth) > 0.5) {
+          this.inputWidth = w;
+        }
+      })
       .bindPopup(this.slashPopupVisible, {
         builder: this.buildSlashCommandPopup,
         placement: Placement.Top,
@@ -279,11 +287,13 @@ export struct MessageInputView {
         autoCancel: true,
         mask: { color: Color.Transparent },
         showInSubWindow: false,
-        width: '100%',
+        width: this.inputWidth > 0 ? this.inputWidth : '100%',
         radius: 0,
         popupColor: Color.Transparent,
         backgroundBlurStyle: BlurStyle.NONE,
-        targetSpace: 6,
+        // 无弹层默认阴影/模糊；目标锚点是输入框，留出上方工具胶囊行的高度，四角背后只有纯色消息背景
+        shadow: { radius: 0, color: '#00000000', offsetX: 0, offsetY: 0 },
+        targetSpace: 52,
         onStateChange: (e: PopupStateChangeParam) => {
           if (this.slashPopupVisible !== e.isVisible) {
             this.slashPopupVisible = e.isVisible;
@@ -350,11 +360,9 @@ export struct MessageInputView {
       .padding({ bottom: 4 })
     }
     .width('100%')
-    .margin({ bottom: 8 })
     .backgroundColor($r('app.color.raised_surface'))
     .border({ width: 1, color: $r('app.color.border') })
     .borderRadius(18)
-    .shadow({ radius: 18, color: '#1A000000', offsetX: 0, offsetY: 4 })
     .alignItems(HorizontalAlign.Start)
   }
 
