@@ -4,6 +4,7 @@ import { ContextState, HashProvider } from './ContextTypes';
 import { SqlDriver, ContextSqlStore, LedgerEntry } from './ContextSqlStore';
 import { ContextDigest } from './ContextDigest';
 import { ContextStateOps } from './ContextStateOps';
+import { ContextStorageGuard, StorageReport, STORAGE_BUDGET_BYTES } from './ContextStorage';
 
 export class CommandOutcome {
   ok: boolean = false;
@@ -18,12 +19,14 @@ export class ContextActor {
   private driver: SqlDriver;
   private hash: HashProvider;
   private epoch: number;
+  private storageBudgetBytes: number;
   state: ContextState;
 
-  constructor(driver: SqlDriver, hash: HashProvider, epoch: number = 1) {
+  constructor(driver: SqlDriver, hash: HashProvider, epoch: number = 1, storageBudgetBytes: number = 0) {
     this.driver = driver;
     this.hash = hash;
     this.epoch = epoch;
+    this.storageBudgetBytes = storageBudgetBytes > 0 ? storageBudgetBytes : STORAGE_BUDGET_BYTES;
     ContextSqlStore.init(driver);
     this.state = ContextSqlStore.loadState(driver);
   }
@@ -39,6 +42,19 @@ export class ContextActor {
   // Submit a mutation; idempotent by txnId; if commit throws, reconcile with ledger:
   // - ledger exists committed: state committed, return committed outcome (lost response);
   // - ledger absent: rollback/reload old state, return failure.
+  // Hard read-only allows only maintenance/reducing commands: compaction lifecycle, in-flight tool
+  // sealing, cancellation/failure recovery and unpinning; new turns/inputs/ingestion/fork are rejected.
+  private static isAllowedAtHardLimit(commandType: string): boolean {
+    return commandType === 'record_compaction' || commandType === 'request_compaction' ||
+      commandType === 'arm_attempt' || commandType === 'fail_attempt' || commandType === 'abort_tool_batch' ||
+      commandType === 'record_tool' || commandType === 'begin_tool' || commandType === 'record_tool_image' ||
+      commandType === 'recover_after_restart' || commandType === 'update_profile' || commandType === 'unpin_item';
+  }
+
+  storageReport(): StorageReport {
+    return ContextStorageGuard.evaluate(this.state, 0, this.storageBudgetBytes);
+  }
+
   submit(txnId: string, commandType: string, mutate: (state: ContextState) => string): CommandOutcome {
     const out: CommandOutcome = new CommandOutcome();
     out.txnId = txnId;
@@ -53,6 +69,13 @@ export class ContextActor {
     // Mutate the live state in place: the SQL transaction is the rollback authority, and on any
     // failure we reload the committed state from the database. This avoids O(state size) deep copies
     // per command during long runs (raw items are archived out on compaction).
+    const storage: StorageReport = ContextStorageGuard.evaluate(this.state, 0, this.storageBudgetBytes);
+    if (storage.level === 'hard_readonly' && !ContextActor.isAllowedAtHardLimit(commandType)) {
+      out.ok = false;
+      out.committed = false;
+      out.message = 'STORAGE_HARD_LIMIT_READONLY';
+      return out;
+    }
     const working: ContextState = this.state;
     let resultJson: string = '{}';
     try {

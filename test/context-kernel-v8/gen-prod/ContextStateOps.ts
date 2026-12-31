@@ -329,7 +329,7 @@ export class ContextStateOps {
     cp.checkpointId = 'cp_' + state.nextCheckpointNum.toString();
     state.nextCheckpointNum++;
     cp.threadId = state.activeThreadId;
-    cp.seq = state.checkpoints.length + 1;
+    cp.seq = state.nextCheckpointNum - 1;
     cp.baseHeadSequence = t.headSequence;
     cp.installedThroughSequence = state.nextSeq - 1;
     const ids: string[] = [];
@@ -377,6 +377,7 @@ export class ContextStateOps {
           tail = hash !== null ? hash.sha256Hex(tail + '|' + itemDigest) : (tail + '|' + itemDigest);
           state.pendingArchivedItems.push(it);
           state.archivedItemCount++;
+          state.archivedPayloadBytes += it.text.length + it.reasoning.length + it.reasoningItems.length + it.parsedText.length + 64;
         }
         state.archivedDigestTail = tail;
         const aev: ContextEvent = new ContextEvent();
@@ -385,6 +386,31 @@ export class ContextStateOps {
           ',"archivedTotal":' + state.archivedItemCount.toString() + '}';
         state.events.push(aev);
       }
+    }
+    // Keep the current + 7 most recent full checkpoints (8 total); older checkpoint metadata can be
+    // dropped while full raw evidence stays in archived_items and install artifacts.
+    const keepRecentCheckpoints: number = 8;
+    if (state.checkpoints.length > keepRecentCheckpoints) {
+      const sorted: ContextCheckpoint[] = state.checkpoints.slice();
+      sorted.sort((a: ContextCheckpoint, b: ContextCheckpoint): number => a.seq - b.seq);
+      const keepIds: Record<string, boolean> = {};
+      keepIds[t.currentCheckpointId] = true;
+      for (let i: number = sorted.length - 1; i >= 0 && i >= sorted.length - keepRecentCheckpoints + 1; i--) {
+        keepIds[sorted[i].checkpointId] = true;
+      }
+      // always include current plus the most recent others up to 8
+      const kept: ContextCheckpoint[] = [];
+      for (let i: number = 0; i < state.checkpoints.length; i++) {
+        const c: ContextCheckpoint = state.checkpoints[i];
+        if (keepIds[c.checkpointId] === true) {
+          kept.push(c);
+        }
+      }
+      if (kept.length > keepRecentCheckpoints) {
+        kept.sort((a: ContextCheckpoint, b: ContextCheckpoint): number => a.seq - b.seq);
+        kept.splice(0, kept.length - keepRecentCheckpoints);
+      }
+      state.checkpoints = kept;
     }
     return cp;
   }

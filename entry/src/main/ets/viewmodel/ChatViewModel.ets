@@ -4199,6 +4199,11 @@ private async executeWorkLoopDriver(conv: Conversation, operation: RunOwnership)
         const host: ContextConversationHost = this.ensureKernelHost(conv);
         this.kernelHost = host;
         this.kernelHostConvId = conv.id;
+        const storage = host.storageReport();
+        if (storage.level === 'soft_warning') {
+          SessionLogService.append(this.context, conv.id, 'storage_warning',
+            { 'bytes': storage.totalBytes, 'softLimit': storage.softLimitBytes, 'hardLimit': storage.hardLimitBytes });
+        }
       }
       let messages: LoopMessage[] = this.kernelHost !== null ?
         this.kernelHost.buildLoopMessages(conv) : this.buildWorkLoopMessages(conv);

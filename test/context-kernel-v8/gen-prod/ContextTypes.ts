@@ -310,6 +310,7 @@ export class ContextState {
   itemDigestCache: Record<string, string> = {};
   archivedItemCount: number = 0;
   archivedDigestTail: string = '';
+  archivedPayloadBytes: number = 0;
   nextSeq: number = 1;
   nextItemNum: number = 1;
   nextCheckpointNum: number = 1;

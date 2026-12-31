@@ -20,6 +20,7 @@ import { ContextActor, CommandOutcome } from './ContextActor';
 import { ContextSessionService } from './ContextSessionService';
 import { ContextProjection } from './ContextProjection';
 import { BudgetLedger, BudgetEvaluation } from './ContextSummary';
+import { ContextStorageGuard, StorageReport, STORAGE_BUDGET_BYTES } from './ContextStorage';
 import {
   LegacyMessageView, LegacyAttachmentView, LegacyToolCallView, LegacyBinarySink, StoredLegacyBinary,
 } from './ContextLegacyIngest';
@@ -387,7 +388,44 @@ export class ContextConversationHost {
     return out;
   }
 
+  // Total storage report: kernel logical state + external attachment binary store files.
+  private attachmentStoreBytes(): number {
+    const dir: string = this.context.filesDir + '/' + ATTACHMENT_DIR;
+    let total: number = 0;
+    try {
+      if (!fileIo.accessSync(dir)) {
+        return 0;
+      }
+      const names: string[] = fileIo.listFileSync(dir);
+      for (let i: number = 0; i < names.length; i++) {
+        try {
+          const abs: string = dir + '/' + names[i];
+          const st: fileIo.Stat = fileIo.statSync(abs);
+          if (st.isFile()) {
+            total += st.size;
+          }
+        } catch (e) {
+          // skip unreadable entry; accounting must not throw
+        }
+      }
+    } catch (e) {
+      // dir absent/unreadable: 0 external bytes
+    }
+    return total;
+  }
+
+  storageReport(): StorageReport {
+    return ContextStorageGuard.evaluate(this.service.getState(), this.attachmentStoreBytes(), STORAGE_BUDGET_BYTES);
+  }
+
   prepareTurn(): HostPlan {
+    const storage: StorageReport = this.storageReport();
+    if (storage.level === 'hard_readonly') {
+      const blocked: HostPlan = new HostPlan();
+      blocked.ok = false;
+      blocked.code = 'STORAGE_HARD_LIMIT_READONLY';
+      return blocked;
+    }
     return ContextConversationHost.parsePlan(this.service.prepareTurn(this.nextTxn('prep'), {}));
   }
 

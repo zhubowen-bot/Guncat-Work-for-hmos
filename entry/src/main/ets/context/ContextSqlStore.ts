@@ -106,6 +106,7 @@ export class ContextSqlStore {
     ContextSqlStore.setMeta(driver, 'nextPinNum', state.nextPinNum.toString());
     ContextSqlStore.setMeta(driver, 'archivedItemCount', state.archivedItemCount.toString());
     ContextSqlStore.setMeta(driver, 'archivedDigestTail', state.archivedDigestTail);
+    ContextSqlStore.setMeta(driver, 'archivedPayloadBytes', state.archivedPayloadBytes.toString());
     ContextSqlStore.setMeta(driver, 'lastRequestBytes', state.lastRequestBytes);
     ContextSqlStore.setMeta(driver, 'lastRequestHash', state.lastRequestHash);
 
@@ -305,6 +306,7 @@ export class ContextSqlStore {
     state.nextPinNum = parseNum('nextPinNum', 1);
     state.archivedItemCount = parseNum('archivedItemCount', 0);
     state.archivedDigestTail = ContextSqlStore.getMeta(driver, 'archivedDigestTail');
+    state.archivedPayloadBytes = parseNum('archivedPayloadBytes', 0);
     state.lastRequestBytes = ContextSqlStore.getMeta(driver, 'lastRequestBytes');
     state.lastRequestHash = ContextSqlStore.getMeta(driver, 'lastRequestHash');
 
@@ -596,6 +598,28 @@ export class ContextSqlStore {
     e.postDigest = ContextSqlStore.str(rows[0], 'post_digest');
     e.resultJson = ContextSqlStore.str(rows[0], 'result_json');
     return e;
+  }
+
+  // Audit/replay retrieval of archived raw items (append-only evidence table). Newest last by archived_seq.
+  static loadArchivedItems(driver: SqlDriver, afterSeq: number = 0, limit: number = 100): ContextItem[] {
+    const rows: Object[] = driver.query('SELECT payload_json FROM archived_items WHERE archived_seq>? ORDER BY archived_seq ASC LIMIT ?', [afterSeq, limit]);
+    const out: ContextItem[] = [];
+    for (let i: number = 0; i < rows.length; i++) {
+      const json: string = ContextSqlStore.str(rows[i], 'payload_json');
+      if (json !== '') {
+        try {
+          out.push(JSON.parse(json) as ContextItem);
+        } catch (e) {
+          // corrupt archive row: fail loud by throwing so audit does not silently hide evidence
+          throw new Error('ARCHIVE_ROW_CORRUPT');
+        }
+      }
+    }
+    return out;
+  }
+
+  static loadAllArchivedItems(driver: SqlDriver): ContextItem[] {
+    return ContextSqlStore.loadArchivedItems(driver, 0, 1000000);
   }
 
   private static str(row: Object, col: string): string {

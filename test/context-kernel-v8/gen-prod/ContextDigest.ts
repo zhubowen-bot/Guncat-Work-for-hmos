@@ -115,6 +115,7 @@ export class ContextDigest {
       compactionRecords: state.compactionRecords.map(c => ({ attemptId: c.attemptId, checkpointId: c.checkpointId, trigger: c.trigger, installed: c.installed, rejectedCode: c.rejectedCode, model: c.model, protocol: c.protocol, beforeFrameChars: c.beforeFrameChars, afterFrameChars: c.afterFrameChars, beforeEstimatedTokens: c.beforeEstimatedTokens, afterEstimatedTokens: c.afterEstimatedTokens, savedTokens: c.savedTokens, promptTokens: c.promptTokens, completionTokens: c.completionTokens, summaryChars: c.summaryChars, durationMs: c.durationMs })),
       archivedItemCount: state.archivedItemCount,
       archivedDigestTail: state.archivedDigestTail,
+      archivedPayloadBytes: state.archivedPayloadBytes,
       pins: state.pins.map(p => ({ pinId: p.pinId, sourceKind: p.sourceKind, sourceItemId: p.sourceItemId, sourceMessageId: p.sourceMessageId, text: p.text, seq: p.seq, active: p.active })),
       activeRunId: state.activeRunId,
       runGeneration: state.runGeneration,
