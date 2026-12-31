@@ -36,7 +36,7 @@
 4. **压缩**：自由文本摘要只做基本闸门；失败/取消/校验拒绝不改历史；安装后只保留当前+最近 7 个检查点（8 个）；压缩安装自动渲染 active 显式钉住约束；摘要请求溢出只对输入副本按 20% 丢最旧非受保护消息（最多 8 轮）；记录 `droppedSummaryMessages`。
 5. **输入/并发**：accepted 输入跨工具批/压缩在途保留，压缩不丢失；压缩候选/回合计划在历史被并发修改后 `STALE_PLAN` 拒绝；晚到工具结果/重复 arm/重复压缩安装拒绝；重复恢复幂等；程序重启后未完成 attempt 放弃、未封口工具批按 completed 保结果/其余标 unknown 并封口。
 6. **预算与审计**：固定 1M/850k；最近 provider usage 保守校准（低估按比例上调、上限 4x，绝不高估式压低）；attempt 级预算账本；每次压缩安装/拒绝都有 `CompactionRecord`（前后估算、节省、模型、prompt/completion、摘要字符、耗时、触发器、丢弃数、拒绝码）与事件。
-7. **存储与证据**：默认 256MB 上限、90% 软警告、hard 只读（拒绝新 turn/input/导入/fork，允许压缩/恢复/在途封口/unpin）；原始 item 压缩时移入 append-only `archived_items`（不自动删除）；显式 purge 保留最新 N 并维护计数/字节/单调 `archivedSeqMax`；旧检查点元数据裁剪但证据仍可检索。
+7. **存储与证据（按会话）**：默认 256MB 上限、90% 软警告、hard 只读（当前为每会话内核状态 + 该会话附件目录的配额，非全 App 跨会话汇总；全 App 配额需要后续跨会话汇总）（拒绝新 turn/input/导入/fork，允许压缩/恢复/在途封口/unpin）；原始 item 压缩时移入 append-only `archived_items`（不自动删除）；显式 purge 保留最新 N 并维护计数/字节/单调 `archivedSeqMax`；旧检查点元数据裁剪但证据仍可检索。
 8. **事务**：每条命令单事务；逐语句 SQL 故障注入（压缩安装全部 30+ 写语句）均完整回滚、无 ledger/归档/检查点泄漏，重试同 txn 与参考执行逐字节一致；提交成功但响应丢失从 ledger 对账恢复。
 
 ## 3. 用户界面/命令
@@ -75,7 +75,7 @@ for f in test/context-kernel-v8/cache-prefix.test.mjs \
 - **Anthropic 相邻同角色合并**：`buildAnthropicBody` 会把相邻 user 消息合并（强制角色交替兼容）。新增 user 尾块（host 快照/插话/提醒）紧邻已有 user 消息时，合并后旧内容作为 token/块前缀仍保留、更早消息完全一致，但 JSON 字节末尾封闭符变化；落在最后合并消息上的**字节级**缓存断点不命中，更早断点有效。Completions/Responses 无此问题。是否需要改协议适配需产品/缓存取舍决策。
 - **真机运行验证缺失**：`ContextRdbDriver.ets`、附件文件存储、ChatViewModel 驱动循环、UI 按钮/对话框仅经过真实 ArkTS 编译与确定性内核/协议测试；`hdc list targets` 为空。
 - **旧 usage anchor**：`conv.contextState.usage` 仍由 `recordWorkUsage` 写入供 UI/兼容；旧压缩遥测路径（`appendCompactionTelemetry` 等）已删，`ContextCompression/ContextCheckpoint` 旧文件保留作资料但活跃路径不再调用。
-- **归档与附件清理**：`purgeArchivedEvidence` 只清 SQL 归档证据，不删除 `filesDir/context_attachments` 二进制文件；独立附件 GC 未实现（现有 StorageSpacePage 清理逻辑仍针对旧工作区/会话文件）。
+- **归档与附件清理**：附件二进制按会话隔离存储（`filesDir/context_attachments/<safeConvId>/<sha256>.bin`）；显式 purge 会在清 SQL 归档证据后删除本会话不再被活跃 item 或剩余归档证据引用的二进制文件，并返回 `removedAttachmentFiles`；`/purge-archive-confirm` 报告含文件数。注意旧版本无落盘数据/无正式发布库，不做旧扁平目录迁移。没有自动附件配额 GC（只有显式 purge 删除），现有 StorageSpacePage 仍针对旧工作区/会话文件。
 - **摘要溢出网络重试路径**：`ChatViewModel.kernelCompactIfNeeded` 的重试循环与 `isContextOverflow` 分类只经 ArkTS 编译与纯裁剪策略测试，未用模拟 provider 端到端跑通。
 - **Fuzz 规模**：固定种子/2 种子，未在 CI 固化；更多 seed、hard-limit→purge→继续、附件大对象、真机时序未覆盖。
 - **ask_user_question 钉住视觉状态**：按钮无持久“已钉住”高亮；工具输出 item 匹配失败时仅按文本+key 钉住。
@@ -84,7 +84,7 @@ for f in test/context-kernel-v8/cache-prefix.test.mjs \
 ## 6. 下一步（建议顺序）
 
 1. 决策 Anthropic 邻接合并缓存适配策略；如需字节级稳定，评估尾块拆分为独立消息对兼容端点的影响。
-2. 独立附件二进制 GC/配额纳入存储策略与清理命令；让 purge/storage 报告覆盖附件文件。
+2. 全 App 跨会话统一配额汇总（当前 256MB 门控按会话计算），以及清理/配额面板对附件目录的展示。
 3. 真机（或更接近移动端 RDB 的模拟）验证 `ContextRdbDriver`、事务性能（当前 Node 内存 300 步约 20–27 秒，需移动端基线）与 UI 交互。
 4. 固化工序脚本运行全部 14 个验证文件 + harness + HAP 构建；扩展多 seed fuzz 与摘要溢出端到端桩。
 5. 迁移旧 usage anchor/UI 遥测到内核账本后删除旧字段依赖；补独立审计页替代 dialog 长文本。

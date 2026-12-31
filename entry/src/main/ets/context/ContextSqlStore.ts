@@ -34,6 +34,7 @@ export class ArchivePurgeResult {
   removedBytes: number = 0;
   remainingCount: number = 0;
   remainingBytes: number = 0;
+  removedAttachmentFiles: number = 0;
 }
 
 export class ContextSqlStore {

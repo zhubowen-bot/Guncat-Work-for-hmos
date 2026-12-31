@@ -3164,7 +3164,8 @@ export class ChatViewModel {
     const mb = (bytes: number): string => (bytes / 1048576).toFixed(1);
     result.ok = true;
     result.message = '已清理归档 ' + purged.removedCount + ' 条（约 ' + mb(purged.removedBytes * 2) +
-      ' MB）；当前存储状态：' + (host.storageReport().level === 'ok' ? '正常' :
+      ' MB），附件文件 ' + purged.removedAttachmentFiles + ' 个；当前存储状态：' +
+      (host.storageReport().level === 'ok' ? '正常' :
       (host.storageReport().level === 'soft_warning' ? '软警告' : '硬上限只读'));
     return result;
   }

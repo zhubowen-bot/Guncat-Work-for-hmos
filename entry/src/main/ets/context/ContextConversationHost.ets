@@ -32,10 +32,12 @@ const ATTACHMENT_DIR: string = 'context_attachments';
 
 class FileLegacyBinarySink extends LegacyBinarySink {
   private baseDir: string;
+  private scope: string;
 
-  constructor(baseDir: string) {
+  constructor(baseDir: string, scope: string = '') {
     super();
     this.baseDir = baseDir;
+    this.scope = scope;
   }
 
   private ensureDir(dir: string): void {
@@ -67,7 +69,7 @@ class FileLegacyBinarySink extends LegacyBinarySink {
     }
     const bytes: Uint8Array = new Uint8Array(buf);
     const contentHash: string = ContextSha256.hexOfBytes(bytes);
-    const dir: string = this.baseDir + '/' + ATTACHMENT_DIR;
+    const dir: string = this.baseDir + '/' + ATTACHMENT_DIR + (this.scope !== '' ? '/' + this.scope : '');
     this.ensureDir(dir);
     const rel: string = contentHash + '.bin';
     const abs: string = dir + '/' + rel;
@@ -82,7 +84,7 @@ class FileLegacyBinarySink extends LegacyBinarySink {
     }
     const out: StoredLegacyBinary = new StoredLegacyBinary();
     out.contentHash = contentHash;
-    out.fileRef = ATTACHMENT_DIR + '/' + rel;
+    out.fileRef = ATTACHMENT_DIR + '/' + (this.scope !== '' ? this.scope + '/' : '') + rel;
     out.byteLength = bytes.byteLength;
     return out;
   }
@@ -245,7 +247,7 @@ export class ContextConversationHost {
   // Idempotent: only messages/changes not yet present in kernel state are imported.
   ingestConversation(conv: Conversation): CommandOutcome {
     const views: LegacyMessageView[] = ContextConversationHost.toLegacyMessages(conv.messages);
-    const sink: FileLegacyBinarySink = new FileLegacyBinarySink(this.context.filesDir);
+    const sink: FileLegacyBinarySink = new FileLegacyBinarySink(this.context.filesDir, this.safeConvId);
     const out: CommandOutcome = this.service.ingestConversation(this.nextTxn('ingest'), views, sink);
     if (!out.ok) {
       throw new Error('LEGACY_INGEST_FAILED:' + out.message);
@@ -493,17 +495,67 @@ export class ContextConversationHost {
     return okPlan;
   }
 
+  // Scope-contained attachment GC: delete binary files in this conversation's attachment store that
+  // are no longer referenced by active items or remaining archived evidence. Only called on explicit purge.
+  private gcScopedAttachmentFiles(): number {
+    const st: ContextState = this.service.getState();
+    const alive: Record<string, boolean> = {};
+    for (let i: number = 0; i < st.items.length; i++) {
+      if (st.items[i].kind === 'attachment') {
+        alive[st.items[i].itemId] = true;
+      }
+    }
+    const archivedItems: ContextItem[] = ContextSqlStore.loadAllArchivedItems(this.driver);
+    for (let i: number = 0; i < archivedItems.length; i++) {
+      if (archivedItems[i].kind === 'attachment') {
+        alive[archivedItems[i].itemId] = true;
+      }
+    }
+    const referenced: Record<string, boolean> = {};
+    for (let i: number = 0; i < st.attachments.length; i++) {
+      const att: ContextAttachment = st.attachments[i];
+      if (alive[att.attachmentItemId] === true && att.fileRef !== '') {
+        referenced[att.fileRef] = true;
+      }
+    }
+    const dir: string = this.context.filesDir + '/' + ATTACHMENT_DIR + '/' + this.safeConvId;
+    let removed: number = 0;
+    try {
+      if (!fileIo.accessSync(dir)) {
+        return 0;
+      }
+      const names: string[] = fileIo.listFileSync(dir);
+      for (let i: number = 0; i < names.length; i++) {
+        const fileRef: string = ATTACHMENT_DIR + '/' + this.safeConvId + '/' + names[i];
+        if (referenced[fileRef] === true) {
+          continue;
+        }
+        try {
+          fileIo.unlinkSync(dir + '/' + names[i]);
+          removed++;
+        } catch (e) {
+          // keep conservative: an unremovable file is not counted as freed
+        }
+      }
+    } catch (e) {
+      // directory absent/unreadable -> nothing to GC
+    }
+    return removed;
+  }
+
   // Explicit user-initiated archive purge (raw/full evidence is never deleted automatically).
-  // Keeps newest keepLatest archived items; reloads actor state so archive counters/bytes/quota update.
+  // Keeps newest keepLatest archived items; reloads actor state so archive counters/bytes/quota update;
+  // also removes conversation-scoped attachment binaries no longer referenced by active or archived items.
   purgeArchivedEvidence(keepLatest: number): ArchivePurgeResult {
     const res: ArchivePurgeResult = ContextSqlStore.purgeArchivedItems(this.driver, keepLatest);
     this.actor.reload();
+    res.removedAttachmentFiles = this.gcScopedAttachmentFiles();
     return res;
   }
 
   // Total storage report: kernel logical state + external attachment binary store files.
   private attachmentStoreBytes(): number {
-    const dir: string = this.context.filesDir + '/' + ATTACHMENT_DIR;
+    const dir: string = this.context.filesDir + '/' + ATTACHMENT_DIR + '/' + this.safeConvId;
     let total: number = 0;
     try {
       if (!fileIo.accessSync(dir)) {
@@ -657,7 +709,7 @@ export class ContextConversationHost {
       const bytes: Uint8Array = new Uint8Array(rawBuf);
       // Always keep binary in the attachment store (not base64 in DB) so endpoint switches can rebind.
       const dataUrl: string = 'data:' + mime + ';base64,' + arrayBufferToBase64(rawBuf);
-      const sink: FileLegacyBinarySink = new FileLegacyBinarySink(this.context.filesDir);
+      const sink: FileLegacyBinarySink = new FileLegacyBinarySink(this.context.filesDir, this.safeConvId);
       const stored: StoredLegacyBinary = sink.storeDataUrl(name, mime, dataUrl);
       contentHash = stored.contentHash;
       fileRef = stored.fileRef;
