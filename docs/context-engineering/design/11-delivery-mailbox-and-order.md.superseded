@@ -257,4 +257,3 @@ replacement?: {
 ---
 
 > **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。
-

@@ -58,7 +58,7 @@ Codex 的上下文内核不是"拼一个 prompt 字符串"，而是 **带外元�
 - `WorldStateSnapshot` 用 RFC 7386 JSON merge patch 推进（`mod.rs:743-778`），null 表示删除；`DEFERRED_VALUES` 是私有恢复数据，不进入 comparison state（`mod.rs:690-696`）。
 - `DeferredWorldState`（`mod.rs:533-626`）：`AdditionalContextGetter` feature 开启时，未列出的 section 可被移出 prompt，只保留 key 索引，模型需要时再通过工具取回完整值。
 
-装配： 
+装配：
 - `Session::assemble_initial_context`（`core/src/session/mod.rs:5889-6160`）是初始/压缩后上下文的总装器：聚合 developer sections、contextual user sections、standalone items、token budget context；对 `ModelSwitchInstructions` 插入 developer 最前；对 `MULTI_AGENT_MODE` 延迟到 usage hint 后；对 managed developer instructions 单独成条；最后把 `prefix` 与普通 items 分开并打 `turn_id`。
 - `merge_world_state_updates`（`core/src/context_manager/updates.rs:20-47`）：只在 `Mergeable` 且同 role 时合并；遇到显式 `ResponseItem` 或 `Standalone` 先 flush，保证不跨显式 item 移动上下文。
 

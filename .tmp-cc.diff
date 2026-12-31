@@ -12,7 +12,7 @@ index 6db381a..febc463 100644
 +  CompactionSummarySection,
 +  ContextCompactionMetrics
 +} from './ContextCompression';
- 
+
  // 上下文检查点是“模型可见窗口”的持久化边界，不替代完整 UI 历史与工作区产物。
  // 后续任务/重启后只使用最新检查点；检查点损坏或覆盖边界已变化时回退完整历史。
 @@ -9,6 +15,12 @@ export class ContextCheckpoint {
@@ -29,7 +29,7 @@ index 6db381a..febc463 100644
    coveredMessageCount: number = 0;
    prefixFingerprint: string = '';
 @@ -21,27 +33,45 @@ export class ContextCheckpoint {
- 
+
    static fromJson(json: Record<string, Object>): ContextCheckpoint {
      let item: ContextCheckpoint = new ContextCheckpoint();
 -    item.version = (json['version'] as number) ?? 0;
@@ -88,7 +88,7 @@ index 6db381a..febc463 100644
        }
 @@ -51,6 +81,10 @@ export class ContextCheckpoint {
    }
- 
+
    toJson(): Record<string, Object> {
 +    let sectionsJson: Object[] = [];
 +    for (let i: number = 0; i < this.summarySections.length; i++) {
@@ -128,11 +128,11 @@ index 6db381a..febc463 100644
 +    return n;
 +  }
  }
- 
+
  // 最近一次真实请求的 usage 锚点。仅用于增量预算估算，不单独决定模型窗口。
 @@ -144,13 +197,48 @@ export class ContextBudgetDecision {
  }
- 
+
  export class ContextCheckpointLogic {
 -  static readonly VERSION: number = 1;
 +  static readonly VERSION: number = 2;
@@ -140,7 +140,7 @@ index 6db381a..febc463 100644
    static readonly TRIGGER_AUTO: string = 'auto';
    static readonly TRIGGER_OVERFLOW: string = 'overflow';
    static readonly TRIGGER_MANUAL: string = 'manual';
- 
+
 +  // v2 采用 128 位四通道指纹，降低旧 32 位 FNV 碰撞导致“改了前缀仍命中旧摘要”的概率。
    // 只覆盖 UI 存档会稳定保留的字段：思考与超长工具参数会在落盘时裁剪，不能参与指纹。
    static fingerprintPrefix(messages: Message[], endInclusive: number): string {
@@ -182,7 +182,7 @@ index 6db381a..febc463 100644
      for (let i: number = 0; i <= end; i++) {
 @@ -179,26 +267,82 @@ export class ContextCheckpointLogic {
    }
- 
+
    static locateCoveredIndex(messages: Message[], checkpoint: ContextCheckpoint): number {
 -    if (checkpoint.version !== ContextCheckpointLogic.VERSION ||
 -      typeof checkpoint.summary !== 'string' || checkpoint.summary.trim() === '' ||
@@ -228,7 +228,7 @@ index 6db381a..febc463 100644
      }
      return -1;
    }
- 
+
 +  private static retainedSourcesValid(messages: Message[], coveredIndex: number,
 +    checkpoint: ContextCheckpoint): boolean {
 +    if (!(checkpoint.retained instanceof Array)) {
@@ -269,7 +269,7 @@ index 6db381a..febc463 100644
      let result: ContextProjection = new ContextProjection();
      let checkpoint: ContextCheckpoint | null = state.checkpoint;
 @@ -217,7 +361,10 @@ export class ContextCheckpointLogic {
- 
+
    static createCheckpoint(id: string, trigger: string, summary: string,
      retained: RetainedUserRequirement[], messages: Message[], coveredThroughMessageId: string,
 -    beforeChars: number, afterChars: number, model: string, provider: string): ContextCheckpoint | null {
@@ -333,11 +333,11 @@ index 6db381a..febc463 100644
 +    }
      return checkpoint;
    }
- 
+
 @@ -264,6 +440,14 @@ export class ContextCheckpointLogic {
      return Math.ceil(currentChars / 2);
    }
- 
+
 +  // 实时安装与重启恢复必须生成逐字相同的摘要包装消息，否则同一检查点在两条路径下
 +  // 会得到不同的请求前缀（破坏 KV 缓存，且恢复后的“覆盖 N 条”口径会与实时窗口不一致）。
 +  static formatSummaryMessage(summary: string, coveredMessageCount: number): string {

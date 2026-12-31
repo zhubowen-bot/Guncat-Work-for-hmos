@@ -431,4 +431,3 @@ export class CompactionMetricsLogic {
     metrics.modelCostCny = result.costCny;
   }
 }
-

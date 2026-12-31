@@ -149,7 +149,7 @@ Codex 源码对照纠正（本版必须遵守）：
 ### 4.2 Run 与 PrepareSampling 决策树（简版但完整）
 - `BeginRun(runId)`：要求 conversation status active、active_run_id null、无未裁决 turn unknown（prepared/armed/unknown/cancelled_unknown）、无 tool unknown/open batch、无 running compaction attempt；有可做工作（pending accepted 输入、或 `visibleHistory` 尾项是 user_message/function_call_output）；设置 active_run_id/run_generation+1（CAS）。
 - `PrepareSampling(options)`（安全边界；若存在 active armed/prepared/unknown/open batch/running compaction → 返回对应 blocking 结果，不写状态）：
-  1. 取 `E=visibleHistory(thread)`；计算 `windowEstimate`（当前模型/profile/tool schemas + 当前投影 + pending accepted 输入估算；估算方法见 §8）。 
+  1. 取 `E=visibleHistory(thread)`；计算 `windowEstimate`（当前模型/profile/tool schemas + 当前投影 + pending accepted 输入估算；估算方法见 §8）。
   2. 若存在 manual request flag、或 `windowEstimate > autoCompactThreshold`（`min(configLimit, contextWindow*autoCompactRatio)`，默认 autoCompactRatio=0.9，另留 output/safety 硬门）或 force_compact：
      - 若当前处于 `post-install grace`（刚安装 checkpoint 且 `estimate <= hardWindow`）：允许常规发送一次，不立即再压（记录 grace attempt id）；发送成功后用真实 usage 校准；失败 context overflow 才置 force_compact。
      - 否则执行一次压缩：安全边界 + 摘要模型输入预算（`summaryInputEstimate + summaryMaxOutput <= summaryWindow`；超则缩分段/缩小覆盖范围或分段摘要）；安装见 §3.2。每次 Prepare 最多触发一次压缩安装；若安装后 `windowEstimate > hardWindow` 或连续压缩次数 ≥ `maxCompactionsPerTurn`（默认2）仍超阈值且不可再缩 → 返回 `BLOCKED_CONTEXT_CAPACITY`（含不可裁内容/建议，后续需用户调整/新会话），不循环；若 summary 模型失败 → attempt failed、旧 checkpoint 不变、返回错误/可重试（不自动无限重试；`compaction_fail_count`? 用 per-turn attempt 上限防成本，具体见下）。

@@ -26,7 +26,7 @@ index a2b778c..46c032a 100644
  import { LLMProtocol } from './gen/LLMProtocol.ts';
 @@ -835,6 +843,57 @@ console.log('[CompactionRetention]');
  console.log('[ContextCheckpoint]');
- 
+
  {
 +  const makeSummaryRaw = (tail = '全部下一步', repeat = 1) => {
 +    const pad = '完整约束与证据。'.repeat(repeat);
@@ -83,7 +83,7 @@ index a2b778c..46c032a 100644
      const first = Message.ofUser('m1', '请读取文件并保留中文输出', 'display-v1', [
        Attachment.of('note.txt', '附件解析文本', 'file', 'thumb-v1', 'data-v1', 'file-1')
 @@ -855,6 +914,8 @@ console.log('[ContextCheckpoint]');
- 
+
    const messages = makeMessages();
    const baseFingerprint = ContextCheckpointLogic.fingerprintPrefix(messages, 0);
 +  check('指纹 v2: 使用 128 位稳定摘要且包含前缀内容',
@@ -93,7 +93,7 @@ index a2b778c..46c032a 100644
    ignoredRuntimeFields[0].attachments[0].thumbnail = 'thumb-v2';
 @@ -905,21 +966,25 @@ console.log('[ContextCheckpoint]');
      ContextCheckpointLogic.fingerprintPrefix(suffixChanged, suffixChanged.length - 1));
- 
+
    const retained = new RetainedUserRequirement();
 -  retained.messageId = 'm1';
 +  retained.messageId = 'm3';
@@ -124,7 +124,7 @@ index a2b778c..46c032a 100644
 +    checkpoint.retained[0].messageId === 'm3' && checkpoint.beforeChars === 120 &&
      checkpoint.afterChars === 32 && checkpoint.model === 'deepseek-chat' &&
      checkpoint.provider === 'deepseek' && checkpoint.createdAt > 0);
- 
+
 @@ -929,11 +994,14 @@ console.log('[ContextCheckpoint]');
      checkpointRound.version === checkpoint.version && checkpointRound.id === checkpoint.id &&
      checkpointRound.trigger === checkpoint.trigger &&
@@ -142,7 +142,7 @@ index a2b778c..46c032a 100644
      checkpointRound.createdAt === checkpoint.createdAt &&
      checkpointRound.beforeChars === checkpoint.beforeChars &&
 @@ -971,17 +1039,18 @@ console.log('[ContextCheckpoint]');
- 
+
    const projection = ContextCheckpointLogic.project(messages, stateRound);
    check('检查点投影: 命中后只从被覆盖消息之后继续',
 -    projection.checkpointUsed && projection.suffixStartIndex === 2 &&
@@ -170,7 +170,7 @@ index a2b778c..46c032a 100644
      afterSanitizeProjection.checkpointUsed &&
 -    afterSanitizeProjection.suffixStartIndex === 2);
 +    afterSanitizeProjection.suffixStartIndex === 3);
- 
+
    const changedPrefix = makeMessages();
    changedPrefix[0].content += ' 被改写';
 @@ -1020,7 +1089,14 @@ console.log('[ContextCheckpoint]');
@@ -220,7 +220,7 @@ index a2b778c..46c032a 100644
      conversationProjection.checkpointUsed &&
 -    conversationProjection.suffixStartIndex === 2);
 +    conversationProjection.suffixStartIndex === 3);
- 
+
    const legacyConversation = Conversation.fromJson({
      'id': 'legacy-1',
 @@ -1118,10 +1204,17 @@ console.log('[ContextCheckpoint]');
@@ -241,12 +241,12 @@ index a2b778c..46c032a 100644
 +  check('检查点投影: 实时安装与重启恢复共用同一摘要包装入口',
 +    (chatVmSource.match(/ContextCheckpointLogic\.formatSummaryMessage\(/g) || []).length === 2);
  }
- 
+
  // ===== ContextUsageBudget =====
 @@ -1353,6 +1446,73 @@ console.log('[SessionLogAggregator]');
    check('percentile 空列表', SessionLogAggregator.percentile([], 0.9) === 0);
  }
- 
+
 +// ===== SessionLogSearch =====
 +console.log('[SessionLogSearch]');
 +
@@ -316,7 +316,7 @@ index a2b778c..46c032a 100644
 +
  // ===== PromptBudget =====
  console.log('[PromptBudget]');
- 
+
 @@ -2260,6 +2420,16 @@ console.log('[SteerQueue]');
      drained[1].kind === SteerAction.COMPACT &&
      drained[2].kind === SteerAction.TEXT && drained[2].text === '再加一列日期' &&
@@ -333,7 +333,7 @@ index a2b778c..46c032a 100644
 +    separatedDrain[2].kind === SteerAction.COMPACT);
    check('取走后队列清空', q.hasPending() === false && q.size() === 0);
    check('重复取走为空(不会重复注入)', q.drainActions().length === 0);
- 
+
 @@ -3649,10 +3819,10 @@ console.log('[SlashCommand]');
    check('安全边界按 FIFO 消费压缩命令且复用活动循环信号',
      vmSource.indexOf('drainActions()') >= 0 &&

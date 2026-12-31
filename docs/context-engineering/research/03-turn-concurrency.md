@@ -463,4 +463,3 @@ PrefixCompactionInstallation::assemble_replacement（session/compaction_replacem
 - `core/src/compact_pending_input.rs`（43 行）：pending mail 保留与 summary 定位。
 - `core/src/agent/control.rs` / `core/src/agent/history.rs`：agent 输入路由、fork history 清理。
 - 辅助：`core/src/session/mod.rs`（压缩安装/重建应用）、`core/src/session/compaction_replacement.rs`（prefix CAS）、`core/src/context_manager/history.rs`（history_version）、`core/src/compact_remote_v2.rs`（V2 流程）、`core/src/compact.rs`（本地压缩）、`core/src/tasks/*`（任务注册/中断）、`core/src/state/*`（ActiveTurn/SessionState）、`history/src/compaction_resume_metadata.rs`（resume metadata）。
-

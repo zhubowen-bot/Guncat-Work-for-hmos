@@ -1,9 +1,9 @@
 # 31 — 对抗审查：把 v4 上下文内核的权威存储从自建 Journal 改为 HarmonyOS RDB/SQLite 事务内核
 
-时间：2026-12-30 UTC  
-性质：独立对抗设计审查；只读研究与新建本文件，不改实现、不构建、不提交。  
-审查对象：`design/13-coherent-v4-architecture.md`（下称 v4）及 `research/14–18、20、25、27`；  
-被审查候选：用 HarmonyOS `relationalStore`（RDB，SQLite 内核）的 ACID 事务、WAL、唯一约束、查询与备份，整体替换 v4 的权威事实存储（数据帧 + 独立 CommitMarker + 链 + 段 + Merkle closure + 自写坏尾恢复）。  
+时间：2026-12-30 UTC
+性质：独立对抗设计审查；只读研究与新建本文件，不改实现、不构建、不提交。
+审查对象：`design/13-coherent-v4-architecture.md`（下称 v4）及 `research/14–18、20、25、27`；
+被审查候选：用 HarmonyOS `relationalStore`（RDB，SQLite 内核）的 ACID 事务、WAL、唯一约束、查询与备份，整体替换 v4 的权威事实存储（数据帧 + 独立 CommitMarker + 链 + 段 + Merkle closure + 自写坏尾恢复）。
 证据提示：下文 RDB 平台事实来自官方文档摘要与开发者问答/技术贴（检索于 2026-12-30），标注为 A/B/C；未在目标真机上复验的部分不得当作已证实的持久性证明。
 
 ---

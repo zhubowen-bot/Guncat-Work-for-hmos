@@ -381,7 +381,7 @@ async function runWrite<T>(work: (tx: relationalStore.Transaction) => Promise<T>
 | 外键 | **不能依赖** | SQLite 默认 OFF、按连接、事务内 no-op（[Q3]）；OH Configure 未设置（[S5]）；设备编译默认未知；阻碍/级联动作还会影响 changes 计数（[Q4]）。用应用层同事务校验 + 引用表 + GC 扫描替代 |
 | 触发器 | 官方称支持，但限制多 | [D1] 称支持触发器；[D4] 14800021 排查提到“触发器语句中不要存在 `RETURN` 关键字”；触发器造成的辅助改动不计入 `changes()`（[Q4]）；回调/异常/DDL 交互复杂。v5 不建议用触发器做核心不变量/审计/擦除，必要时仅作辅助并测试 |
 | `PRAGMA quick_check` / `integrity_check` | 可用（建议启动时做 quick_check） | 源码 `CheckIntegrityOnOpen` 按配置执行 `PRAGMA quick_check` 或 `PRAGMA integrity_check`（[S5]）；默认 `IntegrityCheck::NONE`（不自动做）；`execute` 对单列 PRAGMA 返回值（[S9]）：`execute('PRAGMA quick_check')` 期望返回 `"ok"`；损坏时 `integrity_check` 可能返回多行错误，建议用 `querySql` 或捕获 14800011 后由恢复流程处理（**待真机 T03/T15**） |
-| `PRAGMA integrity_check` 是否能发现逻辑篡改 | 不能作为认证 | SQLite 完整性检查是物理/结构一致性检查，不是防篡改 MAC；拥有 SQL 写权限的应用/攻击者可以改行并保持 B-tree 自洽。若 v4 需要审计不可伪造/防篡改，必须保留应用层哈希/MAC/链（或至少在导出/审计层校验）；RDB 只提供 ACID 与访问边界 | 
+| `PRAGMA integrity_check` 是否能发现逻辑篡改 | 不能作为认证 | SQLite 完整性检查是物理/结构一致性检查，不是防篡改 MAC；拥有 SQL 写权限的应用/攻击者可以改行并保持 B-tree 自洽。若 v4 需要审计不可伪造/防篡改，必须保留应用层哈希/MAC/链（或至少在导出/审计层校验）；RDB 只提供 ACID 与访问边界 |
 | `busy_timeout` | 2000ms 默认，应用不可整体配置 | [S6]；每连接 PRAGMA 只影响当前连接；写/事务连接等待 2s 后 14800015/14800048/14800024；用应用层退避重试 |
 | `PRAGMA journal_mode` / `synchronous` 查询 | 可做启动探针 | 单列 PRAGMA 返回值（[S9]）；默认应为 `wal` / `2`（FULL）；但要记录在 writer 连接上读到的值；若与预期不符，立刻停止并告警（可能被运行期 PRAGMA/配置改变） |
 | 数据库版本与 schema 迁移的原子性 | 设计上可做到 | 在同一个写事务内：检查 `user_version`、逐版本执行 DDL、写 `PRAGMA user_version=N`、其他迁移数据；commit 全有或全无；失败 rollback；迁移前先备份（backup 或已验证的副本）；迁移后 quick_check + 重开验证；**升级逻辑多时拆成多个独立串行事务**（官方指南建议 [D1]） |
@@ -703,7 +703,7 @@ WHERE agg_id = ? AND version = ?;
   1. 评审本证据表；把 §10 的 T01–T30 变成可执行真机测试计划与验收门槛（特别是 T01/T02/T06/T08/T10/T12/T13/T20/T24/T25/T27）。
   2. 以此为前提起草 v5：schema + 不变量 + 事务边界 + 单写者 actor + commandId/CAS + 快照/GC/擦除协议 + 恢复流程；同时保留 v4 协议语义（投递、工具批、rollback/branch、support/currentness、保留根）并与 RDB 表映射。
   3. 在 v5 通过模型/属性测试与真机门槛前，不进入应用内核实现；若 RDB 在关键门槛失败，回到 v4 Journal fallback 并保留其帧协议与向量。
-- **文档状态**：本文件为只读取证/设计输入；不把 `design/13` 的任何条款或者 `research/17` 的 Journal 格式视为已被本文件替代；替代决定由主线在评审后作出并同步 superseded 标记。 
+- **文档状态**：本文件为只读取证/设计输入；不把 `design/13` 的任何条款或者 `research/17` 的 Journal 格式视为已被本文件替代；替代决定由主线在评审后作出并同步 superseded 标记。
 
 ---
 

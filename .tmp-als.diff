@@ -11,7 +11,7 @@ index 4ae17ad..3de4619 100644
 +  CompactionSummaryResult
 +} from '../common/ContextCompression';
  export { LoopError };
- 
+
  // 带分类的循环层错误已迁移到 common/LoopError(纯逻辑, 可单测);
 @@ -181,6 +185,11 @@ export class LoopTurnResult {
    // 结束原因('stop' | 'tool-calls' | 'max_tokens' | ''); max_tokens 触发粘性收尾
@@ -23,12 +23,12 @@ index 4ae17ad..3de4619 100644
 +  // 本轮请求实际采用的协议。并发摘要与主任务可能交错，不能在异步返回后再读可变的静态字段。
 +  requestProtocol: string = '';
  }
- 
+
  // 单轮流式回调(与 StreamCallbacks 同构; onReasoning 传入本轮已累积的完整思考文本)
 @@ -395,6 +404,18 @@ export class AgentLoopService {
      return null;
    }
- 
+
 +  // 预算判定发生在请求发出之前，此时还没有 provider usage。这里按实际工具面序列化长度
 +  // 与协议包装给出稳定的请求开销估算，避免把只有消息正文的字符量误当成完整模型输入。
 +  static requestOverheadChars(mode: string, webSearchEnabled: boolean,
@@ -56,7 +56,7 @@ index 4ae17ad..3de4619 100644
 @@ -809,6 +832,78 @@ export class AgentLoopService {
      return count;
    }
- 
+
 +  // 摘要请求读取的是候选快照，不是 live history 的可变别名。runTurn 会为了重试摘掉图片、
 +  // 为 Files API 回写附件，并在前缀改写后丢弃协议思考状态；任何一项如果发生在原对象上，
 +  // 摘要失败或取消时就会悄悄改坏仍然有效的会话历史。
@@ -135,7 +135,7 @@ index 4ae17ad..3de4619 100644
 @@ -1029,19 +1124,6 @@ export class AgentLoopService {
      }
    }
- 
+
 -  // 上下文压缩指令(固定文本, 不含任何时间戳等易变内容, 保证请求前缀可复用)
 -  private static readonly COMPACTION_INSTRUCTION: string =
 -    '【上下文压缩指令】以上是本次待压缩的执行历史(系统提示词与工具定义保持不变)。' +

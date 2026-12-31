@@ -659,4 +659,3 @@ context_limit.map_or(config_limit, |limit| config_limit.map_or(limit, |l| min(l,
 - 未发现 `ThreadRolledBack` 运行时生产点是基于全仓 `.rs` 文本搜索；不排除某个 feature-gated/远程路径以动态方式产生，但未在源码中见到。
 - `thread/revert` 仅支持 paginated；非 paginated 线程使用 legacy fork/truncate 逻辑，不等同于 revert。
 - 所有“Guncat 应……”建议均为【推断】，不是 Codex 源码事实；实现前仍需红队与用户确认。
-

@@ -1,8 +1,8 @@
 # 32 — Guncat 目标工作树集成取证（RDB 内核重写前的第一手边界）
 
-时间：2026-12-30 UTC  
-取证根：`C:/Users/a1519/Documents/GitHub/Guncat-Work-for-hmos/.tmp/worktrees/context-engineering`  
-对象：分支 `refactor/context-engineering`，HEAD `b08e26dbbf0e03032896b8d1d098d07eaaf71b82`。  
+时间：2026-12-30 UTC
+取证根：`C:/Users/a1519/Documents/GitHub/Guncat-Work-for-hmos/.tmp/worktrees/context-engineering`
+对象：分支 `refactor/context-engineering`，HEAD `b08e26dbbf0e03032896b8d1d098d07eaaf71b82`。
 状态：候选代码已在 `b08e26d` 提交；工作树唯一未跟踪项是 `docs/context-engineering/`。本次只读源码，不运行构建或测试，不修改任何代码文件；只新建本报告。
 
 **证据约定**：每条路径均相对取证根；行号来自亲自读取的当前工作树文件，标 `[直]`。标 `[推]` 的是由源码结构推导出的行为或风险，未在真机/宿主执行中复现。`19-migration-verification-architecture.md`、`27-stage-conclusion-handoff.md` 仅用于对照，不当作代码事实。

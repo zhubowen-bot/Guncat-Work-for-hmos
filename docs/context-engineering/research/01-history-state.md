@@ -671,4 +671,3 @@ These are the load-bearing ideas, in priority order. They are conceptual; the Ru
 - `CompactionCheckpoint` tests: `history/src/compaction_checkpoint_tests.rs:8-51`
 - Live-vs-replay tests: `core/src/session/compaction_replay_tests.rs:19-276`
 - Rollback replay tests: `core/src/session/rollout_reconstruction_tests.rs:620-960`
-

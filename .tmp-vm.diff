@@ -17,7 +17,7 @@ index 7adefca..8e6a252 100644
  import { ShellCommandPolicy } from '../common/ShellCommandPolicy';
  import { WorkLoopStateMachine } from '../common/WorkLoopStateMachine';
 @@ -99,10 +106,26 @@ class WorkLoopStepState {
- 
+
  class WorkCompactionOutcome {
    compacted: boolean = false;
 +  pruned: boolean = false;
@@ -41,7 +41,7 @@ index 7adefca..8e6a252 100644
 +  signal: AbortSignal = new AbortSignal();
 +  convId: string = '';
  }
- 
+
  class SteerBoundaryOutcome {
 @@ -144,6 +167,10 @@ export class ChatViewModel {
    // 本次运行归属哪个会话。isStreaming 是全局的(同时只跑一个任务), 但"这个任务属于谁"必须记下来:
@@ -57,7 +57,7 @@ index 7adefca..8e6a252 100644
 @@ -2818,13 +2845,14 @@ export class ChatViewModel {
        return result;
      }
- 
+
 -    let operationSignal: AbortSignal = new AbortSignal();
 -    this.abortSignal = operationSignal;
 -    this.runningConvId = conv.id;
@@ -116,7 +116,7 @@ index 7adefca..8e6a252 100644
      this.lastWorkPromptTokens = anchor.promptTokens;
      this.lastWorkPromptChars = anchor.promptChars;
    }
- 
+
 +  private appendTurnStartEvent(conv: Conversation, lastUserText: string,
 +    messages: LoopMessage[], loopMode: string): void {
 +    if (this.context === null) {
@@ -183,7 +183,7 @@ index 7adefca..8e6a252 100644
          break;
 @@ -3357,19 +3419,18 @@ export class ChatViewModel {
    }
- 
+
    private async executeWorkLoop(conv: Conversation): Promise<void> {
 -    // 先登记"这次运行属于哪个会话": 两套循环(驱动/旧路径)都从这里进,
 -    // 插话与停止按钮据此判断归属, 避免 A 会话的任务吃掉 B 会话里发的消息。
@@ -224,7 +224,7 @@ index 7adefca..8e6a252 100644
        }
        let turnEndStatus: string = 'complete';
        let finalAnswerText: string = '';
- 
+
        let step: number = 0;
        for (step = 0; step < Constants.WORK_MAX_STEPS; step++) {
 -        if (this.abortSignal.aborted) {
@@ -284,7 +284,7 @@ index 7adefca..8e6a252 100644
            }
 @@ -3481,6 +3552,9 @@ export class ChatViewModel {
          };
- 
+
          callbacks.onRetry = (attempt: number, reason: string): void => {
 +          if (!this.ownsRun(operation)) {
 +            return;
@@ -377,7 +377,7 @@ index 7adefca..8e6a252 100644
            break;
          }
        }
- 
+
        // 步数耗尽: 在最后一条消息上标注(防失控保险, 正常长任务触不到)
 -      if (!this.abortSignal.aborted && step >= Constants.WORK_MAX_STEPS && conv.messages.length > 0) {
 +      if (this.ownsRun(operation) && step >= Constants.WORK_MAX_STEPS && conv.messages.length > 0) {
@@ -453,8 +453,8 @@ index 7adefca..8e6a252 100644
 -      this.reapDeletedConversation(conv.id);
      }
    }
- 
- 
+
+
 -private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
 -    this.abortSignal = new AbortSignal();
 +private async executeWorkLoopDriver(conv: Conversation, operation: RunOwnership): Promise<void> {
@@ -569,7 +569,7 @@ index 7adefca..8e6a252 100644
            'compactSteps': res.compactSteps, 'steerSteps': res.steerSteps, 'retries': res.retries,
 @@ -4010,7 +4085,7 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
        }
- 
+
        // 步数耗尽: 在最后一条消息上标注(防失控保险, 正常长任务触不到)
 -      if (!this.abortSignal.aborted && step >= Constants.WORK_MAX_STEPS && conv.messages.length > 0) {
 +      if (this.ownsRun(operation) && step >= Constants.WORK_MAX_STEPS && conv.messages.length > 0) {
@@ -651,10 +651,10 @@ index 7adefca..8e6a252 100644
 -      this.reapDeletedConversation(conv.id);
      }
    }
- 
+
 @@ -4079,9 +4157,10 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
- 
- 
+
+
    private async runDriverStep(conv: Conversation, messages: LoopMessage[], metrics: LoopMetrics,
 -    turnToolEvents: Record<string, Object>[], state: WorkLoopStepState, stepIndex: number): Promise<WorkLoopTurnInfo> {
 +    turnToolEvents: Record<string, Object>[], state: WorkLoopStepState, stepIndex: number,
@@ -726,7 +726,7 @@ index 7adefca..8e6a252 100644
            }
 @@ -4155,6 +4251,9 @@ if (this.abortSignal.aborted) {
          };
- 
+
          callbacks.onRetry = (attempt: number, reason: string): void => {
 +          if (!this.ownsRun(operation)) {
 +            return;
@@ -820,7 +820,7 @@ index 7adefca..8e6a252 100644
            info = WorkLoopStepInfoBuilder.aborted();
            break;
 @@ -4471,7 +4571,7 @@ if (this.abortSignal.aborted) {
- 
+
    private async runStepWithOverflowRetry(messages: LoopMessage[], turnMsg: Message,
      callbacks: LoopTurnCallbacks, ctx: common.UIAbilityContext, conv: Conversation,
 -    onForcedRetry: () => void): Promise<LoopTurnResult> {
@@ -927,7 +927,7 @@ index 7adefca..8e6a252 100644
 +    if (!manual && !force && !this.workHistoryOverBudget(messages, loopMode)) {
        return outcome;
      }
- 
+
 @@ -4594,105 +4745,216 @@ if (this.abortSignal.aborted) {
          oldEnd = Math.min(messages.length, fallbackTrimStart + 1);
        }
@@ -966,7 +966,7 @@ index 7adefca..8e6a252 100644
 +      }
        return outcome;
      }
- 
+
 +    // 手动路径需要在摘要前修补中断工具，并把修补后的完整历史作为候选边界。
 +    // 任何失败都会按 snapshot 逐字段回滚；这样 CAS 指纹与最终安装状态针对同一份历史。
 +    let repairSnapshots: ToolCallRepairSnapshot[] = [];
@@ -1288,7 +1288,7 @@ index 7adefca..8e6a252 100644
          }
        }
      }
- 
+
 -    if (manual && !outcome.persisted) {
 -      outcome.error = signal.aborted ? '上下文压缩已取消' :
 -        (errorMessage !== '' ? errorMessage : '模型未返回可用摘要，历史保持不变');
@@ -1318,7 +1318,7 @@ index 7adefca..8e6a252 100644
 +        failedStage !== '' ? failedStage : 'unknown', outcome.error, '', summaryResult, metrics);
        return outcome;
      }
- 
+
      // 自动路径：摘要失败或压缩后仍超预算时，才从受保护骨架之后逐条裁剪；
      // 手动路径已在上方返回成功或失败，绝不执行这里的破坏性兜底。
 -    let threshold: number = Constants.WORK_CONTEXT_WINDOW_TOKENS * Constants.WORK_COMPACT_TOKEN_RATIO;
@@ -1374,7 +1374,7 @@ index 7adefca..8e6a252 100644
      return outcome;
    }
 @@ -4801,9 +5084,15 @@ if (this.abortSignal.aborted) {
- 
+
    // 上下文是否超预算：由纯逻辑层按服务端 usage 锚点估算当前历史，
    // 并同时检查 token 阈值与请求字符硬上限。
 -  private workHistoryOverBudget(messages: LoopMessage[]): boolean {
@@ -1393,7 +1393,7 @@ index 7adefca..8e6a252 100644
    }
 @@ -5231,6 +5520,22 @@ if (this.abortSignal.aborted) {
    }
- 
+
    // 流式任务开始: 同步 AppStorage 标记, 供 EntryAbility.onBackground 判断是否申请后台保活
 +  private beginRunOwnership(convId: string): RunOwnership {
 +    this.runSerial++;
@@ -1427,7 +1427,7 @@ index 7adefca..8e6a252 100644
      this.abortSignal.aborted = true;
      // Stop 是用户明确中止当前任务：尚未消费的插话/压缩命令不再作用于后续任务；
 @@ -5500,9 +5810,21 @@ function loopMsgChars(messages: LoopMessage[]): number {
- 
+
  // 单条循环消息的字符量(正文 + 工具参数与结果 + 回传的思考内容)
  function msgChars(m: LoopMessage): number {
 -  let n: number = m.content.length + m.reasoning.length;
@@ -1461,7 +1461,7 @@ index 7adefca..8e6a252 100644
    }
    return out;
  }
- 
+
 -function pruneOldToolResults(messages: LoopMessage[], from: number, to: number): boolean {
 +function pruneOldToolResults(messages: LoopMessage[], from: number, to: number,
 +  stats?: ToolPruneStats | null): boolean {

@@ -8,7 +8,7 @@
 <script src="/static/browse/0.3.4/js/arxiv-html-papers-20260131.js"> </script>
 <script>
   // Restore the saved color scheme preference, or
-  // enact the browser preference if "automatic", 
+  // enact the browser preference if "automatic",
   // without expecting DOM load to have completed.
   //
   // Also restore any saved readingmode and ToC display preferences.
@@ -273,11 +273,11 @@ arXiv:2611.24357v1 [cs.AI] 18 Nov 2026</div>
 </span></span></span></span></div>
 
 <div id="abstract1" class="ltx_abstract"><h6 class="ltx_title ltx_title_abstract">Abstract</h6>
-    
+
 <p id="abstract1.1" class="ltx_p">Traditional long-horizon LLM agents often hand off context through full-history prompting, retaining all previous action–observation interactions. As execution proceeds, this history keeps growing, increasing inference cost and potentially degrading accuracy. Existing methods control this growth by preserving compact conclusions while removing earlier observations, but doing so can discard evidence that later becomes relevant. We introduce <span id="abstract1.1.1" class="ltx_text ltx_font_bold">Semantic Context Handoff (SCH)</span>, whose central abstraction is <em id="abstract1.1.2" class="ltx_emph ltx_font_italic">state–evidence separation</em>: a compact semantic state carries the agent’s current interpretation, while supporting action–observation evidence remains separately addressable and can re-enter context when later execution makes it relevant, without separate summarization or retrieval-model calls.</p>
-    
+
 <p id="abstract1.2" class="ltx_p">Empirically, SCH improves long-horizon agent performance while substantially reducing context cost. In a controlled 150-task SWE-bench study, SCH’s evidence recovery improves Pass@1 from <math id="abstract1.m1" class="ltx_Math" alttext="80.0\%" display="inline" intent=":literal"><semantics><mrow><mn>80.0</mn><mo>%</mo></mrow><annotation encoding="application/x-tex">80.0\%</annotation></semantics></math> to <math id="abstract1.m2" class="ltx_Math" alttext="86.9\%" display="inline" intent=":literal"><semantics><mrow><mn>86.9</mn><mo>%</mo></mrow><annotation encoding="application/x-tex">86.9\%</annotation></semantics></math> at essentially unchanged token use and execution time. In the complete-system comparison, SCH achieves <math id="abstract1.m3" class="ltx_Math" alttext="86.9\%" display="inline" intent=":literal"><semantics><mrow><mn>86.9</mn><mo>%</mo></mrow><annotation encoding="application/x-tex">86.9\%</annotation></semantics></math> Pass@1 while using <math id="abstract1.m4" class="ltx_Math" alttext="43\%" display="inline" intent=":literal"><semantics><mrow><mn>43</mn><mo>%</mo></mrow><annotation encoding="application/x-tex">43\%</annotation></semantics></math> fewer tokens and <math id="abstract1.m5" class="ltx_Math" alttext="41\%" display="inline" intent=":literal"><semantics><mrow><mn>41</mn><mo>%</mo></mrow><annotation encoding="application/x-tex">41\%</annotation></semantics></math> less wall-clock time than the strongest baseline by task performance. Across models and benchmarks, SCH consistently reduces token use relative to full-history prompting while remaining competitive with or improving upon the evaluated baselines. Trajectory analysis confirms that SCH recovers evidence from substantially earlier parts of the interaction history rather than merely preserving a recent context window.</p>
-  
+
 </div>
 <div id="p1" class="ltx_para">
 <table id="p1.1" class="ltx_tabular ltx_align_top">
@@ -308,15 +308,15 @@ arXiv:2611.24357v1 [cs.AI] 18 Nov 2026</div>
 <div id="S1.p6" class="ltx_para ltx_noindent">
 <p id="S1.p6.1" class="ltx_p">Concretely, we make the following contributions:</p>
 <ul id="S1.I1" class="ltx_itemize">
-<li id="S1.I1.i1" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="S1.I1.i1" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="S1.I1.i1.p1" class="ltx_para ltx_noindent">
 <p id="S1.I1.i1.p1.1" class="ltx_p"><span id="S1.I1.i1.p1.1.1" class="ltx_text ltx_font_bold">State–evidence separation for semantic handoff.</span> SCH keeps mutable current understanding in compact semantic state and executed action–observation evidence in a separate append-only archive. Provenance links state entries to the archive, so compact context need not losslessly preserve its source evidence.</p>
 </div></li>
-<li id="S1.I1.i2" class="ltx_item" style="list-style-type:none;padding-top:1.0pt;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="S1.I1.i2" class="ltx_item" style="list-style-type:none;padding-top:1.0pt;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="S1.I1.i2.p1" class="ltx_para ltx_noindent">
 <p id="S1.I1.i2.p1.1" class="ltx_p"><span id="S1.I1.i2.p1.1.1" class="ltx_text ltx_font_bold">Revision-aware evidence recovery.</span> Evidence associated with completed work can leave routine context and later become available again when execution indicates that the corresponding state should be reconsidered, without an additional memory or retrieval-model call.</p>
 </div></li>
-<li id="S1.I1.i3" class="ltx_item" style="list-style-type:none;padding-top:1.0pt;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="S1.I1.i3" class="ltx_item" style="list-style-type:none;padding-top:1.0pt;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="S1.I1.i3.p1" class="ltx_para">
 <p id="S1.I1.i3.p1.1" class="ltx_p"><span id="S1.I1.i3.p1.1.1" class="ltx_text ltx_font_bold">Controlled and broad evaluation.</span> Matched ablations isolate the contribution of historical evidence recovery, while complete-system, cross-model, cross-benchmark, component, and trajectory analyses evaluate effectiveness, efficiency, portability, and non-local evidence recovery.</p>
 </div></li>
@@ -439,63 +439,63 @@ arXiv:2611.24357v1 [cs.AI] 18 Nov 2026</div>
 <div id="alg1.4" class="ltx_listing ltx_framed ltx_framed_topbottom ltx_listing">
 <div id="alg1.l1" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">1:</span>
-              
-              
+
+
             semantic state <math id="alg1.l1.m1" class="ltx_Math" alttext="S" display="inline" intent=":literal"><semantics><mi>S</mi><annotation encoding="application/x-tex">S</annotation></semantics></math>, evidence archive <math id="alg1.l1.m2" class="ltx_Math" alttext="L" display="inline" intent=":literal"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>, pending evidence <math id="alg1.l1.m3" class="ltx_Math" alttext="P" display="inline" intent=":literal"><semantics><mi>P</mi><annotation encoding="application/x-tex">P</annotation></semantics></math>
 
 </div>
 <div id="alg1.l2" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">2:</span>
-              
-              
+
+
             collect support and lineage linked to currently relevant state entries
 
 </div>
 <div id="alg1.l3" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">3:</span>
-              
-              
+
+
             detect revision from recognized failure evidence or an accepted state delta
 
 </div>
 <div id="alg1.l4" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">4:</span>
-              
-              
+
+
             <span id="alg1.l4.2" class="ltx_text ltx_font_bold">if</span> revision is triggered <span id="alg1.l4.3" class="ltx_text ltx_font_bold">then</span>
 
 </div>
 <div id="alg1.l5" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">5:</span>
-              
-              
+
+
               add provenance associated with affected completed work
 
 </div>
 <div id="alg1.l6" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">6:</span>
-              
-              
+
+
             <span id="alg1.l6.2" class="ltx_text ltx_font_bold">end</span> <span id="alg1.l6.3" class="ltx_text ltx_font_bold">if</span>
 </div>
 <div id="alg1.l7" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">7:</span>
-              
-              
+
+
             add deterministic orphan, recent, and safety-relevant candidates
 
 </div>
 <div id="alg1.l8" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">8:</span>
-              
-              
+
+
             merge and rank candidates, excluding evidence already visible in <math id="alg1.l8.m1" class="ltx_Math" alttext="P" display="inline" intent=":literal"><semantics><mi>P</mi><annotation encoding="application/x-tex">P</annotation></semantics></math>
 
 </div>
 <div id="alg1.l9" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">9:</span>
-              
-              
+
+
             expose the highest-priority evidence under the configured handoff budget
 
 </div>
@@ -1219,23 +1219,23 @@ and artifacts produced with the assistance of generative AI.</p>
 <div id="A4.SS1.p1" class="ltx_para ltx_noindent">
 <p id="A4.SS1.p1.1" class="ltx_p">The persistent state distinguishes semantic roles that a free-form summary can blur. In the released implementation it contains:</p>
 <ul id="A4.I1" class="ltx_itemize">
-<li id="A4.I1.i1" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="A4.I1.i1" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="A4.I1.i1.p1" class="ltx_para ltx_noindent">
 <p id="A4.I1.i1.p1.1" class="ltx_p"><span id="A4.I1.i1.p1.1.1" class="ltx_text ltx_font_bold">constraints</span>: task requirements and assumptions expected to remain valid across turns;</p>
 </div></li>
-<li id="A4.I1.i2" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="A4.I1.i2" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="A4.I1.i2.p1" class="ltx_para ltx_noindent">
 <p id="A4.I1.i2.p1.1" class="ltx_p"><span id="A4.I1.i2.p1.1.1" class="ltx_text ltx_font_bold">active facts</span>: repository or environment observations, hypotheses, root causes, edits, and verification results;</p>
 </div></li>
-<li id="A4.I1.i3" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="A4.I1.i3" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="A4.I1.i3.p1" class="ltx_para ltx_noindent">
 <p id="A4.I1.i3.p1.1" class="ltx_p"><span id="A4.I1.i3.p1.1.1" class="ltx_text ltx_font_bold">open work</span>: concrete unresolved responsibilities;</p>
 </div></li>
-<li id="A4.I1.i4" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="A4.I1.i4" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="A4.I1.i4.p1" class="ltx_para ltx_noindent">
 <p id="A4.I1.i4.p1.1" class="ltx_p"><span id="A4.I1.i4.p1.1.1" class="ltx_text ltx_font_bold">completed and blocked work</span>: responsibilities whose status should not be repeatedly rediscovered; and</p>
 </div></li>
-<li id="A4.I1.i5" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="A4.I1.i5" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="A4.I1.i5.p1" class="ltx_para">
 <p id="A4.I1.i5.p1.1" class="ltx_p"><span id="A4.I1.i5.p1.1.1" class="ltx_text ltx_font_bold">current phase</span>: whether the agent is primarily inspecting, implementing, verifying, or preparing to submit.</p>
 </div></li>
@@ -1432,91 +1432,91 @@ and artifacts produced with the assistance of generative AI.</p>
 <div id="alg2.4" class="ltx_listing ltx_framed ltx_framed_topbottom ltx_listing">
 <div id="alg2.l1" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">1:</span>
-              
-              
+
+
             Initialize semantic state <math id="alg2.l1.m1" class="ltx_Math" alttext="S_{0}" display="inline" intent=":literal"><semantics><msub><mi>S</mi><mn>0</mn></msub><annotation encoding="application/x-tex">S_{0}</annotation></semantics></math>, evidence archive <math id="alg2.l1.m2" class="ltx_Math" alttext="L_{0}\leftarrow\emptyset" display="inline" intent=":literal"><semantics><mrow><msub><mi>L</mi><mn>0</mn></msub><mo stretchy="false">←</mo><mi mathvariant="normal">∅</mi></mrow><annotation encoding="application/x-tex">L_{0}\leftarrow\emptyset</annotation></semantics></math>, and pending evidence <math id="alg2.l1.m3" class="ltx_Math" alttext="P_{0}\leftarrow\emptyset" display="inline" intent=":literal"><semantics><mrow><msub><mi>P</mi><mn>0</mn></msub><mo stretchy="false">←</mo><mi mathvariant="normal">∅</mi></mrow><annotation encoding="application/x-tex">P_{0}\leftarrow\emptyset</annotation></semantics></math>
 
 </div>
 <div id="alg2.l2" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">2:</span>
-              
-              
+
+
             <span id="alg2.l2.2" class="ltx_text ltx_font_bold">for</span> <math id="alg2.l2.m1" class="ltx_Math" alttext="t=0,1,\ldots,T-1" display="inline" intent=":literal"><semantics><mrow><mrow><mi>t</mi><mo>=</mo><mn>0</mn></mrow><mo>,</mo><mn>1</mn><mo>,</mo><mi mathvariant="normal">…</mi><mo>,</mo><mrow><mi>T</mi><mo>−</mo><mn>1</mn></mrow></mrow><annotation encoding="application/x-tex">t=0,1,\ldots,T-1</annotation></semantics></math> <span id="alg2.l2.3" class="ltx_text ltx_font_bold">do</span>
 
 </div>
 <div id="alg2.l3" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">3:</span>
-              
-              
+
+
               <math id="alg2.l3.m1" class="ltx_Math" alttext="R_{t}\leftarrow\mathcal{B}(\mathcal{R}(S_{t},P_{t},L_{t}))" display="inline" intent=":literal"><semantics><mrow><msub><mi>R</mi><mi>t</mi></msub><mo stretchy="false">←</mo><mrow><mi class="ltx_font_mathcaligraphic">ℬ</mi><mo>⁡</mo><mrow><mo stretchy="false">(</mo><mrow><mi class="ltx_font_mathcaligraphic">ℛ</mi><mo>⁡</mo><mrow><mo stretchy="false">(</mo><msub><mi>S</mi><mi>t</mi></msub><mo>,</mo><msub><mi>P</mi><mi>t</mi></msub><mo>,</mo><msub><mi>L</mi><mi>t</mi></msub><mo stretchy="false">)</mo></mrow></mrow><mo stretchy="false">)</mo></mrow></mrow></mrow><annotation encoding="application/x-tex">R_{t}\leftarrow\mathcal{B}(\mathcal{R}(S_{t},P_{t},L_{t}))</annotation></semantics></math>
 
 </div>
 <div id="alg2.l4" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">4:</span>
-              
-              
+
+
               <math id="alg2.l4.m1" class="ltx_Math" alttext="C_{t}\leftarrow[x,S_{t},P_{t},R_{t}]" display="inline" intent=":literal"><semantics><mrow><msub><mi>C</mi><mi>t</mi></msub><mo stretchy="false">←</mo><mrow><mo stretchy="false">[</mo><mrow><mi>x</mi><mo>,</mo><msub><mi>S</mi><mi>t</mi></msub><mo>,</mo><msub><mi>P</mi><mi>t</mi></msub><mo>,</mo><msub><mi>R</mi><mi>t</mi></msub></mrow><mo stretchy="false">]</mo></mrow></mrow><annotation encoding="application/x-tex">C_{t}\leftarrow[x,S_{t},P_{t},R_{t}]</annotation></semantics></math>
 
 </div>
 <div id="alg2.l5" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">5:</span>
-              
-              
+
+
               <math id="alg2.l5.m1" class="ltx_Math" alttext="(\Delta_{t},a_{t})\leftarrow\mathrm{LM}(C_{t})" display="inline" intent=":literal"><semantics><mrow><mrow><mo stretchy="false">(</mo><msub><mi mathvariant="normal">Δ</mi><mi>t</mi></msub><mo>,</mo><msub><mi>a</mi><mi>t</mi></msub><mo stretchy="false">)</mo></mrow><mo stretchy="false">←</mo><mrow><mi>LM</mi><mo>⁡</mo><mrow><mo stretchy="false">(</mo><msub><mi>C</mi><mi>t</mi></msub><mo stretchy="false">)</mo></mrow></mrow></mrow><annotation encoding="application/x-tex">(\Delta_{t},a_{t})\leftarrow\mathrm{LM}(C_{t})</annotation></semantics></math>
 
 </div>
 <div id="alg2.l6" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">6:</span>
-              
-              
+
+
               <math id="alg2.l6.m1" class="ltx_Math" alttext="S_{t+1}\leftarrow\mathcal{V}(S_{t},\Delta_{t},L_{t})" display="inline" intent=":literal"><semantics><mrow><msub><mi>S</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo stretchy="false">←</mo><mrow><mi class="ltx_font_mathcaligraphic">𝒱</mi><mo>⁡</mo><mrow><mo stretchy="false">(</mo><msub><mi>S</mi><mi>t</mi></msub><mo>,</mo><msub><mi mathvariant="normal">Δ</mi><mi>t</mi></msub><mo>,</mo><msub><mi>L</mi><mi>t</mi></msub><mo stretchy="false">)</mo></mrow></mrow></mrow><annotation encoding="application/x-tex">S_{t+1}\leftarrow\mathcal{V}(S_{t},\Delta_{t},L_{t})</annotation></semantics></math>
 
 </div>
 <div id="alg2.l7" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">7:</span>
-              
-              
+
+
               execute <math id="alg2.l7.m1" class="ltx_Math" alttext="a_{t}" display="inline" intent=":literal"><semantics><msub><mi>a</mi><mi>t</mi></msub><annotation encoding="application/x-tex">a_{t}</annotation></semantics></math> and receive <math id="alg2.l7.m2" class="ltx_Math" alttext="o_{t}" display="inline" intent=":literal"><semantics><msub><mi>o</mi><mi>t</mi></msub><annotation encoding="application/x-tex">o_{t}</annotation></semantics></math>
 
 </div>
 <div id="alg2.l8" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">8:</span>
-              
-              
+
+
               <math id="alg2.l8.m1" class="ltx_Math" alttext="e_{t}\leftarrow(t,a_{t},o_{t})" display="inline" intent=":literal"><semantics><mrow><msub><mi>e</mi><mi>t</mi></msub><mo stretchy="false">←</mo><mrow><mo stretchy="false">(</mo><mi>t</mi><mo>,</mo><msub><mi>a</mi><mi>t</mi></msub><mo>,</mo><msub><mi>o</mi><mi>t</mi></msub><mo stretchy="false">)</mo></mrow></mrow><annotation encoding="application/x-tex">e_{t}\leftarrow(t,a_{t},o_{t})</annotation></semantics></math>; append <math id="alg2.l8.m2" class="ltx_Math" alttext="e_{t}" display="inline" intent=":literal"><semantics><msub><mi>e</mi><mi>t</mi></msub><annotation encoding="application/x-tex">e_{t}</annotation></semantics></math> to <math id="alg2.l8.m3" class="ltx_Math" alttext="L" display="inline" intent=":literal"><semantics><mi>L</mi><annotation encoding="application/x-tex">L</annotation></semantics></math>
 
 </div>
 <div id="alg2.l9" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">9:</span>
-              
-              
+
+
               add <math id="alg2.l9.m1" class="ltx_Math" alttext="e_{t}" display="inline" intent=":literal"><semantics><msub><mi>e</mi><mi>t</mi></msub><annotation encoding="application/x-tex">e_{t}</annotation></semantics></math> to pending evidence and remove steps acknowledged by <math id="alg2.l9.m2" class="ltx_Math" alttext="\Delta_{t}" display="inline" intent=":literal"><semantics><msub><mi mathvariant="normal">Δ</mi><mi>t</mi></msub><annotation encoding="application/x-tex">\Delta_{t}</annotation></semantics></math> from default visibility
 
 </div>
 <div id="alg2.l10" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">10:</span>
-              
-              
+
+
               <span id="alg2.l10.2" class="ltx_text ltx_font_bold">if</span> <math id="alg2.l10.m1" class="ltx_Math" alttext="a_{t}=\textsc{Submit}" display="inline" intent=":literal"><semantics><mrow><msub><mi>a</mi><mi>t</mi></msub><mo>=</mo><mtext class="ltx_font_smallcaps">Submit</mtext></mrow><annotation encoding="application/x-tex">a_{t}=\textsc{Submit}</annotation></semantics></math> <span id="alg2.l10.3" class="ltx_text ltx_font_bold">then</span>
 
 </div>
 <div id="alg2.l11" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">11:</span>
-              
-              
+
+
                <span id="alg2.l11.2" class="ltx_text ltx_font_bold">break</span>
 
 </div>
 <div id="alg2.l12" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">12:</span>
-              
-              
+
+
               <span id="alg2.l12.2" class="ltx_text ltx_font_bold">end</span> <span id="alg2.l12.3" class="ltx_text ltx_font_bold">if</span>
 </div>
 <div id="alg2.l13" class="ltx_listingline">
               <span class="ltx_tag ltx_tag_listingline">13:</span>
-              
-              
+
+
             <span id="alg2.l13.2" class="ltx_text ltx_font_bold">end</span> <span id="alg2.l13.3" class="ltx_text ltx_font_bold">for</span>
 </div>
 </div>
@@ -1542,19 +1542,19 @@ and artifacts produced with the assistance of generative AI.</p>
 <div id="A5.SS0.SSS0.Px1.p1" class="ltx_para ltx_noindent">
 <p id="A5.SS0.SSS0.Px1.p1.1" class="ltx_p">The experiment plan separates four roles rather than presenting them as independent research questions:</p>
 <ul id="A5.I1" class="ltx_itemize">
-<li id="A5.I1.i1" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="A5.I1.i1" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="A5.I1.i1.p1" class="ltx_para ltx_noindent">
 <p id="A5.I1.i1.p1.1" class="ltx_p"><span id="A5.I1.i1.p1.1.1" class="ltx_text ltx_font_bold">Mechanism identification:</span> under fixed semantic-state machinery and evidence budgets, test whether revision-triggered access to completed-work provenance improves over active-state provenance and generic recency/lexical recovery.</p>
 </div></li>
-<li id="A5.I1.i2" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="A5.I1.i2" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="A5.I1.i2.p1" class="ltx_para ltx_noindent">
 <p id="A5.I1.i2.p1.1" class="ltx_p"><span id="A5.I1.i2.p1.1.1" class="ltx_text ltx_font_bold">Primary complete-system performance:</span> compare SCH with Full History, PACT, ACON, and the closest matched architectural baselines in task success, token consumption, and runtime on the repeated DeepSeek SWE-bench setting.</p>
 </div></li>
-<li id="A5.I1.i3" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="A5.I1.i3" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="A5.I1.i3.p1" class="ltx_para ltx_noindent">
 <p id="A5.I1.i3.p1.1" class="ltx_p"><span id="A5.I1.i3.p1.1.1" class="ltx_text ltx_font_bold">Breadth:</span> test the complete SCH system across additional model–environment settings without treating different AppWorld cohorts as paired cross-model comparisons.</p>
 </div></li>
-<li id="A5.I1.i4" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span> 
+<li id="A5.I1.i4" class="ltx_item" style="list-style-type:none;"><span class="ltx_tag ltx_tag_item">•</span>
 <div id="A5.I1.i4.p1" class="ltx_para">
 <p id="A5.I1.i4.p1.1" class="ltx_p"><span id="A5.I1.i4.p1.1.1" class="ltx_text ltx_font_bold">Mechanism use:</span> audit whether revision-aware replay occurs in practice and whether the recovered evidence is genuinely non-local in the trajectory.</p>
 </div></li>
