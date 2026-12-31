@@ -1,3 +1,5 @@
+> **[SUPERSEDED BY design/34 — 2026-12-31 用户裁决]** 本文件 v7.12–v7.15 的 §3.6 SummaryContract、§4.5.1 recentImageUserTurns/旧图 marker、§4.6 hostLatestBlock 前置、动态/小窗口阈值与 §4.8 部分均被用户否决/覆盖；现行主线为 `design/34-v8-decision-aligned-architecture.md`。本文保留作反例/工程细节资料，不删。
+
 # 设计 32 — Lean v7.15 精确架构（关闭 red-team 73 的 6 条摘要契约技术 P1：恢复 COMPACTION_REQUEST、§3.4 单一公式/plan 字段、纯 marker 合法/实质谓词、taskComplete 判定、factAliasMap 全链、plan facts active/projected/install 驱逐）
 
 时间：2026-12-31 UTC（Round 14）
