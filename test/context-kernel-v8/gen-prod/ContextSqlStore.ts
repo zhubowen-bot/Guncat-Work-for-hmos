@@ -1,0 +1,457 @@
+// ContextSqlStore: production transactional SQL persistence for the v8 context kernel.
+// SQL is generic (SQLite-compatible); platform adapter supplies a SqlDriver (HarmonyOS relationalStore
+// adapter lives outside this pure module; validation uses Node's node:sqlite).
+import {
+  ContextState, ContextProfile, ContextItem, ContextCheckpoint, ContextThreadState, ContextAttachment,
+  AttachmentFileBinding, HostContextSnapshot, ItemDeliveryRecord, ContextInput, CacheInvalidation,
+  ContextEvent, OutboundAttempt, ToolBatchState, ToolCallState, ContextUsageRecord, HashProvider,
+} from './ContextTypes.ts';
+import { ContextDigest } from './ContextDigest.ts';
+
+export class SqlDriver {
+  execute(sql: string, binds: Object[] = []): void {
+    throw new Error('NOT_IMPLEMENTED');
+  }
+  query(sql: string, binds: Object[] = []): Object[] {
+    throw new Error('NOT_IMPLEMENTED');
+  }
+  begin(): void {}
+  commit(): void {}
+  rollback(): void {}
+}
+
+export class LedgerEntry {
+  txnId: string = '';
+  commandType: string = '';
+  actorEpoch: number = 0;
+  postDigest: string = '';
+  resultJson: string = '';
+}
+
+export class ContextSqlStore {
+  static readonly SCHEMA: string[] = [
+    'CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS conversation_state(id INTEGER PRIMARY KEY CHECK(id=1), active_thread_id TEXT, active_run_id TEXT, run_generation INTEGER, compactions_in_run INTEGER, pending_invalidation_reason TEXT, pending_invalidation_checkpoint_id TEXT, last_profile_hash TEXT)',
+    'CREATE TABLE IF NOT EXISTS threads(thread_id TEXT PRIMARY KEY, parent_thread_id TEXT, base_sequence INTEGER, head_sequence INTEGER, next_history_sequence INTEGER, sampled_through_sequence INTEGER, generation INTEGER, current_checkpoint_id TEXT, status TEXT, grace_remaining INTEGER, parent_checkpoint_for_fork TEXT)',
+    'CREATE TABLE IF NOT EXISTS items(item_id TEXT PRIMARY KEY, owner_thread_id TEXT, history_sequence INTEGER, kind TEXT, role TEXT, text TEXT, payload_ref TEXT, meta_json TEXT, source TEXT, install_artifact INTEGER, turn_id TEXT, input_id TEXT, parent_item_id TEXT, parent_kind TEXT, ordinal INTEGER, call_uid TEXT, channel TEXT, snapshot_seq INTEGER, content_hash TEXT, attachment_id TEXT, attachment_ids_json TEXT)',
+    'CREATE TABLE IF NOT EXISTS checkpoints(checkpoint_id TEXT PRIMARY KEY, thread_id TEXT, seq INTEGER, parent_checkpoint_id TEXT, base_head_sequence INTEGER, installed_through_sequence INTEGER, replacement_item_ids_json TEXT, summary_item_id TEXT, memory_snapshot_json TEXT, carried_sampled_through_sequence INTEGER)',
+    'CREATE TABLE IF NOT EXISTS attachments(attachment_item_id TEXT PRIMARY KEY, owner_thread_id TEXT, attachment_id TEXT, name TEXT, mime TEXT, source TEXT, kind TEXT, workspace_rel_path TEXT, sha256 TEXT, byte_length INTEGER, file_ref TEXT)',
+    'CREATE TABLE IF NOT EXISTS attachment_bindings(attachment_item_id TEXT, endpoint_key TEXT, mode TEXT, file_id TEXT, url TEXT, content_hash TEXT, immutable INTEGER, created_txn TEXT, PRIMARY KEY(attachment_item_id, endpoint_key))',
+    'CREATE TABLE IF NOT EXISTS host_snapshots(channel TEXT PRIMARY KEY, seq INTEGER, content_hash TEXT, text TEXT, item_id TEXT)',
+    'CREATE TABLE IF NOT EXISTS item_deliveries(thread_id TEXT, item_id TEXT, state TEXT, PRIMARY KEY(thread_id, item_id))',
+    'CREATE TABLE IF NOT EXISTS inputs(input_id TEXT PRIMARY KEY, client_message_id TEXT UNIQUE, kind TEXT, payload_ref TEXT, state TEXT, acceptance_order INTEGER, materialized_thread_id TEXT, materialized_item_id TEXT, history_sequence INTEGER)',
+    'CREATE TABLE IF NOT EXISTS attempts(attempt_id TEXT PRIMARY KEY, kind TEXT, state TEXT, thread_id TEXT, base_generation INTEGER, base_head_sequence INTEGER, base_checkpoint_id TEXT, covered_item_ids_json TEXT, covered_input_ids_json TEXT, request_digest TEXT, estimated_tokens INTEGER, response_hash TEXT, error_code TEXT, summary_text TEXT)',
+    'CREATE TABLE IF NOT EXISTS tool_batches(batch_id TEXT PRIMARY KEY, thread_id TEXT, state TEXT, output_item_ids_json TEXT)',
+    'CREATE TABLE IF NOT EXISTS tool_calls(call_uid TEXT PRIMARY KEY, batch_id TEXT, ordinal INTEGER, tool_name TEXT, state TEXT, result_text TEXT, item_id TEXT)',
+    'CREATE TABLE IF NOT EXISTS usage_records(seq INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id TEXT, provider TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cost_micros INTEGER)',
+    'CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT, payload_json TEXT)',
+    'CREATE TABLE IF NOT EXISTS cache_invalidations(seq INTEGER PRIMARY KEY AUTOINCREMENT, reason TEXT, old_hash TEXT, new_hash TEXT, checkpoint_id TEXT, profile_hash TEXT)',
+    'CREATE TABLE IF NOT EXISTS txn_ledger(txn_id TEXT PRIMARY KEY, command_type TEXT, actor_epoch INTEGER, post_digest TEXT, result_json TEXT)',
+  ];
+
+  static init(driver: SqlDriver): void {
+    for (let i: number = 0; i < ContextSqlStore.SCHEMA.length; i++) {
+      driver.execute(ContextSqlStore.SCHEMA[i], []);
+    }
+  }
+
+  private static setMeta(driver: SqlDriver, key: string, value: string): void {
+    driver.execute('INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)', [key, value]);
+  }
+
+  private static getMeta(driver: SqlDriver, key: string): string {
+    const rows: Object[] = driver.query('SELECT value FROM meta WHERE key=?', [key]);
+    if (rows.length === 0) {
+      return '';
+    }
+    const r: Record<string, Object> = rows[0] as Record<string, Object>;
+    return r !== undefined && r['value'] !== undefined ? r['value'].toString() : '';
+  }
+
+  private static boolInt(v: boolean): number {
+    return v ? 1 : 0;
+  }
+
+  // Persist the complete kernel state atomically together with txn_ledger entry.
+  static commitState(driver: SqlDriver, state: ContextState, txnId: string, commandType: string,
+    actorEpoch: number, hash: HashProvider, postDigest: string = '', resultJson: string = '{}'): void {
+    const digest: string = postDigest !== '' ? postDigest : ContextDigest.stateDigest(state, hash);
+    driver.begin();
+    try {
+      ContextSqlStore.saveStateRows(driver, state);
+      driver.execute('INSERT OR REPLACE INTO txn_ledger(txn_id,command_type,actor_epoch,post_digest,result_json) VALUES(?,?,?,?,?)',
+        [txnId, commandType, actorEpoch, digest, resultJson]);
+      driver.commit();
+    } catch (e) {
+      driver.rollback();
+      throw e as Error;
+    }
+  }
+
+  static saveStateRows(driver: SqlDriver, state: ContextState): void {
+    ContextSqlStore.setMeta(driver, 'schema_version', 'v8');
+    ContextSqlStore.setMeta(driver, 'profile_json', JSON.stringify(state.profile));
+    ContextSqlStore.setMeta(driver, 'nextSeq', state.nextSeq.toString());
+    ContextSqlStore.setMeta(driver, 'nextItemNum', state.nextItemNum.toString());
+    ContextSqlStore.setMeta(driver, 'nextCheckpointNum', state.nextCheckpointNum.toString());
+    ContextSqlStore.setMeta(driver, 'nextInputOrder', state.nextInputOrder.toString());
+    ContextSqlStore.setMeta(driver, 'nextInputNum', state.nextInputNum.toString());
+    ContextSqlStore.setMeta(driver, 'nextAttemptNum', state.nextAttemptNum.toString());
+    ContextSqlStore.setMeta(driver, 'nextBatchNum', state.nextBatchNum.toString());
+    ContextSqlStore.setMeta(driver, 'lastRequestBytes', state.lastRequestBytes);
+    ContextSqlStore.setMeta(driver, 'lastRequestHash', state.lastRequestHash);
+
+    driver.execute('DELETE FROM conversation_state', []);
+    driver.execute('INSERT INTO conversation_state(id,active_thread_id,active_run_id,run_generation,compactions_in_run,pending_invalidation_reason,pending_invalidation_checkpoint_id,last_profile_hash) VALUES(1,?,?,?,?,?,?,?)',
+      [state.activeThreadId, state.activeRunId, state.runGeneration, state.compactionsInRun, state.pendingInvalidationReason, state.pendingInvalidationCheckpointId, state.lastProfileHash]);
+
+    driver.execute('DELETE FROM items', []);
+    for (let i: number = 0; i < state.items.length; i++) {
+      const it: ContextItem = state.items[i];
+      driver.execute('INSERT INTO items(item_id,owner_thread_id,history_sequence,kind,role,text,payload_ref,meta_json,source,install_artifact,turn_id,input_id,parent_item_id,parent_kind,ordinal,call_uid,channel,snapshot_seq,content_hash,attachment_id,attachment_ids_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [it.itemId, it.ownerThreadId, it.historySequence, it.kind, it.role, it.text, it.payloadRef, it.metaJson, it.source, ContextSqlStore.boolInt(it.installArtifact), it.turnId, it.inputId, it.parentItemId, it.parentKind, it.ordinal, it.callUid, it.channel, it.snapshotSeq, it.contentHash, it.attachmentId, JSON.stringify(it.attachmentIds)]);
+    }
+
+    driver.execute('DELETE FROM threads', []);
+    for (let i: number = 0; i < state.threads.length; i++) {
+      const t: ContextThreadState = state.threads[i];
+      driver.execute('INSERT INTO threads(thread_id,parent_thread_id,base_sequence,head_sequence,next_history_sequence,sampled_through_sequence,generation,current_checkpoint_id,status,grace_remaining,parent_checkpoint_for_fork) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        [t.threadId, t.parentThreadId, t.baseSequence, t.headSequence, t.nextHistorySequence, t.sampledThroughSequence, t.generation, t.currentCheckpointId, t.status, t.graceRemaining, t.parentCheckpointForFork]);
+    }
+
+    driver.execute('DELETE FROM checkpoints', []);
+    for (let i: number = 0; i < state.checkpoints.length; i++) {
+      const c: ContextCheckpoint = state.checkpoints[i];
+      driver.execute('INSERT INTO checkpoints(checkpoint_id,thread_id,seq,parent_checkpoint_id,base_head_sequence,installed_through_sequence,replacement_item_ids_json,summary_item_id,memory_snapshot_json,carried_sampled_through_sequence) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        [c.checkpointId, c.threadId, c.seq, c.parentCheckpointId, c.baseHeadSequence, c.installedThroughSequence, JSON.stringify(c.replacementItemIds), c.summaryItemId, c.memorySnapshotJson, c.carriedSampledThroughSequence]);
+    }
+
+    driver.execute('DELETE FROM attachments', []);
+    for (let i: number = 0; i < state.attachments.length; i++) {
+      const a: ContextAttachment = state.attachments[i];
+      driver.execute('INSERT INTO attachments(attachment_item_id,owner_thread_id,attachment_id,name,mime,source,kind,workspace_rel_path,sha256,byte_length,file_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        [a.attachmentItemId, a.ownerThreadId, a.attachmentId, a.name, a.mime, a.source, a.kind, a.workspaceRelPath, a.sha256, a.byteLength, a.fileRef]);
+    }
+
+    driver.execute('DELETE FROM attachment_bindings', []);
+    for (let i: number = 0; i < state.bindings.length; i++) {
+      const b: AttachmentFileBinding = state.bindings[i];
+      driver.execute('INSERT INTO attachment_bindings(attachment_item_id,endpoint_key,mode,file_id,url,content_hash,immutable,created_txn) VALUES(?,?,?,?,?,?,?,?)',
+        [b.attachmentItemId, b.endpointKey, b.mode, b.fileId, b.url, b.contentHash, ContextSqlStore.boolInt(b.immutable), b.createdTxn]);
+    }
+
+    driver.execute('DELETE FROM host_snapshots', []);
+    for (let i: number = 0; i < state.hostSnapshots.length; i++) {
+      const h: HostContextSnapshot = state.hostSnapshots[i];
+      driver.execute('INSERT INTO host_snapshots(channel,seq,content_hash,text,item_id) VALUES(?,?,?,?,?)', [h.channel, h.seq, h.contentHash, h.text, h.itemId]);
+    }
+
+    driver.execute('DELETE FROM item_deliveries', []);
+    for (let i: number = 0; i < state.itemDeliveries.length; i++) {
+      const d: ItemDeliveryRecord = state.itemDeliveries[i];
+      driver.execute('INSERT INTO item_deliveries(thread_id,item_id,state) VALUES(?,?,?)', [d.threadId, d.itemId, d.state]);
+    }
+
+    driver.execute('DELETE FROM inputs', []);
+    for (let i: number = 0; i < state.inputs.length; i++) {
+      const inp: ContextInput = state.inputs[i];
+      driver.execute('INSERT INTO inputs(input_id,client_message_id,kind,payload_ref,state,acceptance_order,materialized_thread_id,materialized_item_id,history_sequence) VALUES(?,?,?,?,?,?,?,?,?)',
+        [inp.inputId, inp.clientMessageId, inp.kind, inp.payloadRef, inp.state, inp.acceptanceOrder, inp.materializedThreadId, inp.materializedItemId, inp.historySequence]);
+    }
+
+    driver.execute('DELETE FROM attempts', []);
+    for (let i: number = 0; i < state.attempts.length; i++) {
+      const a: OutboundAttempt = state.attempts[i];
+      driver.execute('INSERT INTO attempts(attempt_id,kind,state,thread_id,base_generation,base_head_sequence,base_checkpoint_id,covered_item_ids_json,covered_input_ids_json,request_digest,estimated_tokens,response_hash,error_code,summary_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [a.attemptId, a.kind, a.state, a.threadId, a.baseGeneration, a.baseHeadSequence, a.baseCheckpointId, JSON.stringify(a.coveredItemIds), JSON.stringify(a.coveredInputIds), a.requestDigest, a.estimatedTokens, a.responseHash, a.errorCode, a.summaryText]);
+    }
+
+    driver.execute('DELETE FROM tool_batches', []);
+    driver.execute('DELETE FROM tool_calls', []);
+    for (let i: number = 0; i < state.toolBatches.length; i++) {
+      const b: ToolBatchState = state.toolBatches[i];
+      driver.execute('INSERT INTO tool_batches(batch_id,thread_id,state,output_item_ids_json) VALUES(?,?,?,?)', [b.batchId, b.threadId, b.state, JSON.stringify(b.outputItemIds)]);
+      for (let k: number = 0; k < b.calls.length; k++) {
+        const c: ToolCallState = b.calls[k];
+        driver.execute('INSERT INTO tool_calls(call_uid,batch_id,ordinal,tool_name,state,result_text,item_id) VALUES(?,?,?,?,?,?,?)', [c.callUid, b.batchId, c.ordinal, c.toolName, c.state, c.resultText, c.itemId]);
+      }
+    }
+
+    driver.execute('DELETE FROM usage_records', []);
+    for (let i: number = 0; i < state.usageRecords.length; i++) {
+      const u: ContextUsageRecord = state.usageRecords[i];
+      driver.execute('INSERT INTO usage_records(attempt_id,provider,model,prompt_tokens,completion_tokens,cost_micros) VALUES(?,?,?,?,?,?)', [u.attemptId, u.provider, u.model, u.promptTokens, u.completionTokens, u.costMicros]);
+    }
+
+    driver.execute('DELETE FROM events', []);
+    for (let i: number = 0; i < state.events.length; i++) {
+      const e: ContextEvent = state.events[i];
+      driver.execute('INSERT INTO events(event_type,payload_json) VALUES(?,?)', [e.eventType, e.payloadJson]);
+    }
+
+    driver.execute('DELETE FROM cache_invalidations', []);
+    for (let i: number = 0; i < state.invalidations.length; i++) {
+      const c: CacheInvalidation = state.invalidations[i];
+      driver.execute('INSERT INTO cache_invalidations(reason,old_hash,new_hash,checkpoint_id,profile_hash) VALUES(?,?,?,?,?)', [c.reason, c.oldHash, c.newHash, c.checkpointId, c.profileHash]);
+    }
+  }
+
+  static loadState(driver: SqlDriver): ContextState {
+    const state: ContextState = new ContextState();
+    const profileJson: string = ContextSqlStore.getMeta(driver, 'profile_json');
+    if (profileJson !== '') {
+      state.profile = JSON.parse(profileJson) as ContextProfile;
+    }
+    const parseNum = (key: string, fallback: number): number => {
+      const v: string = ContextSqlStore.getMeta(driver, key);
+      return v !== '' ? parseInt(v, 10) : fallback;
+    };
+    state.nextSeq = parseNum('nextSeq', 1);
+    state.nextItemNum = parseNum('nextItemNum', 1);
+    state.nextCheckpointNum = parseNum('nextCheckpointNum', 1);
+    state.nextInputOrder = parseNum('nextInputOrder', 1);
+    state.nextInputNum = parseNum('nextInputNum', 1);
+    state.nextAttemptNum = parseNum('nextAttemptNum', 1);
+    state.nextBatchNum = parseNum('nextBatchNum', 1);
+    state.lastRequestBytes = ContextSqlStore.getMeta(driver, 'lastRequestBytes');
+    state.lastRequestHash = ContextSqlStore.getMeta(driver, 'lastRequestHash');
+
+    let rows: Object[] = driver.query('SELECT * FROM conversation_state WHERE id=1', []);
+    if (rows.length > 0) {
+      state.activeThreadId = ContextSqlStore.str(rows[0], 'active_thread_id');
+      state.activeRunId = ContextSqlStore.str(rows[0], 'active_run_id');
+      state.runGeneration = ContextSqlStore.num(rows[0], 'run_generation');
+      state.compactionsInRun = ContextSqlStore.num(rows[0], 'compactions_in_run');
+      state.pendingInvalidationReason = ContextSqlStore.str(rows[0], 'pending_invalidation_reason');
+      state.pendingInvalidationCheckpointId = ContextSqlStore.str(rows[0], 'pending_invalidation_checkpoint_id');
+      state.lastProfileHash = ContextSqlStore.str(rows[0], 'last_profile_hash');
+    }
+
+    rows = driver.query('SELECT * FROM items', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const it: ContextItem = new ContextItem();
+      it.itemId = ContextSqlStore.str(rows[i], 'item_id');
+      it.ownerThreadId = ContextSqlStore.str(rows[i], 'owner_thread_id');
+      it.historySequence = ContextSqlStore.num(rows[i], 'history_sequence');
+      it.kind = ContextSqlStore.str(rows[i], 'kind');
+      it.role = ContextSqlStore.str(rows[i], 'role');
+      it.text = ContextSqlStore.str(rows[i], 'text');
+      it.payloadRef = ContextSqlStore.str(rows[i], 'payload_ref');
+      it.metaJson = ContextSqlStore.str(rows[i], 'meta_json');
+      it.source = ContextSqlStore.str(rows[i], 'source');
+      it.installArtifact = ContextSqlStore.num(rows[i], 'install_artifact') === 1;
+      it.turnId = ContextSqlStore.str(rows[i], 'turn_id');
+      it.inputId = ContextSqlStore.str(rows[i], 'input_id');
+      it.parentItemId = ContextSqlStore.str(rows[i], 'parent_item_id');
+      it.parentKind = ContextSqlStore.str(rows[i], 'parent_kind');
+      it.ordinal = ContextSqlStore.num(rows[i], 'ordinal');
+      it.callUid = ContextSqlStore.str(rows[i], 'call_uid');
+      it.channel = ContextSqlStore.str(rows[i], 'channel');
+      it.snapshotSeq = ContextSqlStore.num(rows[i], 'snapshot_seq');
+      it.contentHash = ContextSqlStore.str(rows[i], 'content_hash');
+      it.attachmentId = ContextSqlStore.str(rows[i], 'attachment_id');
+      it.attachmentIds = JSON.parse(ContextSqlStore.str(rows[i], 'attachment_ids_json') || '[]') as string[];
+      state.items.push(it);
+    }
+
+    rows = driver.query('SELECT * FROM threads', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const t: ContextThreadState = new ContextThreadState();
+      t.threadId = ContextSqlStore.str(rows[i], 'thread_id');
+      t.parentThreadId = ContextSqlStore.str(rows[i], 'parent_thread_id');
+      t.baseSequence = ContextSqlStore.num(rows[i], 'base_sequence');
+      t.headSequence = ContextSqlStore.num(rows[i], 'head_sequence');
+      t.nextHistorySequence = ContextSqlStore.num(rows[i], 'next_history_sequence');
+      t.sampledThroughSequence = ContextSqlStore.num(rows[i], 'sampled_through_sequence');
+      t.generation = ContextSqlStore.num(rows[i], 'generation');
+      t.currentCheckpointId = ContextSqlStore.str(rows[i], 'current_checkpoint_id');
+      t.status = ContextSqlStore.str(rows[i], 'status');
+      t.graceRemaining = ContextSqlStore.num(rows[i], 'grace_remaining');
+      t.parentCheckpointForFork = ContextSqlStore.str(rows[i], 'parent_checkpoint_for_fork');
+      state.threads.push(t);
+    }
+
+    rows = driver.query('SELECT * FROM checkpoints', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const c: ContextCheckpoint = new ContextCheckpoint();
+      c.checkpointId = ContextSqlStore.str(rows[i], 'checkpoint_id');
+      c.threadId = ContextSqlStore.str(rows[i], 'thread_id');
+      c.seq = ContextSqlStore.num(rows[i], 'seq');
+      c.parentCheckpointId = ContextSqlStore.str(rows[i], 'parent_checkpoint_id');
+      c.baseHeadSequence = ContextSqlStore.num(rows[i], 'base_head_sequence');
+      c.installedThroughSequence = ContextSqlStore.num(rows[i], 'installed_through_sequence');
+      c.replacementItemIds = JSON.parse(ContextSqlStore.str(rows[i], 'replacement_item_ids_json') || '[]') as string[];
+      c.summaryItemId = ContextSqlStore.str(rows[i], 'summary_item_id');
+      c.memorySnapshotJson = ContextSqlStore.str(rows[i], 'memory_snapshot_json');
+      c.carriedSampledThroughSequence = ContextSqlStore.num(rows[i], 'carried_sampled_through_sequence');
+      state.checkpoints.push(c);
+    }
+
+    rows = driver.query('SELECT * FROM attachments', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const a: ContextAttachment = new ContextAttachment();
+      a.attachmentItemId = ContextSqlStore.str(rows[i], 'attachment_item_id');
+      a.ownerThreadId = ContextSqlStore.str(rows[i], 'owner_thread_id');
+      a.attachmentId = ContextSqlStore.str(rows[i], 'attachment_id');
+      a.name = ContextSqlStore.str(rows[i], 'name');
+      a.mime = ContextSqlStore.str(rows[i], 'mime');
+      a.source = ContextSqlStore.str(rows[i], 'source');
+      a.kind = ContextSqlStore.str(rows[i], 'kind');
+      a.workspaceRelPath = ContextSqlStore.str(rows[i], 'workspace_rel_path');
+      a.sha256 = ContextSqlStore.str(rows[i], 'sha256');
+      a.byteLength = ContextSqlStore.num(rows[i], 'byte_length');
+      a.fileRef = ContextSqlStore.str(rows[i], 'file_ref');
+      state.attachments.push(a);
+    }
+
+    rows = driver.query('SELECT * FROM attachment_bindings', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const b: AttachmentFileBinding = new AttachmentFileBinding();
+      b.attachmentItemId = ContextSqlStore.str(rows[i], 'attachment_item_id');
+      b.endpointKey = ContextSqlStore.str(rows[i], 'endpoint_key');
+      b.mode = ContextSqlStore.str(rows[i], 'mode');
+      b.fileId = ContextSqlStore.str(rows[i], 'file_id');
+      b.url = ContextSqlStore.str(rows[i], 'url');
+      b.contentHash = ContextSqlStore.str(rows[i], 'content_hash');
+      b.immutable = ContextSqlStore.num(rows[i], 'immutable') === 1;
+      b.createdTxn = ContextSqlStore.str(rows[i], 'created_txn');
+      state.bindings.push(b);
+    }
+
+    rows = driver.query('SELECT * FROM host_snapshots', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const h: HostContextSnapshot = new HostContextSnapshot();
+      h.channel = ContextSqlStore.str(rows[i], 'channel');
+      h.seq = ContextSqlStore.num(rows[i], 'seq');
+      h.contentHash = ContextSqlStore.str(rows[i], 'content_hash');
+      h.text = ContextSqlStore.str(rows[i], 'text');
+      h.itemId = ContextSqlStore.str(rows[i], 'item_id');
+      state.hostSnapshots.push(h);
+    }
+
+    rows = driver.query('SELECT * FROM item_deliveries', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const d: ItemDeliveryRecord = new ItemDeliveryRecord();
+      d.threadId = ContextSqlStore.str(rows[i], 'thread_id');
+      d.itemId = ContextSqlStore.str(rows[i], 'item_id');
+      d.state = ContextSqlStore.str(rows[i], 'state');
+      state.itemDeliveries.push(d);
+    }
+
+    rows = driver.query('SELECT * FROM inputs', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const inp: ContextInput = new ContextInput();
+      inp.inputId = ContextSqlStore.str(rows[i], 'input_id');
+      inp.clientMessageId = ContextSqlStore.str(rows[i], 'client_message_id');
+      inp.kind = ContextSqlStore.str(rows[i], 'kind');
+      inp.payloadRef = ContextSqlStore.str(rows[i], 'payload_ref');
+      inp.state = ContextSqlStore.str(rows[i], 'state');
+      inp.acceptanceOrder = ContextSqlStore.num(rows[i], 'acceptance_order');
+      inp.materializedThreadId = ContextSqlStore.str(rows[i], 'materialized_thread_id');
+      inp.materializedItemId = ContextSqlStore.str(rows[i], 'materialized_item_id');
+      inp.historySequence = ContextSqlStore.num(rows[i], 'history_sequence');
+      state.inputs.push(inp);
+    }
+
+    rows = driver.query('SELECT * FROM attempts', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const a: OutboundAttempt = new OutboundAttempt();
+      a.attemptId = ContextSqlStore.str(rows[i], 'attempt_id');
+      a.kind = ContextSqlStore.str(rows[i], 'kind');
+      a.state = ContextSqlStore.str(rows[i], 'state');
+      a.threadId = ContextSqlStore.str(rows[i], 'thread_id');
+      a.baseGeneration = ContextSqlStore.num(rows[i], 'base_generation');
+      a.baseHeadSequence = ContextSqlStore.num(rows[i], 'base_head_sequence');
+      a.baseCheckpointId = ContextSqlStore.str(rows[i], 'base_checkpoint_id');
+      a.coveredItemIds = JSON.parse(ContextSqlStore.str(rows[i], 'covered_item_ids_json') || '[]') as string[];
+      a.coveredInputIds = JSON.parse(ContextSqlStore.str(rows[i], 'covered_input_ids_json') || '[]') as string[];
+      a.requestDigest = ContextSqlStore.str(rows[i], 'request_digest');
+      a.estimatedTokens = ContextSqlStore.num(rows[i], 'estimated_tokens');
+      a.responseHash = ContextSqlStore.str(rows[i], 'response_hash');
+      a.errorCode = ContextSqlStore.str(rows[i], 'error_code');
+      a.summaryText = ContextSqlStore.str(rows[i], 'summary_text');
+      state.attempts.push(a);
+    }
+
+    rows = driver.query('SELECT * FROM tool_batches', []);
+    const batchRows: Object[] = rows;
+    for (let i: number = 0; i < batchRows.length; i++) {
+      const b: ToolBatchState = new ToolBatchState();
+      b.batchId = ContextSqlStore.str(batchRows[i], 'batch_id');
+      b.threadId = ContextSqlStore.str(batchRows[i], 'thread_id');
+      b.state = ContextSqlStore.str(batchRows[i], 'state');
+      b.outputItemIds = JSON.parse(ContextSqlStore.str(batchRows[i], 'output_item_ids_json') || '[]') as string[];
+      const crows: Object[] = driver.query('SELECT * FROM tool_calls WHERE batch_id=?', [b.batchId]);
+      for (let k: number = 0; k < crows.length; k++) {
+        const c: ToolCallState = new ToolCallState();
+        c.callUid = ContextSqlStore.str(crows[k], 'call_uid');
+        c.batchId = b.batchId;
+        c.ordinal = ContextSqlStore.num(crows[k], 'ordinal');
+        c.toolName = ContextSqlStore.str(crows[k], 'tool_name');
+        c.state = ContextSqlStore.str(crows[k], 'state');
+        c.resultText = ContextSqlStore.str(crows[k], 'result_text');
+        c.itemId = ContextSqlStore.str(crows[k], 'item_id');
+        b.calls.push(c);
+      }
+      state.toolBatches.push(b);
+    }
+
+    rows = driver.query('SELECT * FROM usage_records', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const u: ContextUsageRecord = new ContextUsageRecord();
+      u.attemptId = ContextSqlStore.str(rows[i], 'attempt_id');
+      u.provider = ContextSqlStore.str(rows[i], 'provider');
+      u.model = ContextSqlStore.str(rows[i], 'model');
+      u.promptTokens = ContextSqlStore.num(rows[i], 'prompt_tokens');
+      u.completionTokens = ContextSqlStore.num(rows[i], 'completion_tokens');
+      u.costMicros = ContextSqlStore.num(rows[i], 'cost_micros');
+      state.usageRecords.push(u);
+    }
+
+    rows = driver.query('SELECT * FROM events', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const e: ContextEvent = new ContextEvent();
+      e.eventType = ContextSqlStore.str(rows[i], 'event_type');
+      e.payloadJson = ContextSqlStore.str(rows[i], 'payload_json');
+      state.events.push(e);
+    }
+
+    rows = driver.query('SELECT * FROM cache_invalidations', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      const c: CacheInvalidation = new CacheInvalidation();
+      c.reason = ContextSqlStore.str(rows[i], 'reason');
+      c.oldHash = ContextSqlStore.str(rows[i], 'old_hash');
+      c.newHash = ContextSqlStore.str(rows[i], 'new_hash');
+      c.checkpointId = ContextSqlStore.str(rows[i], 'checkpoint_id');
+      c.profileHash = ContextSqlStore.str(rows[i], 'profile_hash');
+      state.invalidations.push(c);
+    }
+    return state;
+  }
+
+  static lookupLedger(driver: SqlDriver, txnId: string): LedgerEntry | null {
+    const rows: Object[] = driver.query('SELECT * FROM txn_ledger WHERE txn_id=?', [txnId]);
+    if (rows.length === 0) {
+      return null;
+    }
+    const e: LedgerEntry = new LedgerEntry();
+    e.txnId = ContextSqlStore.str(rows[0], 'txn_id');
+    e.commandType = ContextSqlStore.str(rows[0], 'command_type');
+    e.actorEpoch = ContextSqlStore.num(rows[0], 'actor_epoch');
+    e.postDigest = ContextSqlStore.str(rows[0], 'post_digest');
+    e.resultJson = ContextSqlStore.str(rows[0], 'result_json');
+    return e;
+  }
+
+  private static str(row: Object, col: string): string {
+    const rec: Record<string, Object> = row as Record<string, Object>;
+    const v: Object | undefined = rec[col];
+    return v === undefined || v === null ? '' : v.toString();
+  }
+
+  private static num(row: Object, col: string): number {
+    const rec: Record<string, Object> = row as Record<string, Object>;
+    const v: Object | undefined = rec[col];
+    return v === undefined || v === null ? 0 : Number(v);
+  }
+}
