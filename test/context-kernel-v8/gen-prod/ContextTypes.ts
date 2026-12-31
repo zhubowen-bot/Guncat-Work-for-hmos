@@ -74,6 +74,7 @@ export class ContextItem {
   reasoningItems: string = '';
   isError: boolean = false;
   parsedText: string = '';
+  legacyRef: string = '';
 }
 
 export class ContextCheckpoint {

@@ -33,7 +33,7 @@ export class ContextSqlStore {
     'CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)',
     'CREATE TABLE IF NOT EXISTS conversation_state(id INTEGER PRIMARY KEY CHECK(id=1), active_thread_id TEXT, active_run_id TEXT, run_generation INTEGER, compactions_in_run INTEGER, pending_invalidation_reason TEXT, pending_invalidation_checkpoint_id TEXT, last_profile_hash TEXT)',
     'CREATE TABLE IF NOT EXISTS threads(thread_id TEXT PRIMARY KEY, parent_thread_id TEXT, base_sequence INTEGER, head_sequence INTEGER, next_history_sequence INTEGER, sampled_through_sequence INTEGER, generation INTEGER, current_checkpoint_id TEXT, status TEXT, grace_remaining INTEGER, parent_checkpoint_for_fork TEXT)',
-    'CREATE TABLE IF NOT EXISTS items(item_id TEXT PRIMARY KEY, owner_thread_id TEXT, history_sequence INTEGER, kind TEXT, role TEXT, text TEXT, payload_ref TEXT, meta_json TEXT, source TEXT, install_artifact INTEGER, turn_id TEXT, input_id TEXT, parent_item_id TEXT, parent_kind TEXT, ordinal INTEGER, call_uid TEXT, channel TEXT, snapshot_seq INTEGER, content_hash TEXT, attachment_id TEXT, attachment_ids_json TEXT, reasoning TEXT, thinking_signature TEXT, redacted_thinking TEXT, reasoning_items TEXT, is_error INTEGER, parsed_text TEXT)',
+    'CREATE TABLE IF NOT EXISTS items(item_id TEXT PRIMARY KEY, owner_thread_id TEXT, history_sequence INTEGER, kind TEXT, role TEXT, text TEXT, payload_ref TEXT, meta_json TEXT, source TEXT, install_artifact INTEGER, turn_id TEXT, input_id TEXT, parent_item_id TEXT, parent_kind TEXT, ordinal INTEGER, call_uid TEXT, channel TEXT, snapshot_seq INTEGER, content_hash TEXT, attachment_id TEXT, attachment_ids_json TEXT, reasoning TEXT, thinking_signature TEXT, redacted_thinking TEXT, reasoning_items TEXT, is_error INTEGER, parsed_text TEXT, legacy_ref TEXT)',
     'CREATE TABLE IF NOT EXISTS checkpoints(checkpoint_id TEXT PRIMARY KEY, thread_id TEXT, seq INTEGER, parent_checkpoint_id TEXT, base_head_sequence INTEGER, installed_through_sequence INTEGER, replacement_item_ids_json TEXT, summary_item_id TEXT, memory_snapshot_json TEXT, carried_sampled_through_sequence INTEGER)',
     'CREATE TABLE IF NOT EXISTS attachments(attachment_item_id TEXT PRIMARY KEY, owner_thread_id TEXT, attachment_id TEXT, name TEXT, mime TEXT, source TEXT, kind TEXT, workspace_rel_path TEXT, sha256 TEXT, byte_length INTEGER, file_ref TEXT)',
     'CREATE TABLE IF NOT EXISTS attachment_bindings(attachment_item_id TEXT, endpoint_key TEXT, mode TEXT, file_id TEXT, url TEXT, content_hash TEXT, immutable INTEGER, created_txn TEXT, PRIMARY KEY(attachment_item_id, endpoint_key))',
@@ -108,8 +108,8 @@ export class ContextSqlStore {
     driver.execute('DELETE FROM items', []);
     for (let i: number = 0; i < state.items.length; i++) {
       const it: ContextItem = state.items[i];
-      driver.execute('INSERT INTO items(item_id,owner_thread_id,history_sequence,kind,role,text,payload_ref,meta_json,source,install_artifact,turn_id,input_id,parent_item_id,parent_kind,ordinal,call_uid,channel,snapshot_seq,content_hash,attachment_id,attachment_ids_json,reasoning,thinking_signature,redacted_thinking,reasoning_items,is_error,parsed_text) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [it.itemId, it.ownerThreadId, it.historySequence, it.kind, it.role, it.text, it.payloadRef, it.metaJson, it.source, ContextSqlStore.boolInt(it.installArtifact), it.turnId, it.inputId, it.parentItemId, it.parentKind, it.ordinal, it.callUid, it.channel, it.snapshotSeq, it.contentHash, it.attachmentId, JSON.stringify(it.attachmentIds), it.reasoning, it.thinkingSignature, it.redactedThinking, it.reasoningItems, ContextSqlStore.boolInt(it.isError), it.parsedText]);
+      driver.execute('INSERT INTO items(item_id,owner_thread_id,history_sequence,kind,role,text,payload_ref,meta_json,source,install_artifact,turn_id,input_id,parent_item_id,parent_kind,ordinal,call_uid,channel,snapshot_seq,content_hash,attachment_id,attachment_ids_json,reasoning,thinking_signature,redacted_thinking,reasoning_items,is_error,parsed_text,legacy_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [it.itemId, it.ownerThreadId, it.historySequence, it.kind, it.role, it.text, it.payloadRef, it.metaJson, it.source, ContextSqlStore.boolInt(it.installArtifact), it.turnId, it.inputId, it.parentItemId, it.parentKind, it.ordinal, it.callUid, it.channel, it.snapshotSeq, it.contentHash, it.attachmentId, JSON.stringify(it.attachmentIds), it.reasoning, it.thinkingSignature, it.redactedThinking, it.reasoningItems, ContextSqlStore.boolInt(it.isError), it.parsedText, it.legacyRef]);
     }
 
     driver.execute('DELETE FROM threads', []);
@@ -257,6 +257,7 @@ export class ContextSqlStore {
       it.reasoningItems = ContextSqlStore.str(rows[i], 'reasoning_items');
       it.isError = ContextSqlStore.num(rows[i], 'is_error') === 1;
       it.parsedText = ContextSqlStore.str(rows[i], 'parsed_text');
+      it.legacyRef = ContextSqlStore.str(rows[i], 'legacy_ref');
       state.items.push(it);
     }
 

@@ -16,7 +16,7 @@ export class ContextDigest {
         parentItemId: it.parentItemId, callUid: it.callUid, channel: it.channel, attachmentId: it.attachmentId,
         inputId: it.inputId, reasoning: it.reasoning, thinkingSignature: it.thinkingSignature,
         redactedThinking: it.redactedThinking, reasoningItems: it.reasoningItems, isError: it.isError,
-        parsedText: it.parsedText,
+        parsedText: it.parsedText, legacyRef: it.legacyRef,
       });
     }
     const threads: Object[] = [];

@@ -283,3 +283,43 @@ test('production session service: full turn/tool/compaction flow through actor+S
   const f4 = ContextProjection.buildRequestFrame(a4.state, hash);
   assert.equal(f4.bytes, frame4);
 });
+
+import { ContextLegacyIngest, LegacyMessageView } from './gen-prod/ContextLegacyIngest.ts';
+import { ContextLoopProjection } from './gen-prod/ContextLoopProjection.ts';
+
+test('production SQL store: legacy-ingested reasoning/tool-call ids/interrupted flags/bindings/legacyRef survive commit+reopen and re-ingest stays idempotent', () => {
+  const driver = new NodeSqliteDriver();
+  const state = ContextStateOps.newState(profile(), hash);
+  const u = new LegacyMessageView(); u.id = 'L1'; u.role = 'user'; u.content = 'old ask';
+  u.attachments = [{ name: 'x.png', parsedText: '', type: 'image', dataUrl: '', fileId: 'file-legacy-9', fileUploadTried: true }];
+  const a = new LegacyMessageView(); a.id = 'L2'; a.role = 'assistant'; a.content = 'answer';
+  a.reasoning = 'legacy chain of thought'; a.thinkingSignature = 'lsig'; a.redactedThinking = 'lred'; a.reasoningItems = '[{"type":"r"}]';
+  a.toolCalls = [{ id: 'call_legacy_7', name: 'read_file', argsJson: '{}', result: '', isError: false }];
+  const msgs = [u, a];
+  ContextLegacyIngest.ingestConversation(state, msgs, hash, null);
+  const d1 = ContextDigest.stateDigest(state, hash);
+  const proj1 = ContextLoopProjection.project(state, hash);
+  ContextSqlStore.init(driver);
+  ContextSqlStore.commitState(driver, state, 'txn-legacy-1', 'legacy_import', 1, hash, d1, '{"ok":true}');
+
+  const loaded = ContextSqlStore.loadState(driver);
+  assert.equal(ContextDigest.stateDigest(loaded, hash), d1);
+  const proj2 = ContextLoopProjection.project(loaded, hash);
+  assert.equal(JSON.stringify(proj2), JSON.stringify(proj1));
+  assert.equal(proj2.messages[1].reasoning, 'legacy chain of thought');
+  assert.equal(proj2.messages[1].thinkingSignature, 'lsig');
+  assert.equal(proj2.messages[1].redactedThinking, 'lred');
+  assert.equal(proj2.messages[1].reasoningItems, '[{"type":"r"}]');
+  assert.equal(proj2.messages[1].toolCalls[0].callUid, 'call_legacy_7');
+  assert.equal(proj2.messages[1].toolCalls[0].outputText, '(执行被中断, 无结果)');
+  assert.equal(proj2.messages[1].toolCalls[0].isError, true);
+  assert.equal(proj2.messages[0].attachments[0].mode, 'file_id');
+  assert.equal(proj2.messages[0].attachments[0].fileId, 'file-legacy-9');
+  assert.equal(loaded.bindings[0].immutable, true);
+  assert.equal(loaded.items[0].legacyRef, 'legacy:L1');
+
+  const again = ContextLegacyIngest.ingestConversation(loaded, msgs, hash, null);
+  assert.equal(again.ingestedMessages, 0);
+  assert.equal(again.skippedMessages, 2);
+  assert.equal(ContextDigest.stateDigest(loaded, hash), d1);
+});

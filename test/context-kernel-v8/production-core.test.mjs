@@ -327,3 +327,19 @@ test('production loop projection: reasoning preserved, tool calls grouped with o
   assert.match(frame.bytes, /"thinkingSignature":"tsig-1"/);
   assert.match(frame.bytes, /"isError":true/);
 });
+
+import { ContextSha256, Sha256HashProvider } from './gen-prod/ContextSha256.ts';
+
+test('production SHA-256 provider matches node:crypto across empty/ascii/CJK/emoji/block boundaries/large input', () => {
+  const provider = new Sha256HashProvider();
+  const samples = [
+    '', 'a', 'abc', '中文测试', 'emoji 😀🚀 mixed 123', 'x'.repeat(55), 'x'.repeat(56), 'x'.repeat(64),
+    'y'.repeat(119), 'y'.repeat(120), '上下文工程'.repeat(5000),
+  ];
+  for (const s of samples) {
+    const expected = createHash('sha256').update(s, 'utf8').digest('hex');
+    assert.equal(provider.sha256Hex(s), expected);
+    assert.equal(ContextSha256.hexOfUtf8(s), expected);
+  }
+  assert.equal(ContextSha256.hexOfUtf8('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});

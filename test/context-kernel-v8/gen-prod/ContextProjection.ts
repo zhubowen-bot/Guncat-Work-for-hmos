@@ -229,6 +229,12 @@ export class ContextProjection {
     for (let i: number = 0; i < items.length; i++) {
       const it: ContextItem = items[i];
       if (it.kind === 'attachment') {
+        const attRec: ContextAttachment | null = ContextProjection.findAttachment(state, it.itemId);
+        if (attRec === null || attRec.kind !== 'image') {
+          // Non-image attachments keep their parsed text inside the user message content;
+          // they do not project as media parts.
+          continue;
+        }
         if (attachmentsByParent[it.parentItemId] === undefined) {
           attachmentsByParent[it.parentItemId] = [];
         }

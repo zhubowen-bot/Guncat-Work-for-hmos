@@ -84,12 +84,13 @@ export class ContextStateOps {
     return ContextStateOps.pushItem(state, it);
   }
 
-  static appendToolCall(state: ContextState, batchId: string, ordinal: number, toolName: string, argsJson: string): ContextItem {
+  static appendToolCall(state: ContextState, batchId: string, ordinal: number, toolName: string, argsJson: string,
+    callUidOverride: string = ''): ContextItem {
     const it: ContextItem = new ContextItem();
     it.kind = 'function_call';
     it.role = toolName;
     it.text = argsJson;
-    it.callUid = batchId + ':' + ordinal.toString();
+    it.callUid = callUidOverride !== '' ? callUidOverride : batchId + ':' + ordinal.toString();
     it.turnId = batchId;
     it.source = 'assistant';
     return ContextStateOps.pushItem(state, it);

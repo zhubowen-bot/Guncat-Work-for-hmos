@@ -82,6 +82,10 @@ export class ContextLoopProjection {
       return out;
     }
     for (let i: number = 0; i < list.length; i++) {
+      const rec: ContextAttachment | null = ContextProjection.findAttachment(state, list[i].itemId);
+      if (rec === null || rec.kind !== 'image') {
+        continue;
+      }
       out.push(ContextLoopProjection.projectAttachment(state, list[i], endpointKey));
     }
     return out;
