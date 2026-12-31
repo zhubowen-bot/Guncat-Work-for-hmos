@@ -32,6 +32,7 @@ export struct WorkTurnView {
   // 本轮是否会产出思考内容: 交互模式选「关闭」思考时为 false,
   // 用于避免流式期间挂一条永远不填内容的"思考中"条
   @Prop thinkingExpected: boolean = true;
+  @Prop pinnedAskKeys: string[] = [];
   // 渲染段: 'full'(工作模式, 思考条 + 正文 + 工具行) / 'grouped'(交互模式本回合最后一轮:
   // 聚合活动折叠栏 + 正文) / 'content'(交互模式本回合的历史轮: 只出正文, 不出活动)
   @Prop section: string = 'full';
@@ -1059,7 +1060,7 @@ export struct WorkTurnView {
               if (call.name === 'ask_user_question' && !call.isError && call.result.trim() !== '') {
                 Row() {
                   Blank()
-                  Button('钉住/取消钉住回答')
+                  Button(this.pinnedAskKeys.indexOf(this.message.id + '#ask#' + call.id) >= 0 ? '已钉住（点击取消）' : '钉住回答')
                     .height(24)
                     .fontSize(11)
                     .fontColor($r('app.color.brand'))

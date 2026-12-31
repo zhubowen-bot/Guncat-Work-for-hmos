@@ -2865,6 +2865,27 @@ export class ChatViewModel {
     }
   }
 
+  // Active ask_user_question pin keys (messageId#ask#callId) for UI button state.
+  pinnedAskAnswerKeys(): string[] {
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      return [];
+    }
+    const host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      return [];
+    }
+    const st = host.getState();
+    const out: string[] = [];
+    for (let i: number = 0; i < st.pins.length; i++) {
+      const pin = st.pins[i];
+      if (pin.active && pin.sourceKind === 'ask_user_question') {
+        out.push(pin.sourceMessageId);
+      }
+    }
+    return out;
+  }
+
   // Toggle explicit pin of an ask_user_question answer (tool result text) for this message/call.
   togglePinAskAnswer(messageId: string, callId: string): string {
     const conv: Conversation | null = this.currentConversation;
