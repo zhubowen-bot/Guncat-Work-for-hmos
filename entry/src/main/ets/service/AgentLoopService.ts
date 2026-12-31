@@ -46,10 +46,6 @@ import { InteractiveTiers } from '../common/InteractiveTiers';
 import { GuncatUiLang, GuncatUiFences, UiNode } from '../common/GuncatUiLang';
 import { GuncatUiLibrary } from '../common/GuncatUiLibrary';
 import { GuncatUiParts } from '../common/GuncatUiParts';
-import {
-  CompactionSummaryContract,
-  CompactionSummaryResult
-} from '../common/ContextCompression';
 export { LoopError };
 
 // 带分类的循环层错误已迁移到 common/LoopError(纯逻辑, 可单测);
@@ -871,42 +867,6 @@ export class AgentLoopService {
     return copy;
   }
 
-  private static cloneLoopMessageForSummary(source: LoopMessage): LoopMessage {
-    let copy: LoopMessage = new LoopMessage();
-    copy.role = source.role;
-    copy.content = source.content;
-    let calls: ToolCallRecord[] = [];
-    for (let i: number = 0; i < source.toolCalls.length; i++) {
-      calls.push(AgentLoopService.cloneToolCallForSummary(source.toolCalls[i]));
-    }
-    copy.toolCalls = calls;
-    copy.imageDataUrl = source.imageDataUrl;
-    copy.imageFileId = source.imageFileId;
-    copy.imageUrl = source.imageUrl;
-    // ArrayBuffer 只读共享；重试时 prepareLoopImages 只会把副本上的引用置空，不改原缓冲区。
-    copy.imageBytes = source.imageBytes;
-    copy.imageMime = source.imageMime;
-    copy.imageName = source.imageName;
-    copy.imageUploadTried = source.imageUploadTried;
-    copy.imageOrigin = source.imageOrigin === null ? null :
-      AgentLoopService.cloneAttachmentForSummary(source.imageOrigin);
-    copy.reasoning = source.reasoning;
-    copy.thinkingSignature = source.thinkingSignature;
-    copy.redactedThinking = source.redactedThinking;
-    copy.reasoningItems = source.reasoningItems;
-    copy.reasoningFromHistory = source.reasoningFromHistory;
-    copy.sourceMessageId = source.sourceMessageId;
-    return copy;
-  }
-
-  private static cloneLoopMessagesForSummary(messages: LoopMessage[]): LoopMessage[] {
-    let copies: LoopMessage[] = [];
-    for (let i: number = 0; i < messages.length; i++) {
-      copies.push(AgentLoopService.cloneLoopMessageForSummary(messages[i]));
-    }
-    return copies;
-  }
-
   // 带自动重试的请求执行(对齐 DeepSeek Harness 的 llm-retry):
   // 429/5xx/408/409/425/网络传输/流截断/空响应按指数退避自动重试; 鉴权/协议/参数错误直接上抛。
   // maxRetries 为重试次数上限(不含首次), 退避 500ms 起步、封顶 8s, 附 ±20% 抖动;
@@ -1124,106 +1084,6 @@ export class AgentLoopService {
       return detail;
     } catch (e) {
       return '';
-    }
-  }
-
-  // 上下文压缩: 让模型把早期执行历史汇总为状态摘要。
-  // 关键设计(对齐 DeepSeek Harness 的 buildSummarizationInput): 摘要请求复用真实请求的
-  // 完整前缀(静态系统提示词 + 相同工具定义 + 相同历史消息), 仅在末尾追加压缩指令——
-  // 对模型侧 KV 缓存而言这是上一个请求的延续而非冷启动, 前缀部分按缓存命中计价。
-  // toolOverrides 必须由调用方传**该模式实际下发的工具面**(交互模式传入裁剪后的定义),
-  // 否则工具定义与上一请求不一致, 这段前缀的缓存全部作废。
-  static async summarizeHistory(config: ApiConfig, messages: LoopMessage[],
-    thinkingEnabled: boolean, reasoningEffort: string, webSearchEnabled: boolean,
-    abortSignal: AbortSignal,
-    toolOverrides: Record<string, Object>[] | null = null): Promise<CompactionSummaryResult> {
-    // 摘要请求只能读取不可变候选快照。深拷贝是失败原子性的基础：重试摘图、附件回写与
-    // 协议思考状态清理都发生在副本上，绝不可能污染仍需保持原样的 live history。
-    let history: LoopMessage[] = AgentLoopService.cloneLoopMessagesForSummary(messages);
-    let drops: number = 0;
-    let modelAttempts: number = 0;
-    let promptTokens: number = 0;
-    let outputTokens: number = 0;
-    let cacheHitTokens: number = 0;
-    let cacheWriteTokens: number = 0;
-    let costUsd: number = 0;
-    let costCny: number = 0;
-    let correction: string = '';
-    while (true) {
-      let input: LoopMessage[] = history.slice();
-      input.push(LoopMessage.user(CompactionSummaryContract.instruction(correction)));
-      modelAttempts++;
-      let callbacks: LoopTurnCallbacks = new LoopTurnCallbacks();
-      callbacks.onRetry = (_attempt: number, _reason: string): void => {
-        // runTurnWithRetry 内部的网络重试同样是一次真实模型请求，计入摘要模型尝试数。
-        modelAttempts++;
-      };
-      try {
-        let turn: LoopTurnResult = await AgentLoopService.runTurnWithRetry(
-          config, input, thinkingEnabled, reasoningEffort, webSearchEnabled, callbacks, abortSignal,
-          true, 2, toolOverrides);
-        promptTokens += turn.usage.totalInput();
-        outputTokens += turn.usage.output;
-        cacheHitTokens += turn.usage.inputHit;
-        cacheWriteTokens += turn.usage.cacheWrite;
-        costUsd += turn.usage.costUsd;
-        costCny += turn.usage.costCny;
-        let result: CompactionSummaryResult = CompactionSummaryContract.validateOutput(
-          turn.content, turn.finishReason, turn.toolCalls.length);
-        result.modelAttempts = modelAttempts;
-        result.droppedInputMessages = drops;
-        result.promptTokens = promptTokens;
-        result.outputTokens = outputTokens;
-        result.cacheHitTokens = cacheHitTokens;
-        result.cacheWriteTokens = cacheWriteTokens;
-        result.costUsd = costUsd;
-        result.costCny = costCny;
-        return result;
-      } catch (e) {
-        let err: Error = e as Error;
-        let overflow: boolean = err instanceof LoopError && (err as LoopError).isContextOverflow();
-        // 摘要请求自带完整历史前缀, 历史本身已超窗口时它也会超限。对齐 Codex 的压缩重试:
-        // 丢掉最旧的一条非 system 消息后继续压缩(仍由模型产出摘要), 而不是直接回退整条裁剪。
-        if (!overflow || abortSignal.aborted || history.length <= 2 ||
-          drops >= Constants.WORK_COMPACT_OVERFLOW_MAX_DROPS) {
-          let failure: CompactionSummaryResult = CompactionSummaryResult.failure(
-            abortSignal.aborted ? 'cancelled' : (overflow ? 'input_overflow' : 'request_failed'),
-            abortSignal.aborted ? '上下文压缩已取消' :
-              (err.message !== undefined && err.message !== '' ? err.message : '摘要请求失败'));
-          failure.modelAttempts = modelAttempts;
-          failure.droppedInputMessages = drops;
-          failure.promptTokens = promptTokens;
-          failure.outputTokens = outputTokens;
-          failure.cacheHitTokens = cacheHitTokens;
-          failure.cacheWriteTokens = cacheWriteTokens;
-          failure.costUsd = costUsd;
-          failure.costCny = costCny;
-          return failure;
-        }
-        // 保留系统前缀，只移除最旧一条非 system 输入。真实压缩请求遇到溢出的唯一自救方式
-        // 是缩小待总结输入，不能改走固定字数截尾。
-        let removeAt: number = -1;
-        for (let i: number = 0; i < history.length; i++) {
-          if (history[i].role !== 'system') {
-            removeAt = i;
-            break;
-          }
-        }
-        if (removeAt < 0) {
-          let failure: CompactionSummaryResult = CompactionSummaryResult.failure(
-            'input_overflow', '摘要输入没有可丢弃的非系统消息，仍无法装入模型窗口');
-          failure.modelAttempts = modelAttempts;
-          failure.droppedInputMessages = drops;
-          return failure;
-        }
-        history.splice(removeAt, 1);
-        // 丢掉了早期消息，后续思考块的前缀已改变，不能继续携带旧签名或 reasoning item。
-        LoopMessage.discardBoundReasoningStates(history);
-        drops++;
-        correction = '此前的摘要请求因输入超出模型窗口，已省略最旧的 ' + drops.toString() +
-          ' 条输入后重试。请只依据仍可见的输入完整产出六节交接单；无法确认的事实明确写为“未验证”，' +
-          '不得猜测，也不能省略任何仍有效的约束、证据或下一步。';
-      }
     }
   }
 
