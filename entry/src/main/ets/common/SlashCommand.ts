@@ -30,11 +30,11 @@ export class SlashCommandCatalog {
     let storage: SlashCommandDefinition = new SlashCommandDefinition();
     storage.name = SlashCommandCatalog.STORAGE_NAME;
     storage.title = '上下文存储状态';
-    storage.description = '查看上下文内核的存储占用、归档证据、检查点与压缩审计摘要。';
+    storage.description = '查看上下文存储占用、归档证据、检查点与压缩审计摘要。';
     let purge: SlashCommandDefinition = new SlashCommandDefinition();
     purge.name = SlashCommandCatalog.PURGE_NAME;
     purge.title = '清理上下文归档';
-    purge.description = '查看并清理本会话压缩后归档的原始证据；执行前会弹窗再次确认，释放存储且不可恢复，不影响当前上下文与检查点。';
+    purge.description = '清理压缩后归档的原始上下文证据，不影响当前上下文。';
     return [compact, storage, purge];
   }
 
