@@ -2999,6 +2999,77 @@ export class ChatViewModel {
     return result;
   }
 
+  // Two-step explicit archive purge (raw evidence is never deleted automatically).
+  async contextArchivePurgePreview(): Promise<SlashCommandExecutionResult> {
+    let result: SlashCommandExecutionResult = new SlashCommandExecutionResult();
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      result.message = '当前没有可清理的会话';
+      return result;
+    }
+    if (conv.mode !== Constants.MODE_WORK && conv.mode !== Constants.MODE_INTERACTIVE) {
+      result.message = '/purge-archive 仅支持工作模式和交互模式';
+      return result;
+    }
+    if (this.context === null) {
+      result.message = '应用尚未完成初始化';
+      return result;
+    }
+    if (this.isStreaming) {
+      result.message = '任务执行中，请先停止或等待结束再清理归档';
+      return result;
+    }
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      host = this.ensureKernelHost(conv);
+    }
+    const st: ContextState = host.getState();
+    const mb: string = (st.archivedPayloadBytes / 1048576).toFixed(1);
+    result.ok = true;
+    result.message = st.archivedItemCount === 0 ? '当前没有归档原始证据可清理' :
+      '归档原始证据 ' + st.archivedItemCount + ' 条（约 ' + mb + ' MB）；确认清理请发送 /purge-archive-confirm。' +
+      '清理不可恢复，但不会删除当前上下文、检查点或显式钉住约束。';
+    return result;
+  }
+
+  async contextArchivePurgeConfirmed(): Promise<SlashCommandExecutionResult> {
+    let result: SlashCommandExecutionResult = new SlashCommandExecutionResult();
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      result.message = '当前没有可清理的会话';
+      return result;
+    }
+    if (conv.mode !== Constants.MODE_WORK && conv.mode !== Constants.MODE_INTERACTIVE) {
+      result.message = '/purge-archive-confirm 仅支持工作模式和交互模式';
+      return result;
+    }
+    if (this.context === null) {
+      result.message = '应用尚未完成初始化';
+      return result;
+    }
+    if (this.isStreaming) {
+      result.message = '任务执行中，请先停止或等待结束再清理归档';
+      return result;
+    }
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      host = this.ensureKernelHost(conv);
+    }
+    const before = host.getState().archivedItemCount;
+    if (before === 0) {
+      result.ok = true;
+      result.message = '当前没有归档原始证据可清理';
+      return result;
+    }
+    const purged = host.purgeArchivedEvidence(0);
+    const mb = (bytes: number): string => (bytes / 1048576).toFixed(1);
+    result.ok = true;
+    result.message = '已清理归档 ' + purged.removedCount + ' 条（约 ' + mb(purged.removedBytes * 2) +
+      ' MB）；当前存储状态：' + (host.storageReport().level === 'ok' ? '正常' :
+      (host.storageReport().level === 'soft_warning' ? '软警告' : '硬上限只读'));
+    return result;
+  }
+
   // 发送消息
   async sendMessage(displayText: string): Promise<void> {
     let userText: string = displayText;

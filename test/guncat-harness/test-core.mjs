@@ -3753,8 +3753,11 @@ console.log('[SlashCommand]');
   const commands = SlashCommandCatalog.all();
   const compact = commands[0];
   const storage = commands[1];
-  check('斜杠命令: 注册 /compact 与 /storage',
-    commands.length === 2 && compact.name === '/compact' && storage.name === '/storage');
+  const purge = commands[2];
+  const purgeConfirm = commands[3];
+  check('斜杠命令: 注册 /compact、/storage、/purge-archive、/purge-archive-confirm',
+    commands.length === 4 && compact.name === '/compact' && storage.name === '/storage' &&
+    purge.name === '/purge-archive' && purgeConfirm.name === '/purge-archive-confirm');
   check('斜杠命令: 弹窗展示中文标题与说明，不露出英文命令',
     compact.title === '压缩上下文' &&
     compact.description.indexOf('状态摘要') !== -1 &&
@@ -3766,9 +3769,14 @@ console.log('[SlashCommand]');
     !SlashCommandCatalog.isStorageCommand('/compact') &&
     SlashCommandCatalog.rank('/s', 10)[0].name === '/storage' &&
     SlashCommandCatalog.rank('存储', 10)[0].name === '/storage');
+  check('斜杠命令: 归档清理两步确认识别',
+    SlashCommandCatalog.isPurgeArchiveCommand('/purge-archive') &&
+    SlashCommandCatalog.isPurgeArchiveConfirmCommand('/purge-archive-confirm') &&
+    !SlashCommandCatalog.isPurgeArchiveConfirmCommand('/purge-archive') &&
+    purgeConfirm.description.indexOf('不可恢复') >= 0);
 
   check('斜杠命令候选: 空查询返回目录项',
-    SlashCommandCatalog.rank('', 10).length === 2);
+    SlashCommandCatalog.rank('', 10).length === 4);
   check('斜杠命令候选: 支持英文前缀及带斜杠前缀',
     SlashCommandCatalog.rank('/c', 10)[0].name === '/compact' &&
     SlashCommandCatalog.rank('COM', 10)[0].name === '/compact' &&
@@ -3782,8 +3790,9 @@ console.log('[SlashCommand]');
 
   const full = SlashCommandParser.detectAtEnd('/compact');
   const fullStorage = SlashCommandParser.detectAtEnd('/storage');
+  const fullPurge = SlashCommandParser.detectAtEnd('/purge-archive-confirm');
   check('斜杠输入: 完整命令不再触发候选面板',
-    full === null && fullStorage === null);
+    full === null && fullStorage === null && fullPurge === null);
   const justSlash = SlashCommandParser.detectAtEnd('/');
   check('斜杠输入: 刚敲下 / 就能触发空查询',
     justSlash !== null && justSlash.query === '' && justSlash.caret === 1);
