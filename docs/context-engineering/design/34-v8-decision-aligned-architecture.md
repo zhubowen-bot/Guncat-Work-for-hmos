@@ -79,11 +79,12 @@ RequestText(attempt) =
 
 ### 2.2 首请求前绑定（每 endpoint 一次，之后绝不改变）
 - 在 Prepare/Arm 生成请求前，由 host 附件服务对请求将包含的每个 attachment 解析绑定（异步上传可在 Prepare 前完成，`RegisterAttachmentBinding` 命令写入绑定；新建绑定会改变投影/摘要/request_digest，必须在 Prepare 或 Arm 前完成并计入 profile/request 计算；Arm 时绑定缺失/变化→STALE_PLAN/等待绑定后重 Prepare）。
-- 策略对齐现有 `prepareAttachmentFileIds`/`prepareLoopImages`：
-  * DeepSeek 官方或支持 Files API 的端点：图片/文档上传 Files API 成功后绑定 `mode='file_id', file_id=...`；后续请求/工具轮/重启直接引用 file_id，**不再读取/编码/上传 bytes**。
+- 策略严格对齐现有 `prepareAttachmentFileIds`/`prepareLoopImages`/`FileUploadService`（**不得倒退为全量 base64 直传**）：
+  * **DeepSeek 官方端点**（`LLMProtocol.supportsFilesApi(baseUrl)`：`deepseek.com`/`*.deepseek.com`）：图片优先全部上传 Files API（POST `{baseUrl}/files` 或 Anthropic 兼容 `/anthropic/v1/files`，返回 `id`/`file_id`），首请求前绑定 `mode='file_id', file_id=...`；后续请求/工具轮/重启直接引用 file_id，**不再读取/编码/上传 bytes**。
   * 公网图片 URL：绑定 `mode='url', url=...`，直传不下载不上传。
-  * 不支持 Files API 的端点或上传失败：绑定 `mode='base64_fallback'`；渲染时从附件文件读取二进制并确定性编码为 base64（同一文件/编码每次请求字节相同，不存 base64 文本进库）；绑定 immutable，不再重试上传以免后续突然变为 file_id 改变请求前缀。
-  * 文件/文档：Responses 走 Files API；其他端点按现有解析文本/文件语义，不存 base64 文本。
+  * **非 DeepSeek OpenAI 兼容端点**：现有策略为小图（≤4MB）base64 内联、大图（>4MB）尝试 Files API、失败回退 base64；v8 保留该端点策略，但**在首请求前把结果固定为不可变绑定**（成功 file_id 或失败 base64_fallback），以后不重试/不改表示。DeepSeek 以外 Anthropic 兼容端点保持 base64 内联（按现实现不尝试 Files API）；Responses 文档走 Files API。旧实现中“首轮 base64、后续轮上传改 file_id”的做法必须收敛为“首请求前决定并持久化绑定”，避免前缀变化。
+  * 任何上传失败/无 Files API 的端点 → 固定 `mode='base64_fallback'`；渲染时从附件二进制文件读取并确定性编码为 base64（同一文件每次字节相同，不存 base64 文本到 DB/transcript）；绑定 immutable，不因后续重试成功而改变。
+  * `Attachment.fileUploadTried` 的现有持久化语义保留为绑定表的一部分（failed 也持久，避免重启后再次上传/改写前缀）。
 - 具体 provider 分支以现有实现为准（`ChatViewModel.ets:2102-2185`、`AgentLoopService.ts:294-350`）；v8 要求把“绑定在首请求前固定并持久化”作为内核契约，禁止现有“次轮上传后改写历史/前缀”的做法。
 
 ### 2.3 投影与缓存
