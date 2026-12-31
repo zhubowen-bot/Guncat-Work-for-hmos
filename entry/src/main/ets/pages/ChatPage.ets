@@ -1873,6 +1873,11 @@ struct ChatPage {
               this.vm.copyMessageMarkdown(id);
               this.showToast('已复制 Markdown');
             },
+            onPinAskAnswer: (messageId: string, callId: string): void => {
+              const pinMsg: string = this.vm.togglePinAskAnswer(messageId, callId);
+              this.showToast(pinMsg);
+              this.refreshTick++;
+            },
             onExportWord: (id: string) => {
               this.handleExportWord(id);
             },

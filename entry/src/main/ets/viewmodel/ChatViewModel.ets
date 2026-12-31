@@ -2865,6 +2865,71 @@ export class ChatViewModel {
     }
   }
 
+  // Toggle explicit pin of an ask_user_question answer (tool result text) for this message/call.
+  togglePinAskAnswer(messageId: string, callId: string): string {
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      return '当前没有会话';
+    }
+    if (this.context === null) {
+      return '应用尚未完成初始化';
+    }
+    let target: Message | null = null;
+    for (let i: number = 0; i < conv.messages.length; i++) {
+      if (conv.messages[i].id === messageId) {
+        target = conv.messages[i];
+        break;
+      }
+    }
+    if (target === null) {
+      return '消息不存在';
+    }
+    let call: ToolCallRecord | null = null;
+    for (let i: number = 0; i < target.toolCalls.length; i++) {
+      if (target.toolCalls[i].id === callId && target.toolCalls[i].name === 'ask_user_question') {
+        call = target.toolCalls[i];
+        break;
+      }
+    }
+    if (call === null) {
+      return '这不是 ask_user_question 回答';
+    }
+    const answerText: string = call.result;
+    if (answerText.trim() === '') {
+      return '该回答没有可钉住的文本';
+    }
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      host = this.ensureKernelHost(conv);
+    }
+    const sourceKey: string = messageId + '#ask#' + callId;
+    const st: ContextState = host.getState();
+    for (let i: number = 0; i < st.pins.length; i++) {
+      const pin = st.pins[i];
+      if (pin.active && pin.sourceKind === 'ask_user_question' && pin.sourceMessageId === sourceKey) {
+        const unp: HostPlan = host.unpinItem(pin.pinId);
+        if (unp.ok) {
+          return '已取消钉住该用户回答';
+        }
+        return '取消钉住失败';
+      }
+    }
+    const prefix: string = 'legacy:' + messageId + ':out:';
+    let sourceItemId: string = '';
+    for (let i: number = 0; i < st.items.length; i++) {
+      const it = st.items[i];
+      if (it.kind === 'function_call_output' && it.legacyRef.startsWith(prefix) && it.text === answerText) {
+        sourceItemId = it.itemId;
+        break;
+      }
+    }
+    const pinOut: HostPlan = host.pinItem('ask_user_question', sourceItemId, sourceKey, answerText);
+    if (!pinOut.ok) {
+      return '钉住回答失败: ' + pinOut.code;
+    }
+    return '已钉住该用户回答：后续压缩会保留它';
+  }
+
   // Explicit user pin of a work task requirement (ordinary user_message). Reads existing host state
   // without creating a host during render; returns false if not initialized yet.
   isUserMessagePinned(messageId: string): boolean {

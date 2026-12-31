@@ -45,6 +45,8 @@ export struct WorkTurnView {
   private onCopyMarkdown: (id: string) => void = (_id: string): void => {};
   private onExportWord: (id: string) => void = (_id: string): void => {};
   private onRegenerate: (id: string) => void = (_id: string): void => {};
+  private onPinAskAnswer: (messageId: string, callId: string) => void =
+    (_messageId: string, _callId: string): void => {};
   @State private reasoningExpanded: boolean = false;
   // 合并折叠栏里"哪一轮的思考被展开"(默认空 = 全部收起, 想看哪轮点哪轮):
   // 值是该轮消息 id, 同一时刻只展开一条
@@ -1053,6 +1055,23 @@ export struct WorkTurnView {
                 this.buildDiffCard(this.parseDiff(call) as FileDiff, call)
               } else {
                 this.buildIoCard(call)
+              }
+              if (call.name === 'ask_user_question' && !call.isError && call.result.trim() !== '') {
+                Row() {
+                  Blank()
+                  Button('钉住/取消钉住回答')
+                    .height(24)
+                    .fontSize(11)
+                    .fontColor($r('app.color.brand'))
+                    .backgroundColor($r('app.color.raised_surface'))
+                    .borderRadius(12)
+                    .padding({ left: 10, right: 10 })
+                    .onClick(() => {
+                      this.onPinAskAnswer(this.message.id, call.id);
+                    })
+                }
+                .width('100%')
+                .padding({ top: 4 })
               }
             }
             .width('100%')
