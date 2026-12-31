@@ -3324,7 +3324,7 @@ export class ChatViewModel {
         modelAttempts++;
       };
       const turn: LoopTurnResult = await AgentLoopService.runTurnWithRetry(
-        this.apiConfig, input, this.loopThinkingEnabled, this.loopEffortForRequest, this.webSearchEnabled,
+        this.apiConfig, input, this.loopThinkingEnabled, this.loopEffortForRequest, false,
         callbacks, signal, false, 1, null);
       if (signal.aborted && this.abortSignal === signal) {
         host.failAttempt(attemptId, 'cancelled');

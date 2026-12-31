@@ -127,6 +127,33 @@ export class ContextConversationHost {
       throw new Error('CONTEXT_INIT_FAILED:' + initOut.message);
     }
     this.syncProfile(profile);
+    this.recoverStaleStateIfNeeded();
+  }
+
+  private recoverStaleStateIfNeeded(): void {
+    const st: ContextState = this.service.getState();
+    let stale: boolean = false;
+    for (let i: number = 0; i < st.attempts.length; i++) {
+      const s: string = st.attempts[i].state;
+      if (s === 'prepared' || s === 'armed' || s === 'delivery_unknown' || s === 'cancelled_unknown') {
+        stale = true;
+        break;
+      }
+    }
+    if (!stale) {
+      for (let i: number = 0; i < st.toolBatches.length; i++) {
+        if (st.toolBatches[i].state === 'open') {
+          stale = true;
+          break;
+        }
+      }
+    }
+    if (stale) {
+      const out: CommandOutcome = this.service.recoverAfterRestart(this.nextTxn('recover'));
+      if (!out.ok) {
+        throw new Error('CONTEXT_RECOVERY_FAILED:' + out.message);
+      }
+    }
   }
 
   nextTxn(prefix: string): string {

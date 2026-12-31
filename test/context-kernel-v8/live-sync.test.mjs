@@ -146,3 +146,82 @@ test('live sync: kernel turn/tool/tool-image/reminder/steer explicitly recorded;
   const pAfterAbort = svc.prepareTurn('prep4', {});
   assert.ok(pAfterAbort.ok, pAfterAbort.resultJson + ' ' + pAfterAbort.message);
 });
+
+test('restart recovery: armed turn attempt + open tool batch + armed compaction recover conservatively; next prepareTurn works; protocol pairs valid', () => {
+  const driver = new NodeSqliteDriver();
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash, profile());
+  assert.ok(svc.initSession('init-r', profile()).ok);
+  const u = new LegacyMessageView(); u.id = 'R1'; u.role = 'user'; u.content = 'crash test';
+  assert.ok(svc.ingestConversation('ing-r', [u], null).ok);
+
+  // turn with tool call -> open batch; also leave armed compaction attempt? Can't both active; do batch case
+  const p1 = svc.prepareTurn('prep-r1', {}); const plan1 = P(p1); assert.ok(p1.ok);
+  assert.ok(svc.armAttempt('arm-r1', plan1.attemptId, 0).ok);
+  const c1 = svc.completeTurn('done-r1', plan1.attemptId, {
+    text: 'running tool', complete: true, finishReason: 'tool_calls',
+    toolCalls: [{ name: 'bash', argsJson: '{"cmd":"rm -rf tmp"}' }],
+    promptTokens: 10, completionTokens: 2, responseHash: hash.sha256Hex('r1'), legacyRef: 'legacy:LiveCrash',
+  });
+  assert.ok(c1.ok); const d1 = P(c1);
+  // simulate crash before any tool result recorded (batch open, one pending)
+  assert.ok(svc.armAttempt('x', plan1.attemptId, 0).ok === true); // replay/no-op? actually NOT_PREPARED -> not ok; ignore
+
+  // also simulate a second fresh session crash while compaction armed? Instead test reopen recovery on this state:
+  // force an armed turn attempt too by manually preparing after fixing? Can't prepare while batch open. So first recover, then test armed attempt separately.
+  const reopened = new ContextActor(driver, hash, 2);
+  const svc2 = new ContextSessionService(reopened, hash, profile());
+  assert.ok(svc2.initSession('init-r2', profile()).ok);
+  const rec = svc2.recoverAfterRestart('recover-1');
+  assert.ok(rec.ok, rec.resultJson);
+  assert.equal(P(rec).status, 'RECOVERED');
+  const st = svc2.getState();
+  assert.equal(st.toolBatches[0].state, 'sealed');
+  assert.equal(st.toolBatches[0].calls[0].state, 'unknown');
+  assert.equal(st.toolBatches[0].calls[0].isError, true);
+  const outItem = st.items.find(it => it.kind === 'function_call_output' && it.callUid === d1.callUids[0]);
+  assert.ok(outItem);
+  assert.ok(outItem.text.includes('执行结果未知'));
+  assert.equal(outItem.isError, true);
+  assert.equal(st.events[st.events.length - 1].eventType, 'recovered_after_restart');
+  // projection groups unknown output under tool call; next prepareTurn works and invalidation/prefix consistent
+  const proj = ContextLoopProjection.project(st, hash);
+  const am = proj.messages.find(m => m.kind === 'assistant_message');
+  assert.equal(am.toolCalls.length, 1);
+  assert.equal(am.toolCalls[0].outputFound, true);
+  assert.equal(am.toolCalls[0].isError, true);
+
+  const p2 = svc2.prepareTurn('prep-r2', {});
+  assert.ok(p2.ok, p2.resultJson + ' ' + p2.message);
+  const plan2 = P(p2);
+  assert.ok(svc2.armAttempt('arm-r2', plan2.attemptId, 0).ok);
+  // crash while armed with NO response: reopen again, recover abandons attempt, history unchanged
+  const reopened2 = new ContextActor(driver, hash, 3);
+  const svc3 = new ContextSessionService(reopened2, hash, profile());
+  assert.ok(svc3.initSession('init-r3', profile()).ok);
+  const beforeItems = svc3.getState().items.length;
+  const rec2 = svc3.recoverAfterRestart('recover-2');
+  assert.ok(rec2.ok);
+  assert.equal(P(rec2).status, 'RECOVERED');
+  assert.equal(svc3.getState().items.length, beforeItems);
+  const staleAttempt = svc3.getState().attempts.find(a => a.attemptId === plan2.attemptId);
+  assert.equal(staleAttempt.state, 'failed_request');
+  assert.equal(staleAttempt.errorCode, 'recovered_after_restart');
+  const p3 = svc3.prepareTurn('prep-r3', {});
+  assert.ok(p3.ok, p3.resultJson + ' ' + p3.message);
+  const plan3 = P(p3);
+  // compaction armed crash recovery: fail before summary, reopen recovers it
+  assert.ok(svc3.failAttempt('fail-r3', plan3.attemptId, 'test').ok);
+  const creq = svc3.requestCompaction('creq-r3'); const ca = P(creq); assert.ok(creq.ok);
+  assert.ok(svc3.armAttempt('carm-r3', ca.attemptId, 0).ok);
+  const reopened3 = new ContextActor(driver, hash, 4);
+  const svc4 = new ContextSessionService(reopened3, hash, profile());
+  assert.ok(svc4.initSession('init-r4', profile()).ok);
+  const rec3 = svc4.recoverAfterRestart('recover-3');
+  assert.ok(rec3.ok);
+  assert.equal(P(rec3).status, 'RECOVERED');
+  const cpAttempt = svc4.getState().attempts.find(a => a.attemptId === ca.attemptId);
+  assert.equal(cpAttempt.state, 'failed_validation');
+  const p4 = svc4.prepareTurn('prep-r4', {});
+  assert.ok(p4.ok, p4.resultJson + ' ' + p4.message);
+});

@@ -187,6 +187,10 @@ export class ContextSessionService {
     return this.run(txnId, 'abort_tool_batch', (st: ContextState, k: ContextKernel): KernelResult => k.abortToolBatch(batchId, reasonText));
   }
 
+  recoverAfterRestart(txnId: string): CommandOutcome {
+    return this.run(txnId, 'recover_after_restart', (st: ContextState, k: ContextKernel): KernelResult => k.recoverOnOpen());
+  }
+
   requestCompaction(txnId: string): CommandOutcome {
     return this.run(txnId, 'request_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.requestCompaction());
   }

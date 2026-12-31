@@ -447,6 +447,63 @@ export class ContextKernel {
     return res;
   }
 
+  // Process-restart recovery: stale non-terminal attempts are abandoned without touching history;
+  // open tool batches seal conservatively (completed calls keep results; in-flight/unknown calls
+  // get an explicit unknown-output marker) so no protocol-orphan tool call or blocking batch remains.
+  recoverOnOpen(): KernelResult {
+    const res: KernelResult = new KernelResult();
+    let repaired: number = 0;
+    for (let i: number = 0; i < this.state.attempts.length; i++) {
+      const a: OutboundAttempt = this.state.attempts[i];
+      if (a.kind === 'turn' && (a.state === 'prepared' || a.state === 'armed' ||
+        a.state === 'delivery_unknown' || a.state === 'cancelled_unknown')) {
+        a.state = 'failed_request';
+        a.errorCode = 'recovered_after_restart';
+        repaired++;
+      } else if (a.kind === 'compaction' && (a.state === 'prepared' || a.state === 'armed')) {
+        a.state = 'failed_validation';
+        a.errorCode = 'recovered_after_restart';
+        repaired++;
+      }
+    }
+    for (let i: number = 0; i < this.state.toolBatches.length; i++) {
+      const b: ToolBatchState = this.state.toolBatches[i];
+      if (b.state !== 'open') {
+        continue;
+      }
+      for (let k: number = 0; k < b.calls.length; k++) {
+        const c: ToolCallState = b.calls[k];
+        if (c.state !== 'completed') {
+          c.state = 'unknown';
+          c.resultText = '(执行结果未知: 进程中断)';
+          c.isError = true;
+        }
+      }
+      for (let k: number = 0; k < b.calls.length; k++) {
+        const c: ToolCallState = b.calls[k];
+        const outItem: ContextItem = ContextStateOps.appendToolOutput(this.state, c.callUid, c.resultText, c.isError);
+        if (b.legacyRefBase !== '') {
+          outItem.legacyRef = b.legacyRefBase + ':out:' + c.ordinal.toString();
+        }
+        b.outputItemIds.push(outItem.itemId);
+      }
+      b.state = 'sealed';
+      repaired++;
+    }
+    if (repaired > 0) {
+      this.state.activeRunId = '';
+      const ev: ContextEvent = new ContextEvent();
+      ev.eventType = 'recovered_after_restart';
+      ev.payloadJson = '{"repaired":' + repaired.toString() + '}';
+      this.state.events.push(ev);
+      res.status = 'RECOVERED';
+    } else {
+      res.status = 'CLEAN';
+    }
+    res.ok = true;
+    return res;
+  }
+
   requestCompaction(): KernelResult {
     const res: KernelResult = new KernelResult();
     if (this.hasNonTerminalTurnAttempt() || this.hasActiveCompactionAttempt() || this.hasOpenToolBatch()) {
