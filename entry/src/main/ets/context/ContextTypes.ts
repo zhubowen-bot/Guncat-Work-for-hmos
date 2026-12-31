@@ -65,6 +65,7 @@ export class ContextItem {
   contentHash: string = '';
   attachmentId: string = '';
   attachmentIds: string[] = [];
+  inputId: string = '';
 }
 
 export class ContextCheckpoint {
@@ -136,6 +137,24 @@ export class ContextEvent {
   createdAt: number = 0;
 }
 
+export class ItemDeliveryRecord {
+  threadId: string = '';
+  itemId: string = '';
+  state: string = ''; // pending|sampled|excluded
+}
+
+export class ContextInput {
+  inputId: string = '';
+  clientMessageId: string = '';
+  kind: string = 'user';
+  payloadRef: string = '';
+  state: string = 'accepted'; // accepted|materialized|cancelled
+  acceptanceOrder: number = 0;
+  materializedThreadId: string = '';
+  materializedItemId: string = '';
+  historySequence: number = 0;
+}
+
 export class CacheInvalidation {
   reason: string = '';
   oldHash: string = '';
@@ -153,6 +172,10 @@ export class ContextState {
   attachments: ContextAttachment[] = [];
   bindings: AttachmentFileBinding[] = [];
   hostSnapshots: HostContextSnapshot[] = [];
+  itemDeliveries: ItemDeliveryRecord[] = [];
+  inputs: ContextInput[] = [];
+  nextInputOrder: number = 1;
+  nextInputNum: number = 1;
   events: ContextEvent[] = [];
   invalidations: CacheInvalidation[] = [];
   nextSeq: number = 1;

@@ -1,0 +1,96 @@
+// ContextDigest: deterministic business-state digest (independent of UI/cache view and audit timestamps).
+import { ContextState, ContextItem, ContextThreadState, ContextCheckpoint, ContextAttachment, AttachmentFileBinding, HostContextSnapshot, ItemDeliveryRecord, ContextInput, HashProvider } from './ContextTypes.ts';
+import { CanonicalJson } from './ContextJson.ts';
+import { ContextProjection } from './ContextProjection.ts';
+
+export class ContextDigest {
+  static stateDigest(state: ContextState, hash: HashProvider): string {
+    const items: Object[] = [];
+    const sortedItems: ContextItem[] = state.items.slice();
+    sortedItems.sort((a: ContextItem, b: ContextItem): number => a.itemId < b.itemId ? -1 : (a.itemId > b.itemId ? 1 : 0));
+    for (let i: number = 0; i < sortedItems.length; i++) {
+      const it: ContextItem = sortedItems[i];
+      items.push({
+        itemId: it.itemId, ownerThreadId: it.ownerThreadId, historySequence: it.historySequence,
+        kind: it.kind, role: it.role, text: it.text, source: it.source, installArtifact: it.installArtifact,
+        parentItemId: it.parentItemId, callUid: it.callUid, channel: it.channel, attachmentId: it.attachmentId,
+        inputId: it.inputId,
+      });
+    }
+    const threads: Object[] = [];
+    const sortedThreads: ContextThreadState[] = state.threads.slice();
+    sortedThreads.sort((a: ContextThreadState, b: ContextThreadState): number => a.threadId < b.threadId ? -1 : 1);
+    for (let i: number = 0; i < sortedThreads.length; i++) {
+      const t: ContextThreadState = sortedThreads[i];
+      threads.push({
+        threadId: t.threadId, parentThreadId: t.parentThreadId, baseSequence: t.baseSequence,
+        headSequence: t.headSequence, nextHistorySequence: t.nextHistorySequence,
+        sampledThroughSequence: t.sampledThroughSequence, generation: t.generation,
+        currentCheckpointId: t.currentCheckpointId, status: t.status,
+      });
+    }
+    const checkpoints: Object[] = [];
+    const sortedCp: ContextCheckpoint[] = state.checkpoints.slice();
+    sortedCp.sort((a: ContextCheckpoint, b: ContextCheckpoint): number => a.checkpointId < b.checkpointId ? -1 : 1);
+    for (let i: number = 0; i < sortedCp.length; i++) {
+      const c: ContextCheckpoint = sortedCp[i];
+      checkpoints.push({
+        checkpointId: c.checkpointId, threadId: c.threadId, seq: c.seq, parentCheckpointId: c.parentCheckpointId,
+        baseHeadSequence: c.baseHeadSequence, installedThroughSequence: c.installedThroughSequence,
+        replacementItemIds: c.replacementItemIds, summaryItemId: c.summaryItemId,
+      });
+    }
+    const attachments: Object[] = [];
+    for (let i: number = 0; i < state.attachments.length; i++) {
+      const a: ContextAttachment = state.attachments[i];
+      attachments.push({ attachmentItemId: a.attachmentItemId, attachmentId: a.attachmentId, name: a.name, mime: a.mime, sha256: a.sha256, byteLength: a.byteLength, fileRef: a.fileRef });
+    }
+    const bindings: Object[] = [];
+    const sortedBind: AttachmentFileBinding[] = state.bindings.slice();
+    sortedBind.sort((a: AttachmentFileBinding, b: AttachmentFileBinding): number => {
+      const ka: string = ContextProjection.bindingKey(a.attachmentItemId, a.endpointKey);
+      const kb: string = ContextProjection.bindingKey(b.attachmentItemId, b.endpointKey);
+      return ka < kb ? -1 : (ka > kb ? 1 : 0);
+    });
+    for (let i: number = 0; i < sortedBind.length; i++) {
+      const b: AttachmentFileBinding = sortedBind[i];
+      bindings.push({ attachmentItemId: b.attachmentItemId, endpointKey: b.endpointKey, mode: b.mode, fileId: b.fileId, url: b.url, contentHash: b.contentHash });
+    }
+    const host: Object[] = [];
+    for (let i: number = 0; i < state.hostSnapshots.length; i++) {
+      const h: HostContextSnapshot = state.hostSnapshots[i];
+      host.push({ channel: h.channel, seq: h.seq, contentHash: h.contentHash, itemId: h.itemId });
+    }
+    const deliveries: Object[] = [];
+    const sortedD: ItemDeliveryRecord[] = state.itemDeliveries.slice();
+    sortedD.sort((a: ItemDeliveryRecord, b: ItemDeliveryRecord): number => {
+      const ka: string = a.threadId + '|' + a.itemId;
+      const kb: string = b.threadId + '|' + b.itemId;
+      return ka < kb ? -1 : (ka > kb ? 1 : 0);
+    });
+    for (let i: number = 0; i < sortedD.length; i++) {
+      deliveries.push({ threadId: sortedD[i].threadId, itemId: sortedD[i].itemId, state: sortedD[i].state });
+    }
+    const inputs: Object[] = [];
+    for (let i: number = 0; i < state.inputs.length; i++) {
+      const inp: ContextInput = state.inputs[i];
+      inputs.push({ inputId: inp.inputId, clientMessageId: inp.clientMessageId, state: inp.state, acceptanceOrder: inp.acceptanceOrder, materializedItemId: inp.materializedItemId, materializedThreadId: inp.materializedThreadId });
+    }
+    const body: Object = {
+      version: 'v8_state_digest_1',
+      activeThreadId: state.activeThreadId,
+      profileHash: ContextProjection.profileHash(state.profile, hash),
+      items: items,
+      threads: threads,
+      checkpoints: checkpoints,
+      attachments: attachments,
+      bindings: bindings,
+      hostSnapshots: host,
+      itemDeliveries: deliveries,
+      inputs: inputs,
+      itemCount: state.items.length,
+      checkpointCount: state.checkpoints.length,
+    };
+    return hash.sha256Hex(CanonicalJson.encode(body));
+  }
+}

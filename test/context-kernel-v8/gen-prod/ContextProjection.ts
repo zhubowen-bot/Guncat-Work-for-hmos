@@ -93,49 +93,99 @@ export class ContextProjection {
     return null;
   }
 
+  static deliveryState(state: ContextState, threadId: string, itemId: string): string {
+    for (let i: number = 0; i < state.itemDeliveries.length; i++) {
+      const d = state.itemDeliveries[i];
+      if (d.threadId === threadId && d.itemId === itemId) {
+        return d.state;
+      }
+    }
+    return '';
+  }
+
+  static effectiveDelivery(state: ContextState, threadId: string, item: ContextItem): string {
+    const direct: string = ContextProjection.deliveryState(state, threadId, item.itemId);
+    if (direct !== '') {
+      return direct;
+    }
+    if (item.kind === 'attachment' && item.parentKind === 'user_message' && item.parentItemId !== '') {
+      const parentState: string = ContextProjection.deliveryState(state, threadId, item.parentItemId);
+      return parentState !== '' ? parentState : 'sampled';
+    }
+    return 'sampled';
+  }
+
+  // Raw path along fork lineage: parent path up to thread.baseSequence + own items after base.
+  static pathRawItems(state: ContextState, threadId: string): ContextItem[] {
+    const thread: ContextThreadState | null = ContextProjection.findThread(state, threadId);
+    if (thread === null) {
+      return [];
+    }
+    const out: ContextItem[] = [];
+    if (thread.parentThreadId !== '' && thread.parentThreadId !== threadId) {
+      const parentPath: ContextItem[] = ContextProjection.pathRawItems(state, thread.parentThreadId);
+      for (let i: number = 0; i < parentPath.length; i++) {
+        const it: ContextItem = parentPath[i];
+        if (it.historySequence <= thread.baseSequence) {
+          out.push(it);
+        }
+      }
+    }
+    const own: ContextItem[] = [];
+    for (let i: number = 0; i < state.items.length; i++) {
+      const it: ContextItem = state.items[i];
+      if (it.ownerThreadId === threadId && it.historySequence > thread.baseSequence &&
+        it.historySequence <= thread.headSequence && !it.installArtifact) {
+        own.push(it);
+      }
+    }
+    own.sort((a: ContextItem, b: ContextItem): number => a.historySequence - b.historySequence);
+    for (let i: number = 0; i < own.length; i++) {
+      out.push(own[i]);
+    }
+    return out;
+  }
+
   static visibleItems(state: ContextState, threadId: string = ''): ContextItem[] {
     const tid: string = threadId !== '' ? threadId : state.activeThreadId;
     const thread: ContextThreadState | null = ContextProjection.findThread(state, tid);
     if (thread === null) {
       return [];
     }
-    const cp: ContextCheckpoint | null = thread.currentCheckpointId !== '' ?
-      ContextProjection.findCheckpoint(state, thread.currentCheckpointId) : null;
-    const out: ContextItem[] = [];
-    if (cp === null) {
-      const raw: ContextItem[] = [];
-      for (let i: number = 0; i < state.items.length; i++) {
-        const it: ContextItem = state.items[i];
-        if (it.ownerThreadId === tid && it.historySequence <= thread.headSequence && !it.installArtifact) {
-          raw.push(it);
+    const raw: ContextItem[] = ContextProjection.pathRawItems(state, tid);
+    if (thread.currentCheckpointId === '') {
+      const outRaw: ContextItem[] = [];
+      for (let i: number = 0; i < raw.length; i++) {
+        if (ContextProjection.effectiveDelivery(state, tid, raw[i]) !== 'excluded') {
+          outRaw.push(raw[i]);
         }
       }
-      raw.sort((a: ContextItem, b: ContextItem): number => a.historySequence - b.historySequence);
+      return outRaw;
+    }
+    const cp: ContextCheckpoint | null = ContextProjection.findCheckpoint(state, thread.currentCheckpointId);
+    if (cp === null) {
       return raw;
     }
     const seen: Record<string, boolean> = {};
+    const out: ContextItem[] = [];
     for (let i: number = 0; i < cp.replacementItemIds.length; i++) {
       const id: string = cp.replacementItemIds[i];
       if (seen[id] === true) {
         continue;
       }
       const it: ContextItem | null = ContextProjection.findItem(state, id);
-      if (it !== null) {
+      if (it !== null && ContextProjection.effectiveDelivery(state, tid, it) !== 'excluded') {
         seen[id] = true;
         out.push(it);
       }
     }
-    const suffix: ContextItem[] = [];
-    for (let i: number = 0; i < state.items.length; i++) {
-      const it: ContextItem = state.items[i];
-      if (it.ownerThreadId === tid && it.historySequence > cp.installedThroughSequence &&
-        seen[it.itemId] !== true && !it.installArtifact) {
-        suffix.push(it);
+    for (let i: number = 0; i < raw.length; i++) {
+      const it: ContextItem = raw[i];
+      if (it.historySequence > cp.installedThroughSequence && seen[it.itemId] !== true &&
+        ContextProjection.effectiveDelivery(state, tid, it) !== 'excluded') {
+        seen[it.itemId] = true;
+        out.push(it);
       }
-    }
-    suffix.sort((a: ContextItem, b: ContextItem): number => a.historySequence - b.historySequence);
-    for (let i: number = 0; i < suffix.length; i++) {
-      out.push(suffix[i]);
     }
     return out;
   }
