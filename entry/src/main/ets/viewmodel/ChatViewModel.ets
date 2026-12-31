@@ -3049,18 +3049,52 @@ export class ChatViewModel {
       }
     }
     let activePins: number = 0;
+    const pinLines: string[] = [];
     for (let i: number = 0; i < st.pins.length; i++) {
-      if (st.pins[i].active) {
+      const pin = st.pins[i];
+      if (pin.active) {
         activePins++;
+        const preview: string = pin.text.length > 48 ? pin.text.substring(0, 48) + '…' : pin.text;
+        pinLines.push('• ' + pin.pinId + ' [' + pin.sourceKind + '] ' + preview);
       }
     }
     const mb = (bytes: number): string => (bytes / 1048576).toFixed(1);
+    let lines: string[] = [];
+    lines.push('存储占用：' + mb(report.totalBytes) + ' / ' + mb(report.hardLimitBytes) + ' MB（' + levelText +
+      '；软警告 ' + mb(report.softLimitBytes) + ' MB）');
+    lines.push('活跃条目 ' + st.items.length + ' 条；归档原始证据 ' + st.archivedItemCount + ' 条 / ' + mb(report.archivedBytes) +
+      ' MB；检查点 ' + st.checkpoints.length + ' 个；显式钉住 ' + activePins + ' 条');
+    lines.push('压缩记录：安装 ' + installed + ' 次，拒绝 ' + rejected + ' 次' +
+      (installed > 0 ? '；最近节省 ' + lastSaved + ' tokens' + (lastModel !== '' ? '（' + lastModel + '）' : '') : ''));
+    const totalRecs: number = st.compactionRecords.length;
+    const startIdx: number = totalRecs > 6 ? totalRecs - 6 : 0;
+    if (totalRecs > 0) {
+      lines.push('最近压缩明细：');
+      for (let i: number = startIdx; i < totalRecs; i++) {
+        const rec = st.compactionRecords[i];
+        let line: string = '• ' + (rec.installed ? '安装' : '拒绝') + ' ' + rec.trigger +
+          '：' + rec.beforeEstimatedTokens + '→' + rec.afterEstimatedTokens + ' tok，省 ' + rec.savedTokens +
+          ' tok；摘要输入输出 ' + rec.promptTokens + '/' + rec.completionTokens + '；耗时 ' + rec.durationMs + ' ms';
+        if (rec.model !== '') {
+          line += '；' + rec.model;
+        }
+        if (rec.droppedSummaryMessages > 0) {
+          line += '；摘要输入裁剪 ' + rec.droppedSummaryMessages + ' 条';
+        }
+        if (!rec.installed && rec.rejectedCode !== '') {
+          line += '；原因 ' + rec.rejectedCode;
+        }
+        lines.push(line);
+      }
+    }
+    if (pinLines.length > 0) {
+      lines.push('显式钉住项（压缩时保留）：');
+      for (let i: number = 0; i < pinLines.length; i++) {
+        lines.push(pinLines[i]);
+      }
+    }
     result.ok = true;
-    result.message = '上下文存储 ' + mb(report.totalBytes) + '/' + mb(report.hardLimitBytes) + ' MB(' + levelText +
-      ')｜归档 ' + st.archivedItemCount + ' 条/' + mb(report.archivedBytes) + ' MB｜活跃 ' + st.items.length +
-      ' 条｜检查点 ' + st.checkpoints.length + '｜钉住 ' + activePins + ' 条｜压缩 安装 ' + installed +
-      '/拒绝 ' + rejected + (installed > 0 ? '｜最近节省 ' + lastSaved + ' tokens' +
-        (lastDropped > 0 ? '(摘要输入裁剪 ' + lastDropped + ' 条)' : '') + (lastModel !== '' ? '｜' + lastModel : '') : '');
+    result.message = lines.join('\n');
     return result;
   }
 

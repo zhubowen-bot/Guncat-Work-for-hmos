@@ -38,7 +38,7 @@ import {
   TextReaderService
 } from '../service/TextReaderService';
 import { abilityAccessCtrl, common, PermissionRequestResult } from '@kit.AbilityKit';
-import { KeyboardAvoidMode, router, window } from '@kit.ArkUI';
+import {KeyboardAvoidMode, router, window, promptAction } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { DocxExporter } from '../export/DocxExporter';
 
@@ -2089,7 +2089,15 @@ struct ChatPage {
     try {
       let result: SlashCommandExecutionResult = await this.vm.contextArchivePurgePreview();
       if (result.message !== '') {
-        this.showToast(result.message);
+        try {
+          await promptAction.showDialog({
+            title: '清理上下文归档',
+            message: result.message,
+            buttons: [{ text: '知道了', color: '#666666' }]
+          });
+        } catch (e) {
+          this.showToast(result.message);
+        }
       }
       return result.ok;
     } catch (e) {
@@ -2118,7 +2126,15 @@ struct ChatPage {
     try {
       let result: SlashCommandExecutionResult = await this.vm.contextStorageStatus();
       if (result.message !== '') {
-        this.showToast(result.message);
+        try {
+          await promptAction.showDialog({
+            title: '上下文存储与压缩审计',
+            message: result.message,
+            buttons: [{ text: '关闭', color: '#666666' }]
+          });
+        } catch (e) {
+          this.showToast(result.message);
+        }
       }
       return result.ok;
     } catch (e) {
