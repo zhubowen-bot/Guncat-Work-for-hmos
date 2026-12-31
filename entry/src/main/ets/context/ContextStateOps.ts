@@ -377,6 +377,7 @@ export class ContextStateOps {
           tail = hash !== null ? hash.sha256Hex(tail + '|' + itemDigest) : (tail + '|' + itemDigest);
           state.pendingArchivedItems.push(it);
           state.archivedItemCount++;
+          state.archivedSeqMax++;
           state.archivedPayloadBytes += it.text.length + it.reasoning.length + it.reasoningItems.length + it.parsedText.length + 64;
         }
         state.archivedDigestTail = tail;

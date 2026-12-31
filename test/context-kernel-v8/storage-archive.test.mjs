@@ -136,7 +136,7 @@ test('storage quota policy: 256MB default thresholds soft warning/hard read-only
   assert.ok(reportBefore.totalBytes >= 3000);
 
   const digestBefore = ContextDigest.stateDigest(actor.state, hash);
-  const blocked = svc.recordUserMessage('blocked-new-input', 'user');
+  const blocked = svc.recordUserMessage('txn-blocked-new-input', 'blocked-new-input', 'user');
   assert.equal(blocked.ok, false);
   assert.equal(blocked.message, 'STORAGE_HARD_LIMIT_READONLY');
   assert.equal(ContextDigest.stateDigest(actor.state, hash), digestBefore);
@@ -168,7 +168,7 @@ test('storage quota policy: 256MB default thresholds soft warning/hard read-only
   assert.equal(P(cres).status, 'INSTALLED');
 
   // after maintenance (archive retains raw evidence, so still hard) new inputs remain blocked
-  const stillBlocked = svc.recordUserMessage('still-blocked', 'user');
+  const stillBlocked = svc.recordUserMessage('txn-still-blocked', 'still-blocked', 'user');
   assert.equal(stillBlocked.ok, false);
   assert.equal(stillBlocked.message, 'STORAGE_HARD_LIMIT_READONLY');
   // a normal-budget actor on same tiny state is allowed (no false positives)
@@ -176,5 +176,79 @@ test('storage quota policy: 256MB default thresholds soft warning/hard read-only
   normalActor.state = ContextStateOps.newState(profile(), hash);
   const normalSvc = new ContextSessionService(normalActor, hash, profile());
   assert.ok(normalSvc.initSession('init-normal', profile()).ok);
-  assert.ok(normalSvc.recordUserMessage('allowed', 'user').ok);
+  assert.ok(normalSvc.recordUserMessage('txn-normal-allowed', 'allowed', 'user').ok);
+});
+
+test('explicit archive purge: keeps newest N, updates archive counters/bytes, never reuses seq, actor reloads, and hard-read-only can be cleared by explicit purge', () => {
+  const driver = new NodeSqliteDriver();
+  const actor = new ContextActor(driver, hash, 1, 6000);
+  const svc = new ContextSessionService(actor, hash, profile());
+  assert.ok(svc.initSession('init-pg', profile()).ok);
+  const msgs = [];
+  for (let i = 0; i < 3; i++) {
+    const u = new LegacyMessageView(); u.id = 'PG-' + i; u.role = 'user';
+    u.content = ('PURGE-EVIDENCE-' + i + ' ').repeat(150); msgs.push(u);
+  }
+  assert.ok(svc.ingestConversation('ing-pg', msgs, null).ok);
+  assert.equal(actor.storageReport().level, 'hard_readonly');
+  assert.equal(svc.recordUserMessage('txn-blocked-at-hard', 'blocked-at-hard', 'user').ok, false);
+
+  // compaction allowed at hard; archives the 3 raw items
+  const creq = svc.requestCompaction('creq-pg'); const ca = JSON.parse(creq.resultJson); assert.ok(creq.ok); assert.equal(ca.ok, true);
+  assert.ok(JSON.parse(svc.armAttempt('carm-pg', ca.attemptId, 0).resultJson).ok);
+  const cres = svc.recordCompactionResult('cres-pg', ca.attemptId, {
+    summaryText: 'purge test summary', complete: true, finishReason: 'stop', estimatedOutputTokens: 6, maxOutputTokens: 32768,
+    promptTokens: 30, completionTokens: 6, hasToolCalls: false, responseHash: hash.sha256Hex('pg-sum'),
+  }, '', 'manual', 2);
+  assert.ok(cres.ok, cres.resultJson); assert.equal(JSON.parse(cres.resultJson).status, 'INSTALLED');
+  let st = svc.getState();
+  assert.equal(st.archivedItemCount, 3);
+  assert.equal(st.archivedSeqMax, 3);
+  assert.ok(st.archivedPayloadBytes > 0);
+  const maxSeq = st.archivedSeqMax;
+  const payloadBefore = st.archivedPayloadBytes;
+
+  // explicit purge keeps newest 1 archive row
+  const purge1 = ContextSqlStore.purgeArchivedItems(driver, 1);
+  assert.equal(purge1.removedCount, 2);
+  assert.equal(purge1.remainingCount, 1);
+  assert.ok(purge1.removedBytes > 0);
+  assert.ok(purge1.remainingBytes > 0);
+  actor.reload();
+  st = svc.getState();
+  assert.equal(st.archivedItemCount, 1);
+  assert.equal(st.archivedSeqMax, maxSeq, 'seq max must stay monotonic after purge');
+  assert.ok(st.archivedPayloadBytes < payloadBefore);
+  assert.equal(st.archivedPayloadBytes, purge1.remainingBytes);
+  const rowsAfter1 = driver.query('SELECT archived_seq FROM archived_items ORDER BY archived_seq ASC', []);
+  assert.equal(rowsAfter1.length, 1);
+  assert.equal(rowsAfter1[0].archived_seq, maxSeq);
+
+  // purge everything -> hard limit clears (active state small) and new input allowed
+  const purgeAll = ContextSqlStore.purgeArchivedItems(driver, 0);
+  assert.equal(purgeAll.removedCount, 1);
+  assert.equal(purgeAll.remainingCount, 0);
+  actor.reload();
+  st = svc.getState();
+  assert.equal(st.archivedItemCount, 0);
+  assert.equal(st.archivedPayloadBytes, 0);
+  assert.equal(st.archivedSeqMax, maxSeq);
+  assert.notEqual(actor.storageReport().level, 'hard_readonly');
+  const allowedAgain = svc.recordUserMessage('txn-allowed-after-purge', 'allowed-after-purge', 'user');
+  assert.ok(allowedAgain.ok, allowedAgain.message);
+
+  // new compaction archives the new item using a fresh seq (> old max), no row overwrite
+  const creq2 = svc.requestCompaction('creq-pg2'); const ca2 = JSON.parse(creq2.resultJson); assert.ok(creq2.ok); assert.equal(ca2.ok, true);
+  assert.ok(JSON.parse(svc.armAttempt('carm-pg2', ca2.attemptId, 0).resultJson).ok);
+  const cres2 = svc.recordCompactionResult('cres-pg2', ca2.attemptId, {
+    summaryText: 'purge test summary 2', complete: true, finishReason: 'stop', estimatedOutputTokens: 6, maxOutputTokens: 32768,
+    promptTokens: 25, completionTokens: 6, hasToolCalls: false, responseHash: hash.sha256Hex('pg-sum2'),
+  }, '', 'manual', 2);
+  assert.ok(cres2.ok, cres2.resultJson); assert.equal(JSON.parse(cres2.resultJson).status, 'INSTALLED');
+  assert.equal(svc.getState().archivedSeqMax, maxSeq + 1);
+  assert.equal(svc.getState().archivedItemCount, 1);
+  assert.ok(ContextSqlStore.loadAllArchivedItems(driver).some(it => it.text === 'allowed-after-purge'));
+  const shelf = driver.query('SELECT archived_seq FROM archived_items ORDER BY archived_seq ASC', []);
+  assert.equal(shelf.length, 1);
+  assert.equal(shelf[0].archived_seq, maxSeq + 1);
 });

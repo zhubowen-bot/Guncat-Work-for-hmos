@@ -21,6 +21,7 @@ import { ContextSessionService } from './ContextSessionService';
 import { ContextProjection } from './ContextProjection';
 import { BudgetLedger, BudgetEvaluation } from './ContextSummary';
 import { ContextStorageGuard, StorageReport, STORAGE_BUDGET_BYTES } from './ContextStorage';
+import { ContextSqlStore, ArchivePurgeResult } from './ContextSqlStore';
 import {
   LegacyMessageView, LegacyAttachmentView, LegacyToolCallView, LegacyBinarySink, StoredLegacyBinary,
 } from './ContextLegacyIngest';
@@ -490,6 +491,14 @@ export class ContextConversationHost {
       }
     }
     return okPlan;
+  }
+
+  // Explicit user-initiated archive purge (raw/full evidence is never deleted automatically).
+  // Keeps newest keepLatest archived items; reloads actor state so archive counters/bytes/quota update.
+  purgeArchivedEvidence(keepLatest: number): ArchivePurgeResult {
+    const res: ArchivePurgeResult = ContextSqlStore.purgeArchivedItems(this.driver, keepLatest);
+    this.actor.reload();
+    return res;
   }
 
   // Total storage report: kernel logical state + external attachment binary store files.

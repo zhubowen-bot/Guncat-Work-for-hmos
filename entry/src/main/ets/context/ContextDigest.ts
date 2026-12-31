@@ -116,6 +116,7 @@ export class ContextDigest {
       archivedItemCount: state.archivedItemCount,
       archivedDigestTail: state.archivedDigestTail,
       archivedPayloadBytes: state.archivedPayloadBytes,
+      archivedSeqMax: state.archivedSeqMax,
       pins: state.pins.map(p => ({ pinId: p.pinId, sourceKind: p.sourceKind, sourceItemId: p.sourceItemId, sourceMessageId: p.sourceMessageId, text: p.text, seq: p.seq, active: p.active })),
       activeRunId: state.activeRunId,
       runGeneration: state.runGeneration,

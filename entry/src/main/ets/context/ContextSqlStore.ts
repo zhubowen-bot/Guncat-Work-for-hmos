@@ -29,6 +29,13 @@ export class LedgerEntry {
   resultJson: string = '';
 }
 
+export class ArchivePurgeResult {
+  removedCount: number = 0;
+  removedBytes: number = 0;
+  remainingCount: number = 0;
+  remainingBytes: number = 0;
+}
+
 export class ContextSqlStore {
   static readonly SCHEMA: string[] = [
     'CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)',
@@ -50,7 +57,7 @@ export class ContextSqlStore {
     'CREATE TABLE IF NOT EXISTS budget_ledger(attempt_id TEXT PRIMARY KEY, kind TEXT, model TEXT, protocol TEXT, frame_chars INTEGER, estimated_tokens INTEGER, raw_estimate_tokens INTEGER, threshold_tokens INTEGER, decision_code TEXT, provider_prompt_tokens INTEGER, provider_completion_tokens INTEGER)',
     'CREATE TABLE IF NOT EXISTS compaction_records(attempt_id TEXT PRIMARY KEY, checkpoint_id TEXT, trigger_name TEXT, installed INTEGER, rejected_code TEXT, model TEXT, protocol TEXT, before_frame_chars INTEGER, after_frame_chars INTEGER, before_estimated_tokens INTEGER, after_estimated_tokens INTEGER, saved_tokens INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER, summary_chars INTEGER, duration_ms INTEGER)',
     'CREATE TABLE IF NOT EXISTS pins(pin_id TEXT PRIMARY KEY, source_kind TEXT, source_item_id TEXT, source_message_id TEXT, text TEXT, seq INTEGER, active INTEGER)',
-    'CREATE TABLE IF NOT EXISTS archived_items(item_id TEXT PRIMARY KEY, archived_seq INTEGER, owner_thread_id TEXT, history_sequence INTEGER, payload_json TEXT)',
+    'CREATE TABLE IF NOT EXISTS archived_items(item_id TEXT PRIMARY KEY, archived_seq INTEGER, owner_thread_id TEXT, history_sequence INTEGER, payload_json TEXT, payload_bytes INTEGER)',
     'CREATE TABLE IF NOT EXISTS txn_ledger(txn_id TEXT PRIMARY KEY, command_type TEXT, actor_epoch INTEGER, post_digest TEXT, result_json TEXT)',
   ];
 
@@ -107,15 +114,17 @@ export class ContextSqlStore {
     ContextSqlStore.setMeta(driver, 'archivedItemCount', state.archivedItemCount.toString());
     ContextSqlStore.setMeta(driver, 'archivedDigestTail', state.archivedDigestTail);
     ContextSqlStore.setMeta(driver, 'archivedPayloadBytes', state.archivedPayloadBytes.toString());
+    ContextSqlStore.setMeta(driver, 'archivedSeqMax', state.archivedSeqMax.toString());
     ContextSqlStore.setMeta(driver, 'lastRequestBytes', state.lastRequestBytes);
     ContextSqlStore.setMeta(driver, 'lastRequestHash', state.lastRequestHash);
 
     // Append-only archive: summarized raw items live here forever (full evidence), never rewritten.
     for (let i: number = 0; i < state.pendingArchivedItems.length; i++) {
       const ai: ContextItem = state.pendingArchivedItems[i];
-      const seq: number = state.archivedItemCount - state.pendingArchivedItems.length + i + 1;
-      driver.execute('INSERT OR REPLACE INTO archived_items(item_id,archived_seq,owner_thread_id,history_sequence,payload_json) VALUES(?,?,?,?,?)',
-        [ai.itemId, seq, ai.ownerThreadId, ai.historySequence, JSON.stringify(ai)]);
+      const seq: number = state.archivedSeqMax - state.pendingArchivedItems.length + i + 1;
+      const payloadBytes: number = ai.text.length + ai.reasoning.length + ai.reasoningItems.length + ai.parsedText.length + 64;
+      driver.execute('INSERT OR REPLACE INTO archived_items(item_id,archived_seq,owner_thread_id,history_sequence,payload_json,payload_bytes) VALUES(?,?,?,?,?,?)',
+        [ai.itemId, seq, ai.ownerThreadId, ai.historySequence, JSON.stringify(ai), payloadBytes]);
     }
 
     driver.execute('DELETE FROM conversation_state', []);
@@ -307,6 +316,7 @@ export class ContextSqlStore {
     state.archivedItemCount = parseNum('archivedItemCount', 0);
     state.archivedDigestTail = ContextSqlStore.getMeta(driver, 'archivedDigestTail');
     state.archivedPayloadBytes = parseNum('archivedPayloadBytes', 0);
+    state.archivedSeqMax = parseNum('archivedSeqMax', 0);
     state.lastRequestBytes = ContextSqlStore.getMeta(driver, 'lastRequestBytes');
     state.lastRequestHash = ContextSqlStore.getMeta(driver, 'lastRequestHash');
 
@@ -598,6 +608,57 @@ export class ContextSqlStore {
     e.postDigest = ContextSqlStore.str(rows[0], 'post_digest');
     e.resultJson = ContextSqlStore.str(rows[0], 'result_json');
     return e;
+  }
+
+  // Explicit user-initiated archive purge (raw evidence retained by default; only called on request).
+  // Keeps the newest `keepLatest` archived items by archived_seq; state counters/bytes are updated in
+  // SQL meta and the caller must reload the actor state afterwards.
+  static purgeArchivedItems(driver: SqlDriver, keepLatest: number): ArchivePurgeResult {
+    const res: ArchivePurgeResult = new ArchivePurgeResult();
+    const keepN: number = keepLatest > 0 ? keepLatest : 0;
+    driver.begin();
+    try {
+      const rows: Object[] = driver.query('SELECT archived_seq, payload_bytes FROM archived_items ORDER BY archived_seq DESC', []);
+      if (rows.length <= keepN) {
+        driver.commit();
+        res.remainingCount = rows.length;
+        for (let i: number = 0; i < rows.length; i++) {
+          res.remainingBytes += ContextSqlStore.num(rows[i], 'payload_bytes');
+        }
+        return res;
+      }
+      let cutoffSeq: number = 0;
+      const toDelete: number[] = [];
+      for (let i: number = keepN; i < rows.length; i++) {
+        toDelete.push(ContextSqlStore.num(rows[i], 'archived_seq'));
+      }
+      for (let i: number = 0; i < toDelete.length; i++) {
+        driver.execute('DELETE FROM archived_items WHERE archived_seq=?', [toDelete[i]]);
+        res.removedCount++;
+      }
+      // recompute removed bytes from rows already fetched for i >= keepN; remaining bytes from < keepN
+      for (let i: number = 0; i < rows.length; i++) {
+        const bytes: number = ContextSqlStore.num(rows[i], 'payload_bytes');
+        if (i < keepN) {
+          res.remainingBytes += bytes;
+        } else {
+          res.removedBytes += bytes;
+        }
+      }
+      const oldCount: number = parseInt(ContextSqlStore.getMeta(driver, 'archivedItemCount') || '0', 10);
+      const oldBytes: number = parseInt(ContextSqlStore.getMeta(driver, 'archivedPayloadBytes') || '0', 10);
+      const newCount: number = Math.max(0, oldCount - res.removedCount);
+      const newBytes: number = Math.max(0, oldBytes - res.removedBytes);
+      ContextSqlStore.setMeta(driver, 'archivedItemCount', newCount.toString());
+      ContextSqlStore.setMeta(driver, 'archivedPayloadBytes', newBytes.toString());
+      res.remainingCount = rows.length - res.removedCount;
+      res.remainingBytes = rows.length > keepN || keepN > 0 ? res.remainingBytes : 0;
+      driver.commit();
+      return res;
+    } catch (e) {
+      driver.rollback();
+      throw e as Error;
+    }
   }
 
   // Audit/replay retrieval of archived raw items (append-only evidence table). Newest last by archived_seq.
