@@ -200,6 +200,9 @@ export class ToolBatchState {
   state: string = 'open'; // open|sealed
   calls: ToolCallState[] = [];
   outputItemIds: string[] = [];
+  // When this batch records a live assistant message that also exists in legacy conv.messages,
+  // the base legacyRef keeps idempotent legacy ingestion from duplicating assistant/tool items.
+  legacyRefBase: string = '';
 }
 
 export class ContextUsageRecord {

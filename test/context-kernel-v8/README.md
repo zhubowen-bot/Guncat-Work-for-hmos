@@ -8,7 +8,7 @@ This directory is **validation-only**. It does **not** modify `entry/src/main/et
 # Sandbox blocks node --test worker spawn (EPERM); run test files directly in-process.
 # port-production copies pure ArkTS-compatible TS from entry/src/main/ets/context into gen-prod.
 "C:/Program Files/nodejs/node.exe" test/context-kernel-v8/port-production.mjs
-for f in test/context-kernel-v8/cache-prefix.test.mjs test/context-kernel-v8/files-api.test.mjs test/context-kernel-v8/summary-budget-fault.test.mjs test/context-kernel-v8/production-core.test.mjs test/context-kernel-v8/legacy-ingest.test.mjs test/context-kernel-v8/sql-persistence.test.mjs; do "C:/Program Files/nodejs/node.exe" "$f"; done
+for f in test/context-kernel-v8/cache-prefix.test.mjs test/context-kernel-v8/files-api.test.mjs test/context-kernel-v8/summary-budget-fault.test.mjs test/context-kernel-v8/production-core.test.mjs test/context-kernel-v8/legacy-ingest.test.mjs test/context-kernel-v8/sql-persistence.test.mjs test/context-kernel-v8/live-sync.test.mjs; do "C:/Program Files/nodejs/node.exe" "$f"; done
 ```
 
 Node 25 built-in test runner; no external packages.
@@ -34,6 +34,6 @@ Node 25 built-in test runner; no external packages.
 
 ## Current Status & Limits
 
-- The independent model tests are **validation-only**; additionally `production-core.test.mjs` and `sql-persistence.test.mjs` import production pure TS from `entry/src/main/ets/context/` (ported to `gen-prod/`) and run against Node SQLite with real transactions. None of this is proof of real HarmonyOS RDB or real provider behavior. The production kernel is landed as pure/SQL/actor/service modules (`ContextTypes`, `ContextJson`, `ContextProjection`, `ContextSummary`, `ContextStateOps`, `ContextDeliveryOps`, `ContextDigest`, `ContextFork`, `ContextKernel`, `ContextSqlStore`, `ContextActor`, `ContextSessionService`, plus `ContextRdbDriver.ets` adapter) plus `ContextLoopProjection` (pure) and `service/ContextLoopBridge.ts` (LoopMessage adapter). They are **not yet wired into `AgentLoopService`/`ChatViewModel`** (legacy builders still active).
+- The independent model tests are **validation-only**; additionally `production-core.test.mjs` and `sql-persistence.test.mjs` import production pure TS from `entry/src/main/ets/context/` (ported to `gen-prod/`) and run against Node SQLite with real transactions. None of this is proof of real HarmonyOS RDB or real provider behavior. The production kernel is landed as pure/SQL/actor/service modules (`ContextTypes`, `ContextJson`, `ContextProjection`, `ContextSummary`, `ContextStateOps`, `ContextDeliveryOps`, `ContextDigest`, `ContextFork`, `ContextKernel`, `ContextSqlStore`, `ContextActor`, `ContextSessionService`, plus `ContextRdbDriver.ets` adapter) plus `ContextLoopProjection` (pure) and `service/ContextLoopBridge.ts` (LoopMessage adapter). They are now wired into the active `ChatViewModel` driver loop (with legacy builders only behind the unused non-driver loop). Runtime on device/simulator is still unverified.
 - Not yet covered: real provider Files API API-shape tests, real tokenizer/usage calibration, real HarmonyOS RDB probes (`hdc list targets` currently empty), full compaction/fork/GC/CommitUnknown matrix, 240+ step no-note Oracle. These are next slices under design/33 (updated for v8).
 - Results are recorded in `validation-report.md` after each run.

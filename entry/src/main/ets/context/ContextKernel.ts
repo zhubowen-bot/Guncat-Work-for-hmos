@@ -29,6 +29,8 @@ export class CompleteResponse {
   thinkingSignature: string = '';
   redactedThinking: string = '';
   reasoningItems: string = '';
+  // Optional: legacy conversation message ref this turn corresponds to (idempotent import dedupe).
+  legacyRef: string = '';
 }
 
 export class SummaryResponse {
@@ -253,6 +255,10 @@ export class ContextKernel {
       return res;
     }
     const assistant: ContextItem = ContextStateOps.appendAssistantMessage(this.state, response.text, response.reasoning, response.thinkingSignature, response.redactedThinking, response.reasoningItems);
+    const legacyRef: string = response.legacyRef !== undefined && response.legacyRef !== null ? response.legacyRef : '';
+    if (legacyRef !== '') {
+      assistant.legacyRef = legacyRef;
+    }
     a.state = 'finished';
     a.responseHash = response.responseHash;
     this.recordUsage(a, response.promptTokens, response.completionTokens);
@@ -270,9 +276,13 @@ export class ContextKernel {
       this.state.nextBatchNum++;
       batch.threadId = this.state.activeThreadId;
       batch.state = 'open';
+      batch.legacyRefBase = response.legacyRef !== undefined && response.legacyRef !== null ? response.legacyRef : '';
       for (let i: number = 0; i < response.toolCalls.length; i++) {
         const tc: ToolCallRequest = response.toolCalls[i];
         const callItem: ContextItem = ContextStateOps.appendToolCall(this.state, batch.batchId, i, tc.name, tc.argsJson);
+        if (legacyRef !== '') {
+          callItem.legacyRef = legacyRef + ':call:' + i.toString();
+        }
         const cs: ToolCallState = new ToolCallState();
         cs.callUid = batch.batchId + ':' + i.toString();
         cs.batchId = batch.batchId;
@@ -363,6 +373,9 @@ export class ContextKernel {
         const c: ToolCallState = batch.calls[i];
         const outText: string = c.state === 'completed' ? c.resultText : 'aborted';
         const outItem: ContextItem = ContextStateOps.appendToolOutput(this.state, c.callUid, outText, c.state === 'completed' ? c.isError : false);
+        if (batch.legacyRefBase !== '') {
+          outItem.legacyRef = batch.legacyRefBase + ':out:' + c.ordinal.toString();
+        }
         batch.outputItemIds.push(outItem.itemId);
       }
       batch.state = 'sealed';
@@ -372,14 +385,72 @@ export class ContextKernel {
     return res;
   }
 
+  // Request failed / cancelled / overflow before any response was accepted: release the non-terminal
+  // attempt so the next prepareTurn can plan again. History is untouched.
+  failAttempt(attemptId: string, errorCode: string): KernelResult {
+    const res: KernelResult = new KernelResult();
+    const a: OutboundAttempt | null = this.findAttempt(attemptId);
+    if (a === null) {
+      res.code = 'NOT_FOUND';
+      return res;
+    }
+    if (a.state !== 'prepared' && a.state !== 'armed') {
+      res.code = 'NOT_TERMINAL';
+      return res;
+    }
+    a.state = 'failed_request';
+    a.errorCode = errorCode !== '' ? errorCode : 'request_failed';
+    res.ok = true;
+    res.status = 'ATTEMPT_FAILED';
+    res.attemptId = attemptId;
+    return res;
+  }
+
+  // Cancel in-flight tool execution: remaining calls become aborted, all calls seal with outputs,
+  // and the active run closes conservatively (no partial tool batch keeps the state machine blocked).
+  abortToolBatch(batchId: string, reasonText: string = ''): KernelResult {
+    const res: KernelResult = new KernelResult();
+    const batch: ToolBatchState | null = this.findBatch(batchId);
+    if (batch === null) {
+      res.code = 'BATCH_NOT_FOUND';
+      return res;
+    }
+    if (batch.state !== 'open') {
+      res.ok = true;
+      res.status = 'TOOL_BATCH_SEALED';
+      res.batchId = batchId;
+      return res;
+    }
+    const reason: string = reasonText !== '' ? reasonText : '(执行被取消, 无结果)';
+    for (let i: number = 0; i < batch.calls.length; i++) {
+      const c: ToolCallState = batch.calls[i];
+      if (c.state === 'completed') {
+        continue;
+      }
+      c.state = 'aborted';
+      c.resultText = reason;
+      c.isError = true;
+    }
+    for (let i: number = 0; i < batch.calls.length; i++) {
+      const c: ToolCallState = batch.calls[i];
+      const text: string = c.state === 'completed' ? c.resultText : reason;
+      const outItem: ContextItem = ContextStateOps.appendToolOutput(this.state, c.callUid, text, c.state === 'completed' ? c.isError : true);
+      if (batch.legacyRefBase !== '') {
+        outItem.legacyRef = batch.legacyRefBase + ':out:' + c.ordinal.toString();
+      }
+      batch.outputItemIds.push(outItem.itemId);
+    }
+    batch.state = 'sealed';
+    res.ok = true;
+    res.status = 'TOOL_BATCH_SEALED';
+    res.batchId = batchId;
+    return res;
+  }
+
   requestCompaction(): KernelResult {
     const res: KernelResult = new KernelResult();
     if (this.hasNonTerminalTurnAttempt() || this.hasActiveCompactionAttempt() || this.hasOpenToolBatch()) {
       res.code = 'BLOCKED_IN_FLIGHT';
-      return res;
-    }
-    if (this.state.activeRunId !== '' && this.state.compactionsInRun >= 2) {
-      res.code = 'BLOCKED_COMPACTION_LIMIT';
       return res;
     }
     const t: ContextThreadState = this.activeThread();

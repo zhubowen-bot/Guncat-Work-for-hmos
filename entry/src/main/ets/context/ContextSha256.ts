@@ -111,7 +111,7 @@ export class ContextSha256 {
       h7 = (h7 + h) | 0;
     }
 
-    const parts: string[] = [h0, h1, h2, h3, h4, h5, h6, h7];
+    const parts: number[] = [h0, h1, h2, h3, h4, h5, h6, h7];
     let out: string = '';
     for (let i: number = 0; i < parts.length; i++) {
       const hex: string = (parts[i] >>> 0).toString(16);

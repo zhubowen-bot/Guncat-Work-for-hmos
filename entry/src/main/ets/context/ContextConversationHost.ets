@@ -9,7 +9,11 @@ import { Message } from '../model/Message';
 import { Attachment } from '../model/Attachment';
 import { ToolCallRecord } from '../model/ToolCallRecord';
 import { arrayBufferToBase64, dataUrlToArrayBuffer } from '../common/Utils';
-import { ContextProfile, ContextState, ContextAttachment } from './ContextTypes';
+import { ContextProfile, ContextState, ContextAttachment, RUNTIME_SNAPSHOT_PREFIX, PROJECT_INSTRUCTIONS_PREFIX } from './ContextTypes';
+import { CompleteResponse, ToolCallRequest, SummaryResponse } from './ContextKernel';
+import { FileUploadService } from '../service/FileUploadService';
+import { LLMProtocol } from '../common/LLMProtocol';
+import { ToolImageAttachment } from '../service/AgentLoopService';
 import { Sha256HashProvider, ContextSha256 } from './ContextSha256';
 import { ContextRdbDriver } from './ContextRdbDriver';
 import { ContextActor, CommandOutcome } from './ContextActor';
@@ -81,6 +85,20 @@ class FileLegacyBinarySink extends LegacyBinarySink {
   }
 }
 
+export class HostPlan {
+  ok: boolean = false;
+  code: string = '';
+  status: string = '';
+  attemptId: string = '';
+  batchId: string = '';
+  callUids: string[] = [];
+  checkpointId: string = '';
+  appended: boolean = false;
+  changed: boolean = false;
+  ingestedMessages: number = 0;
+  skippedMessages: number = 0;
+}
+
 export class ContextConversationHost {
   private context: common.UIAbilityContext;
   private convId: string;
@@ -124,8 +142,12 @@ export class ContextConversationHost {
   // invalidation when a previous request frame exists.
   syncProfile(profile: ContextProfile): CommandOutcome {
     this.profile = profile;
-    this.apiConfig = this.apiConfig;
     return this.service.updateProfile(this.nextTxn('profile'), profile);
+  }
+
+  updateConfig(apiConfig: ApiConfig, profile: ContextProfile): void {
+    this.apiConfig = apiConfig;
+    this.syncProfile(profile);
   }
 
   getApiConfig(): ApiConfig {
@@ -222,15 +244,224 @@ export class ContextConversationHost {
     return 'data:' + mime + ';base64,' + arrayBufferToBase64(buf);
   }
 
-  // Import pending legacy messages then build the model-visible LoopMessage[] from kernel projection.
-  buildLoopMessages(conv: Conversation): LoopMessage[] {
-    this.ingestConversation(conv);
+  // Build model-visible LoopMessage[] purely from kernel state (no conv.messages ingestion).
+  // Used inside a live run where steer/user inputs are recorded explicitly at safe boundaries.
+  projectLoopMessages(): LoopMessage[] {
     const self: ContextConversationHost = this;
     const resolver = (attachmentItemId: string, contentSha256: string, fileRef: string): string => {
       return self.readAttachmentDataUrl(attachmentItemId, contentSha256, fileRef);
     };
     return ContextLoopBridge.buildLoopMessages(this.service.getState(), this.hash,
       this.service.getState().activeThreadId, resolver);
+  }
+
+  // Import pending legacy messages then build the model-visible LoopMessage[] from kernel projection.
+  buildLoopMessages(conv: Conversation): LoopMessage[] {
+    this.ingestConversation(conv);
+    return this.projectLoopMessages();
+  }
+
+  private static parsePlan(out: CommandOutcome): HostPlan {
+    const plan: HostPlan = new HostPlan();
+    plan.ok = out.ok;
+    plan.code = out.ok ? '' : out.message;
+    if (out.resultJson === '') {
+      return plan;
+    }
+    try {
+      const obj: Record<string, Object> = JSON.parse(out.resultJson) as Record<string, Object>;
+      if (obj['ok'] !== undefined) {
+        plan.ok = obj['ok'] as boolean;
+      }
+      if (obj['code'] !== undefined) {
+        plan.code = obj['code'] as string;
+      }
+      if (obj['status'] !== undefined) {
+        plan.status = obj['status'] as string;
+      }
+      if (obj['attemptId'] !== undefined) {
+        plan.attemptId = obj['attemptId'] as string;
+      }
+      if (obj['batchId'] !== undefined) {
+        plan.batchId = obj['batchId'] as string;
+      }
+      if (obj['checkpointId'] !== undefined) {
+        plan.checkpointId = obj['checkpointId'] as string;
+      }
+      if (obj['appended'] !== undefined) {
+        plan.appended = obj['appended'] as boolean;
+      }
+      if (obj['changed'] !== undefined) {
+        plan.changed = obj['changed'] as boolean;
+      }
+      if (obj['ingestedMessages'] !== undefined) {
+        plan.ingestedMessages = Number(obj['ingestedMessages']);
+      }
+      if (obj['skippedMessages'] !== undefined) {
+        plan.skippedMessages = Number(obj['skippedMessages']);
+      }
+      if (obj['callUids'] !== undefined) {
+        const arr: Object[] = obj['callUids'] as Object[];
+        for (let i: number = 0; i < arr.length; i++) {
+          plan.callUids.push(arr[i] as string);
+        }
+      }
+    } catch (e) {
+      plan.ok = false;
+      plan.code = 'RESULT_PARSE_FAILED';
+    }
+    return plan;
+  }
+
+  prepareTurn(): HostPlan {
+    return ContextConversationHost.parsePlan(this.service.prepareTurn(this.nextTxn('prep'), {}));
+  }
+
+  armAttempt(attemptId: string): HostPlan {
+    return ContextConversationHost.parsePlan(this.service.armAttempt(this.nextTxn('arm'), attemptId, 0));
+  }
+
+  failAttempt(attemptId: string, errorCode: string): HostPlan {
+    return ContextConversationHost.parsePlan(this.service.failAttempt(this.nextTxn('fail'), attemptId, errorCode));
+  }
+
+  completeTurn(attemptId: string, text: string, reasoning: string, thinkingSignature: string,
+    redactedThinking: string, reasoningItems: string, toolCalls: ToolCallRecord[], finishReason: string,
+    complete: boolean, promptTokens: number, completionTokens: number, legacyMessageId: string): HostPlan {
+    const resp: CompleteResponse = new CompleteResponse();
+    resp.text = text;
+    resp.complete = complete;
+    resp.finishReason = finishReason;
+    resp.reasoning = reasoning;
+    resp.thinkingSignature = thinkingSignature;
+    resp.redactedThinking = redactedThinking;
+    resp.reasoningItems = reasoningItems;
+    resp.promptTokens = promptTokens;
+    resp.completionTokens = completionTokens;
+    resp.legacyRef = legacyMessageId !== '' ? 'legacy:' + legacyMessageId : '';
+    for (let i: number = 0; i < toolCalls.length; i++) {
+      const tc: ToolCallRequest = new ToolCallRequest();
+      tc.name = toolCalls[i].name;
+      tc.argsJson = toolCalls[i].argsJson;
+      resp.toolCalls.push(tc);
+    }
+    resp.responseHash = this.hash.sha256Hex(legacyMessageId + ':' + finishReason + ':' + text + ':' + toolCalls.length.toString());
+    return ContextConversationHost.parsePlan(this.service.completeTurn(this.nextTxn('turn'), attemptId, resp));
+  }
+
+  beginTool(batchId: string, callUid: string): HostPlan {
+    return ContextConversationHost.parsePlan(this.service.beginToolExecution(this.nextTxn('toolb'), batchId, callUid));
+  }
+
+  recordToolResult(batchId: string, callUid: string, outputText: string, isError: boolean): HostPlan {
+    return ContextConversationHost.parsePlan(this.service.recordToolResult(this.nextTxn('toolr'), batchId, callUid, outputText, isError));
+  }
+
+  abortToolBatch(batchId: string, reason: string): HostPlan {
+    return ContextConversationHost.parsePlan(this.service.abortToolBatch(this.nextTxn('toolabort'), batchId, reason));
+  }
+
+  recordUserMessage(text: string, source: string, legacyMessageId: string = ''): HostPlan {
+    const legacyRef: string = legacyMessageId !== '' ? 'legacy:' + legacyMessageId : '';
+    return ContextConversationHost.parsePlan(this.service.recordUserMessage(this.nextTxn('usermsg'), text, source, legacyRef));
+  }
+
+  requestCompaction(): HostPlan {
+    return ContextConversationHost.parsePlan(this.service.requestCompaction(this.nextTxn('creq')));
+  }
+
+  recordCompactionResult(attemptId: string, summaryText: string, complete: boolean, finishReason: string,
+    estimatedOutputTokens: number, maxOutputTokens: number, promptTokens: number, completionTokens: number,
+    hasToolCalls: boolean, responseHash: string, pinnedText: string): HostPlan {
+    const resp: SummaryResponse = new SummaryResponse();
+    resp.summaryText = summaryText;
+    resp.complete = complete;
+    resp.finishReason = finishReason;
+    resp.estimatedOutputTokens = estimatedOutputTokens;
+    resp.maxOutputTokens = maxOutputTokens;
+    resp.promptTokens = promptTokens;
+    resp.completionTokens = completionTokens;
+    resp.hasToolCalls = hasToolCalls;
+    resp.responseHash = responseHash !== '' ? responseHash : this.hash.sha256Hex(summaryText);
+    return ContextConversationHost.parsePlan(this.service.recordCompactionResult(this.nextTxn('cres'), attemptId, resp, pinnedText));
+  }
+
+  // Bind + record one tool-returned image attached to its function_call_output.
+  // DeepSeek official: upload once through Files API -> file_id; public URL direct; otherwise
+  // store raw bytes as a file and pin immutable base64_fallback (no base64 kept in DB/transcript).
+  async recordToolImage(callUid: string, att: ToolImageAttachment): Promise<HostPlan> {
+    if (!att.hasImage()) {
+      const skipped: HostPlan = new HostPlan();
+      skipped.ok = true;
+      skipped.code = 'NO_IMAGE';
+      return skipped;
+    }
+    let mode: string = '';
+    let fileId: string = '';
+    let url: string = '';
+    let contentHash: string = '';
+    let fileRef: string = '';
+    let byteLength: number = 0;
+    const name: string = att.imageName !== '' ? att.imageName : 'tool-image';
+    const mime: string = att.imageMime !== '' ? att.imageMime : 'image/jpeg';
+    if (att.imageFileId !== '') {
+      mode = 'file_id';
+      fileId = att.imageFileId;
+      contentHash = this.hash.sha256Hex('file_id:' + fileId);
+    } else if (att.imageUrl !== '') {
+      mode = 'url';
+      url = att.imageUrl;
+      contentHash = this.hash.sha256Hex(url);
+    } else {
+      let raw: ArrayBuffer | null = att.imageBytes;
+      if (raw === null && att.imageDataUrl !== '') {
+        raw = dataUrlToArrayBuffer(att.imageDataUrl);
+      }
+      if (raw === null) {
+        const bad: HostPlan = new HostPlan();
+        bad.ok = false;
+        bad.code = 'NO_IMAGE_BYTES';
+        return bad;
+      }
+      const rawBuf: ArrayBuffer = raw;
+      const bytes: Uint8Array = new Uint8Array(rawBuf);
+      if (LLMProtocol.supportsFilesApi(this.apiConfig.baseUrl)) {
+        try {
+          const uploaded: string = await FileUploadService.uploadFile(this.apiConfig, name, mime, rawBuf);
+          if (uploaded !== '') {
+            mode = 'file_id';
+            fileId = uploaded;
+          }
+        } catch (e) {
+          mode = '';
+        }
+      }
+      if (mode === '') {
+        mode = 'base64_fallback';
+        const dataUrl: string = 'data:' + mime + ';base64,' + arrayBufferToBase64(rawBuf);
+        const sink: FileLegacyBinarySink = new FileLegacyBinarySink(this.context.filesDir);
+        const stored: StoredLegacyBinary = sink.storeDataUrl(name, mime, dataUrl);
+        contentHash = stored.contentHash;
+        fileRef = stored.fileRef;
+        byteLength = stored.byteLength;
+      } else {
+        contentHash = ContextSha256.hexOfBytes(bytes);
+      }
+    }
+    return ContextConversationHost.parsePlan(this.service.recordToolImage(this.nextTxn('toolimg'), callUid, name, mime,
+      mode, fileId, url, contentHash, byteLength, fileRef));
+  }
+
+  // Host snapshot/project instructions: caller passes the legacy rendered text; kernel owns the
+  // canonical label/suffix and appends only when the content hash changes (at history tail).
+  appendHostSnapshot(channel: string, rawText: string): HostPlan {
+    let body: string = rawText;
+    if (channel === 'project_instructions' && body.startsWith(PROJECT_INSTRUCTIONS_PREFIX)) {
+      body = body.substring(PROJECT_INSTRUCTIONS_PREFIX.length);
+    } else if (channel === 'runtime' && body.startsWith(RUNTIME_SNAPSHOT_PREFIX)) {
+      body = body.substring(RUNTIME_SNAPSHOT_PREFIX.length);
+    }
+    return ContextConversationHost.parsePlan(this.service.appendHostContext(this.nextTxn('host'), channel, body));
   }
 
   appendHostContext(channel: string, rawText: string): CommandOutcome {

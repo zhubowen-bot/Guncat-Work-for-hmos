@@ -61,12 +61,14 @@ export class ContextStateOps {
     return item;
   }
 
-  static appendUserMessage(state: ContextState, text: string): ContextItem {
+  static appendUserMessage(state: ContextState, text: string, source: string = 'user',
+    legacyRef: string = ''): ContextItem {
     const it: ContextItem = new ContextItem();
     it.kind = 'user_message';
     it.role = 'user';
     it.text = text;
-    it.source = 'user';
+    it.source = source;
+    it.legacyRef = legacyRef;
     return ContextStateOps.pushItem(state, it);
   }
 

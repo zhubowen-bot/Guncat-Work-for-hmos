@@ -1,8 +1,8 @@
 === test/context-kernel-v8/cache-prefix.test.mjs ===
-✔ cache: append-only turns, tool batches, host snapshots keep byte-identical prefix; restart identical (4.05ms)
-✔ cache: compaction is the only explicit prefix rewrite; after it append-only resumes (1.431ms)
-✔ cache: any in-place rewrite of old history without compaction is detected (0.3585ms)
-✔ cache: profile change requires explicit invalidation and requests are deterministic (0.3441ms)
+✔ cache: append-only turns, tool batches, host snapshots keep byte-identical prefix; restart identical (5.2723ms)
+✔ cache: compaction is the only explicit prefix rewrite; after it append-only resumes (1.6062ms)
+✔ cache: any in-place rewrite of old history without compaction is detected (0.3972ms)
+✔ cache: profile change requires explicit invalidation and requests are deterministic (0.3273ms)
 ℹ tests 4
 ℹ suites 0
 ℹ pass 4
@@ -10,11 +10,11 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 12.6055
+ℹ duration_ms 14.2797
 === test/context-kernel-v8/files-api.test.mjs ===
-✔ Files API: uploads once before first request, reuses persisted file_id across turns/tool loop/restart; no base64 (3.7932ms)
-✔ Files API fallback: upload failure fixes base64_fallback mode forever and bytes stay identical (1.3816ms)
-✔ Files API: public URL binds to url mode, no upload/base64; tool images reuse Files API and stay after outputs (0.9329ms)
+✔ Files API: uploads once before first request, reuses persisted file_id across turns/tool loop/restart; no base64 (4.3288ms)
+✔ Files API fallback: upload failure fixes base64_fallback mode forever and bytes stay identical (1.4006ms)
+✔ Files API: public URL binds to url mode, no upload/base64; tool images reuse Files API and stay after outputs (0.8449ms)
 ℹ tests 3
 ℹ suites 0
 ℹ pass 3
@@ -22,12 +22,12 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 11.3287
+ℹ duration_ms 13.1654
 === test/context-kernel-v8/summary-budget-fault.test.mjs ===
-✔ free-text summary: only basic checks; unstructured prose accepted (not boxing the model) (1.2889ms)
-✔ fixed 1M budget: 1M hard budget, 850k threshold, small-window models unsupported (0.2427ms)
-✔ commit-unknown recovery: committed txn recovered from ledger; before-commit txn absent; restart request bytes identical (1.8688ms)
-✔ compaction summary is free-form and installation stays explicit prefix invalidation (1.5728ms)
+✔ free-text summary: only basic checks; unstructured prose accepted (not boxing the model) (1.3445ms)
+✔ fixed 1M budget: 1M hard budget, 850k threshold, small-window models unsupported (0.2489ms)
+✔ commit-unknown recovery: committed txn recovered from ledger; before-commit txn absent; restart request bytes identical (1.7914ms)
+✔ compaction summary is free-form and installation stays explicit prefix invalidation (1.1904ms)
 ℹ tests 4
 ℹ suites 0
 ℹ pass 4
@@ -35,16 +35,16 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 11.4612
+ℹ duration_ms 10.8597
 === test/context-kernel-v8/production-core.test.mjs ===
-✔ production pure kernel: cache prefix stable across turns/tools/host snapshots, restart bytes equal (3.2266ms)
-✔ production pure kernel: Files API binding before first request is immutable and no base64 is stored in items (1.1674ms)
-✔ production pure kernel: compaction requires explicit invalidation; tamper detected; free summary and 1M budget basic (1.4779ms)
-✔ production pure kernel: inputs/item_delivery pending -> sampled/excluded; attachments follow parent; raw path excludes old branches (1.2282ms)
-✔ production pure kernel: fork after user excludes future items, T1 archived read-only, T2 starts with prefix/H_T2; new T2 write works (0.9802ms)
-✔ production kernel: prepare/arm/complete turn, tool batch execution+seal, two-phase compaction, explicit cache invalidation (2.5088ms)
-✔ production loop projection: reasoning preserved, tool calls grouped with outputs, Files API modes projected, append-only prefix stable (0.9996ms)
-✔ production SHA-256 provider matches node:crypto across empty/ascii/CJK/emoji/block boundaries/large input (8.7245ms)
+✔ production pure kernel: cache prefix stable across turns/tools/host snapshots, restart bytes equal (5.0774ms)
+✔ production pure kernel: Files API binding before first request is immutable and no base64 is stored in items (1.1177ms)
+✔ production pure kernel: compaction requires explicit invalidation; tamper detected; free summary and 1M budget basic (0.9374ms)
+✔ production pure kernel: inputs/item_delivery pending -> sampled/excluded; attachments follow parent; raw path excludes old branches (1.5112ms)
+✔ production pure kernel: fork after user excludes future items, T1 archived read-only, T2 starts with prefix/H_T2; new T2 write works (1.1822ms)
+✔ production kernel: prepare/arm/complete turn, tool batch execution+seal, two-phase compaction, explicit cache invalidation (2.3926ms)
+✔ production loop projection: reasoning preserved, tool calls grouped with outputs, Files API modes projected, append-only prefix stable (1.7179ms)
+✔ production SHA-256 provider matches node:crypto across empty/ascii/CJK/emoji/block boundaries/large input (10.1913ms)
 ℹ tests 8
 ℹ suites 0
 ℹ pass 8
@@ -52,9 +52,9 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 32.0134
+ℹ duration_ms 36.5071
 === test/context-kernel-v8/legacy-ingest.test.mjs ===
-✔ production legacy ingest: one-time migration, idempotent re-run, bindings pinned, reasoning/tool results preserved, frame valid (6.7285ms)
+✔ production legacy ingest: one-time migration, idempotent re-run, bindings pinned, reasoning/tool results preserved, frame valid (9.0972ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -62,16 +62,16 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 13.0559
+ℹ duration_ms 17.0301
 === test/context-kernel-v8/sql-persistence.test.mjs ===
-(node:30876) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(node:48468) ExperimentalWarning: SQLite is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
-✔ production SQL store: full kernel state commit/load roundtrip preserves digest and byte-identical cache prefix (8.1442ms)
-✔ production SQL store: before-commit failure rolls back; commit-lost-response keeps committed state recoverable from ledger (3.6344ms)
-✔ production actor: ledger idempotency, commit-unknown reconciliation, reopen state/prefix consistent (5.093ms)
-✔ production session service: full turn/tool/compaction flow through actor+SQLite; idempotent replay; reopen digest/prefix identical (22.6377ms)
-✔ production SQL store: legacy-ingested reasoning/tool-call ids/interrupted flags/bindings/legacyRef survive commit+reopen and re-ingest stays idempotent (3.1918ms)
-✔ production session service: profile switch requires explicit profile_change invalidation and resumes append-only; transactional legacy ingest (8.4599ms)
+✔ production SQL store: full kernel state commit/load roundtrip preserves digest and byte-identical cache prefix (9.4788ms)
+✔ production SQL store: before-commit failure rolls back; commit-lost-response keeps committed state recoverable from ledger (4.8792ms)
+✔ production actor: ledger idempotency, commit-unknown reconciliation, reopen state/prefix consistent (7.3173ms)
+✔ production session service: full turn/tool/compaction flow through actor+SQLite; idempotent replay; reopen digest/prefix identical (24.6141ms)
+✔ production SQL store: legacy-ingested reasoning/tool-call ids/interrupted flags/bindings/legacyRef survive commit+reopen and re-ingest stays idempotent (3.9181ms)
+✔ production session service: profile switch requires explicit profile_change invalidation and resumes append-only; transactional legacy ingest (8.6467ms)
 ℹ tests 6
 ℹ suites 0
 ℹ pass 6
@@ -79,4 +79,16 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 61.1998
+ℹ duration_ms 70.6662
+=== test/context-kernel-v8/live-sync.test.mjs ===
+(node:39664) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ live sync: kernel turn/tool/tool-image/reminder/steer explicitly recorded; legacy re-ingest of conv.messages skips live turn; compaction uses free text + pinnedText and invalidates once (27.9503ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 34.6004

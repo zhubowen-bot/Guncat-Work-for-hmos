@@ -91,7 +91,7 @@ export class ContextDigest {
       itemDeliveries: deliveries,
       inputs: inputs,
       attempts: state.attempts.map(a => ({ attemptId: a.attemptId, kind: a.kind, state: a.state, threadId: a.threadId, baseGeneration: a.baseGeneration, baseHeadSequence: a.baseHeadSequence, baseCheckpointId: a.baseCheckpointId, coveredItemIds: a.coveredItemIds, coveredInputIds: a.coveredInputIds, responseHash: a.responseHash, errorCode: a.errorCode })),
-      toolBatches: state.toolBatches.map(b => ({ batchId: b.batchId, threadId: b.threadId, state: b.state, calls: b.calls.map(c => ({ callUid: c.callUid, ordinal: c.ordinal, toolName: c.toolName, state: c.state, resultText: c.resultText, isError: c.isError })), outputItemIds: b.outputItemIds })),
+      toolBatches: state.toolBatches.map(b => ({ batchId: b.batchId, threadId: b.threadId, state: b.state, legacyRefBase: b.legacyRefBase, calls: b.calls.map(c => ({ callUid: c.callUid, ordinal: c.ordinal, toolName: c.toolName, state: c.state, resultText: c.resultText, isError: c.isError })), outputItemIds: b.outputItemIds })),
       activeRunId: state.activeRunId,
       runGeneration: state.runGeneration,
       itemCount: state.items.length,

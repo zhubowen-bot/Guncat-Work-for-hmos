@@ -41,7 +41,7 @@ export class ContextSqlStore {
     'CREATE TABLE IF NOT EXISTS item_deliveries(thread_id TEXT, item_id TEXT, state TEXT, PRIMARY KEY(thread_id, item_id))',
     'CREATE TABLE IF NOT EXISTS inputs(input_id TEXT PRIMARY KEY, client_message_id TEXT UNIQUE, kind TEXT, payload_ref TEXT, state TEXT, acceptance_order INTEGER, materialized_thread_id TEXT, materialized_item_id TEXT, history_sequence INTEGER)',
     'CREATE TABLE IF NOT EXISTS attempts(attempt_id TEXT PRIMARY KEY, kind TEXT, state TEXT, thread_id TEXT, base_generation INTEGER, base_head_sequence INTEGER, base_checkpoint_id TEXT, covered_item_ids_json TEXT, covered_input_ids_json TEXT, request_digest TEXT, estimated_tokens INTEGER, response_hash TEXT, error_code TEXT, summary_text TEXT, request_bytes_hash TEXT, created_at INTEGER)',
-    'CREATE TABLE IF NOT EXISTS tool_batches(batch_id TEXT PRIMARY KEY, thread_id TEXT, state TEXT, output_item_ids_json TEXT)',
+    'CREATE TABLE IF NOT EXISTS tool_batches(batch_id TEXT PRIMARY KEY, thread_id TEXT, state TEXT, output_item_ids_json TEXT, legacy_ref_base TEXT)',
     'CREATE TABLE IF NOT EXISTS tool_calls(call_uid TEXT PRIMARY KEY, batch_id TEXT, ordinal INTEGER, tool_name TEXT, state TEXT, result_text TEXT, item_id TEXT, is_error INTEGER)',
     'CREATE TABLE IF NOT EXISTS usage_records(seq INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id TEXT, provider TEXT, model TEXT, prompt_tokens INTEGER, completion_tokens INTEGER, cost_micros INTEGER)',
     'CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT, payload_json TEXT)',
@@ -170,7 +170,7 @@ export class ContextSqlStore {
     driver.execute('DELETE FROM tool_calls', []);
     for (let i: number = 0; i < state.toolBatches.length; i++) {
       const b: ToolBatchState = state.toolBatches[i];
-      driver.execute('INSERT INTO tool_batches(batch_id,thread_id,state,output_item_ids_json) VALUES(?,?,?,?)', [b.batchId, b.threadId, b.state, JSON.stringify(b.outputItemIds)]);
+      driver.execute('INSERT INTO tool_batches(batch_id,thread_id,state,output_item_ids_json,legacy_ref_base) VALUES(?,?,?,?,?)', [b.batchId, b.threadId, b.state, JSON.stringify(b.outputItemIds), b.legacyRefBase]);
       for (let k: number = 0; k < b.calls.length; k++) {
         const c: ToolCallState = b.calls[k];
         driver.execute('INSERT INTO tool_calls(call_uid,batch_id,ordinal,tool_name,state,result_text,item_id,is_error) VALUES(?,?,?,?,?,?,?,?)', [c.callUid, b.batchId, c.ordinal, c.toolName, c.state, c.resultText, c.itemId, ContextSqlStore.boolInt(c.isError)]);
@@ -390,6 +390,7 @@ export class ContextSqlStore {
       b.threadId = ContextSqlStore.str(batchRows[i], 'thread_id');
       b.state = ContextSqlStore.str(batchRows[i], 'state');
       b.outputItemIds = JSON.parse(ContextSqlStore.str(batchRows[i], 'output_item_ids_json') || '[]') as string[];
+      b.legacyRefBase = ContextSqlStore.str(batchRows[i], 'legacy_ref_base');
       const crows: Object[] = driver.query('SELECT * FROM tool_calls WHERE batch_id=?', [b.batchId]);
       for (let k: number = 0; k < crows.length; k++) {
         const c: ToolCallState = new ToolCallState();

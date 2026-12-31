@@ -1,7 +1,7 @@
 // ContextSessionService: production integration entry for ChatViewModel/AgentLoop adapters.
 // Every command runs through ContextActor (SQL/RDB transaction + ledger idempotency + recovery),
 // while kernel behavior stays in ContextKernel/ContextStateOps. No HarmonyOS imports here.
-import { ContextState, ContextProfile, HashProvider } from './ContextTypes';
+import { ContextState, ContextProfile, ContextItem, HashProvider } from './ContextTypes';
 import { ContextActor, CommandOutcome } from './ContextActor';
 import { ContextKernel, CompleteResponse, SummaryResponse, KernelResult } from './ContextKernel';
 import { ContextStateOps } from './ContextStateOps';
@@ -121,6 +121,44 @@ export class ContextSessionService {
     });
   }
 
+  // Host/harness-injected user-role message (steer injection, repeat reminder, etc.) appended at tail.
+  recordUserMessage(txnId: string, text: string, source: string, legacyRef: string = ''): CommandOutcome {
+    return this.actor.submit(txnId, 'record_user_message', (st: ContextState): string => {
+      const it: ContextItem = ContextStateOps.appendUserMessage(st, text, source, legacyRef);
+      return '{"ok":true,"itemId":"' + it.itemId + '"}';
+    });
+  }
+
+  // Tool output image attachment: records binary pointer/hash + immutable binding on the output item.
+  recordToolImage(txnId: string, callUid: string, name: string, mime: string, mode: string,
+    fileId: string, url: string, contentHash: string, byteLength: number, fileRef: string): CommandOutcome {
+    return this.actor.submit(txnId, 'record_tool_image', (st: ContextState): string => {
+      let outItem: ContextItem | null = null;
+      for (let i: number = 0; i < st.items.length; i++) {
+        const it: ContextItem = st.items[i];
+        if (it.kind === 'function_call_output' && it.callUid === callUid) {
+          outItem = it;
+        }
+      }
+      if (outItem === null) {
+        return '{"ok":false,"code":"OUTPUT_ITEM_NOT_FOUND"}';
+      }
+      const out: ContextItem = outItem;
+      let ordinal: number = 0;
+      for (let i: number = 0; i < st.items.length; i++) {
+        const it: ContextItem = st.items[i];
+        if (it.kind === 'attachment' && it.parentItemId === out.itemId) {
+          ordinal++;
+        }
+      }
+      const attItem: ContextItem = ContextStateOps.appendAttachment(st, out.itemId, 'tool_output', ordinal, name, mime,
+        'image', 'tool_image', contentHash, byteLength, fileRef);
+      const endpointKey: string = ContextProjection.endpointKey(st.profile, this.hash);
+      ContextStateOps.registerAttachmentBinding(st, attItem.itemId, endpointKey, mode, fileId, url, contentHash, txnId);
+      return '{"ok":true,"attachmentItemId":"' + attItem.itemId + '"}';
+    });
+  }
+
   prepareTurn(txnId: string, inputTexts: Record<string, string>): CommandOutcome {
     return this.run(txnId, 'prepare_turn', (st: ContextState, k: ContextKernel): KernelResult => k.prepareTurn(inputTexts));
   }
@@ -139,6 +177,14 @@ export class ContextSessionService {
 
   recordToolResult(txnId: string, batchId: string, callUid: string, outputText: string, isError: boolean = false): CommandOutcome {
     return this.run(txnId, 'record_tool', (st: ContextState, k: ContextKernel): KernelResult => k.recordToolResult(batchId, callUid, outputText, isError));
+  }
+
+  failAttempt(txnId: string, attemptId: string, errorCode: string): CommandOutcome {
+    return this.run(txnId, 'fail_attempt', (st: ContextState, k: ContextKernel): KernelResult => k.failAttempt(attemptId, errorCode));
+  }
+
+  abortToolBatch(txnId: string, batchId: string, reasonText: string = ''): CommandOutcome {
+    return this.run(txnId, 'abort_tool_batch', (st: ContextState, k: ContextKernel): KernelResult => k.abortToolBatch(batchId, reasonText));
   }
 
   requestCompaction(txnId: string): CommandOutcome {
