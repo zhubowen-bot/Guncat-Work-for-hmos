@@ -34,12 +34,19 @@ export class SlashCommandCatalog {
     let purge: SlashCommandDefinition = new SlashCommandDefinition();
     purge.name = SlashCommandCatalog.PURGE_NAME;
     purge.title = '清理上下文归档';
-    purge.description = '查看本会话压缩后归档的原始证据数量；需再发送确认命令才会真正清理。';
+    purge.description = '查看并清理本会话压缩后归档的原始证据；执行前会弹窗再次确认，释放存储且不可恢复，不影响当前上下文与钉住约束。';
+    return [compact, storage, purge];
+  }
+
+  // Legacy typing-only command from the previous two-step UX: kept resolvable so an already-typed
+  // /purge-archive-confirm still works, but hidden from the command panel (users only see one
+  // "清理上下文归档" entry and confirm via the dialog buttons).
+  private static hidden(): SlashCommandDefinition[] {
     let purgeConfirm: SlashCommandDefinition = new SlashCommandDefinition();
     purgeConfirm.name = SlashCommandCatalog.PURGE_CONFIRM_NAME;
     purgeConfirm.title = '确认清理上下文归档';
     purgeConfirm.description = '确认清空本会话归档原始证据并释放存储估算；不可恢复，不影响当前上下文与钉住约束。';
-    return [compact, storage, purge, purgeConfirm];
+    return [purgeConfirm];
   }
 
   static rank(query: string, limit: number): SlashCommandDefinition[] {
@@ -78,7 +85,7 @@ export class SlashCommandCatalog {
   // 当前只接受无参数命令；后续带参命令仍可沿用同一注册与解析入口。
   static resolveInvocation(text: string): SlashCommandDefinition | null {
     let value: string = text.trim();
-    let commands: SlashCommandDefinition[] = SlashCommandCatalog.all();
+    let commands: SlashCommandDefinition[] = SlashCommandCatalog.all().concat(SlashCommandCatalog.hidden());
     for (let i: number = 0; i < commands.length; i++) {
       if (value === commands[i].name) {
         return commands[i];

@@ -478,7 +478,8 @@ export class ContextKernel {
     return res;
   }
 
-  recordToolResult(batchId: string, callUid: string, outputText: string, isError: boolean = false): KernelResult {
+  recordToolResult(batchId: string, callUid: string, outputText: string, isError: boolean = false,
+    allowPending: boolean = false): KernelResult {
     const res: KernelResult = new KernelResult();
     const batch: ToolBatchState | null = this.findBatch(batchId);
     if (batch === null || batch.state !== 'open') {
@@ -492,7 +493,7 @@ export class ContextKernel {
         break;
       }
     }
-    if (target === null || target.state !== 'executing') {
+    if (target === null || (target.state !== 'executing' && !(allowPending && target.state === 'pending'))) {
       res.code = 'CALL_NOT_EXECUTING';
       return res;
     }

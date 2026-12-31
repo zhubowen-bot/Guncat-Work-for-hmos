@@ -65,6 +65,7 @@ port('common/LoopMetrics.ts', 'LoopMetrics.ts', []);
 port('common/ToolScheduler.ts', 'ToolScheduler.ts', []);
 port('common/SessionLogAggregator.ts', 'SessionLogAggregator.ts', []);
 port('common/SessionLogSearch.ts', 'SessionLogSearch.ts', []);
+port('common/AnthropicThinking.ts', 'AnthropicThinking.ts', []);
 port('common/PromptBudget.ts', 'PromptBudget.ts', []);
 port('common/ContextCompression.ts', 'ContextCompression.ts', []);
 port('common/FaultInjector.ts', 'FaultInjector.ts', []);

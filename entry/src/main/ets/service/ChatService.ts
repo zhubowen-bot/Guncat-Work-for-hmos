@@ -29,6 +29,23 @@ import { LOCAL_SEARCH_TOOL_NAME, LOCAL_SEARCH_TOOL_DESC_CHAT, LOCAL_SEARCH_TOOL_
 import { HarnessTools } from './HarnessTools';
 import { FileUploadService } from './FileUploadService';
 import { dataUrlToArrayBuffer, isHttpUrl } from '../common/Utils';
+import { AnthropicThinking, ThinkingBlockInput, ThinkingBlockPolicy } from '../common/AnthropicThinking';
+
+function chatThinkingBlocks(m: Message, thinkingEnabled: boolean, allowUnsigned: boolean,
+  requireBlockOnToolUse: boolean, toolCallCount: number): Object[] {
+  const input: ThinkingBlockInput = new ThinkingBlockInput();
+  input.reasoning = m.reasoning;
+  input.thinkingSignature = m.thinkingSignature;
+  input.redactedThinking = m.redactedThinking;
+  input.reasoningFromHistory = true;
+  input.toolCallCount = toolCallCount;
+  const policy: ThinkingBlockPolicy = new ThinkingBlockPolicy();
+  policy.thinkingEnabled = thinkingEnabled;
+  policy.allowUnsignedHistory = allowUnsigned;
+  policy.requireBlockOnToolUse = requireBlockOnToolUse;
+  policy.allowRedactedThinking = !requireBlockOnToolUse;
+  return AnthropicThinking.blocks(input, policy);
+}
 
 export class StreamAccumulator {
   decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
@@ -643,19 +660,12 @@ function buildAnthropicBody(config: ApiConfig, agent: Agent | null,
     if (m.role === 'assistant' && m.toolCalls.length > 0) {
       // 本地工具循环: assistant(thinking? + text? + tool_use) + user(tool_result)。
       // 思考模式下带 tool_use 的 assistant 消息必须回传思考块(置于首位, 与工作模式同规则):
-      // 有思考文本即回传, 签名随消息持久化后原样携带
+      // 有思考文本即回传, 签名随消息持久化后原样携带; DeepSeek Anthropic 兼容端点即使
+      // 思考文本为空也要求回传 thinking 块(由 AnthropicThinking 统一注入空块)。
       let allowUnsigned: boolean = !LLMProtocol.isOfficialAnthropic(config.baseUrl);
-      let blocks: Object[] = [];
-      if (thinkingEnabled && m.redactedThinking !== '') {
-        blocks.push({ type: 'redacted_thinking', data: m.redactedThinking });
-      } else if (thinkingEnabled && m.reasoning !== '' &&
-        (m.thinkingSignature !== '' || allowUnsigned)) {
-        let thinkingBlock: Record<string, Object> = { type: 'thinking', thinking: m.reasoning };
-        if (m.thinkingSignature !== '') {
-          thinkingBlock['signature'] = m.thinkingSignature;
-        }
-        blocks.push(thinkingBlock);
-      }
+      let requireBlockOnToolUse: boolean = AnthropicThinking.requiresBlockOnToolUse(config.baseUrl, config.model);
+      let blocks: Object[] = chatThinkingBlocks(m, thinkingEnabled, allowUnsigned,
+        requireBlockOnToolUse, m.toolCalls.length);
       if (m.content !== '') {
         blocks.push({ type: 'text', text: m.content });
       }
@@ -683,17 +693,9 @@ function buildAnthropicBody(config: ApiConfig, agent: Agent | null,
       // 跨轮次思考记忆: 历史 assistant 的 thinking 块同样回传(置于消息首位)。
       // 签名随消息持久化; 官方端点对无签名块会 400, 仅在其上跳过"无签名历史"组合。
       let allowUnsigned: boolean = !LLMProtocol.isOfficialAnthropic(config.baseUrl);
-      let blocks: Object[] = [];
-      if (thinkingEnabled && m.redactedThinking !== '') {
-        blocks.push({ type: 'redacted_thinking', data: m.redactedThinking });
-      } else if (thinkingEnabled && m.reasoning !== '' &&
-        (m.thinkingSignature !== '' || allowUnsigned)) {
-        let thinkingBlock: Record<string, Object> = { type: 'thinking', thinking: m.reasoning };
-        if (m.thinkingSignature !== '') {
-          thinkingBlock['signature'] = m.thinkingSignature;
-        }
-        blocks.push(thinkingBlock);
-      }
+      let requireBlockOnToolUse: boolean = AnthropicThinking.requiresBlockOnToolUse(config.baseUrl, config.model);
+      let blocks: Object[] = chatThinkingBlocks(m, thinkingEnabled, allowUnsigned,
+        requireBlockOnToolUse, 0);
       if (m.content !== '') {
         blocks.push({ type: 'text', text: m.content });
       }

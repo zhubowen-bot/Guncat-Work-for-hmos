@@ -56,6 +56,9 @@ export struct MessageInputView {
   // 正在输入的斜杠命令与候选项和 @引用状态完全独立, 互不覆盖
   @State private slashQuery: SlashCommandQuery | null = null;
   @State private slashCandidates: SlashCommandDefinition[] = [];
+  // The popup is rendered as an overlay via bindPopup so it never grows the input column and never
+  // pushes the tool-capsule row / input box under the keyboard.
+  @State private slashPopupVisible: boolean = false;
   private textCtl: TextAreaController = new TextAreaController();
 
   aboutToAppear(): void {
@@ -163,12 +166,14 @@ export struct MessageInputView {
     this.closeMention();
     this.slashQuery = query;
     this.slashCandidates = candidates;
+    this.slashPopupVisible = true;
   }
 
   private closeSlashCommands(): void {
-    if (this.slashQuery !== null || this.slashCandidates.length > 0) {
+    if (this.slashQuery !== null || this.slashCandidates.length > 0 || this.slashPopupVisible) {
       this.slashQuery = null;
       this.slashCandidates = [];
+      this.slashPopupVisible = false;
     }
   }
 
@@ -210,9 +215,6 @@ export struct MessageInputView {
 
   build() {
     Column() {
-      if (this.slashQuery !== null && this.slashCandidates.length > 0) {
-        this.buildSlashCommandPopup()
-      }
       // 候选层挂在输入容器正上方(而不是糊在整个屏幕上): 手指还在输入框附近, 选完继续打字
       if (this.mention !== null && this.mentionCandidates.length > 0) {
         this.buildMentionPopup()
@@ -270,6 +272,28 @@ export struct MessageInputView {
       // 浅色模式下页面与容器同为白色, 一圈 10% 黑描边给悬浮层收边; 深色模式是 12% 白
       .border({ width: 1, color: $r('app.color.border') })
       .shadow({ radius: 24, color: '#14000000', offsetX: 0, offsetY: 6 })
+      .bindPopup(this.slashPopupVisible, {
+        builder: this.buildSlashCommandPopup,
+        placement: Placement.Top,
+        enableArrow: false,
+        autoCancel: true,
+        mask: { color: Color.Transparent },
+        showInSubWindow: false,
+        width: '100%',
+        radius: 0,
+        popupColor: Color.Transparent,
+        backgroundBlurStyle: BlurStyle.NONE,
+        targetSpace: 6,
+        onStateChange: (e: PopupStateChangeParam) => {
+          if (this.slashPopupVisible !== e.isVisible) {
+            this.slashPopupVisible = e.isVisible;
+          }
+          if (!e.isVisible) {
+            this.slashQuery = null;
+            this.slashCandidates = [];
+          }
+        }
+      })
     }
     .width('100%')
     // 与上方工具胶囊行使用同一组左右留白, 保证输入容器与胶囊左边对齐
@@ -284,7 +308,6 @@ export struct MessageInputView {
           .fontSize(11)
           .fontColor($r('app.color.text_secondary'))
           .layoutWeight(1)
-          .copyOption(CopyOptions.LocalDevice)
       }
       .width('100%')
       .padding({ left: 12, right: 12, top: 8, bottom: 4 })
@@ -293,24 +316,22 @@ export struct MessageInputView {
         Column() {
           ForEach(this.slashCandidates, (command: SlashCommandDefinition) => {
             Row({ space: 10 }) {
-              SymbolGlyph($r('sys.symbol.arrow_down_to_line'))
-                .fontSize(15)
-                .fontColor([$r('app.color.brand')])
+              this.slashCommandIcon(command)
               Column({ space: 3 }) {
                 Text(command.title)
                   .fontSize(13)
                   .fontWeight(FontWeight.Medium)
                   .fontColor($r('app.color.text_primary'))
-                  .copyOption(CopyOptions.LocalDevice)
                 Text(command.description)
                   .fontSize(11)
                   .fontColor($r('app.color.text_secondary'))
                   .maxLines(2)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .copyOption(CopyOptions.LocalDevice)
               }
               .alignItems(HorizontalAlign.Start)
               .layoutWeight(1)
+              // 文案/说明区域不拦截触摸，点击整行任意位置（包括文字）都由外层 Row 处理
+              .hitTestBehavior(HitTestMode.None)
             }
             .width('100%')
             .padding({ left: 12, right: 12, top: 9, bottom: 9 })
@@ -321,10 +342,12 @@ export struct MessageInputView {
         }
         .width('100%')
       }
-      .constraintSize({ maxHeight: 232 })
-      .scrollBar(BarState.Off)
+      .constraintSize({ maxHeight: 168 })
+      .scrollBar(BarState.On)
+      .scrollBarWidth(4)
+      .scrollBarColor($r('app.color.text_tertiary'))
       .width('100%')
-      .padding({ bottom: 6 })
+      .padding({ bottom: 4 })
     }
     .width('100%')
     .margin({ bottom: 8 })
@@ -333,6 +356,23 @@ export struct MessageInputView {
     .borderRadius(18)
     .shadow({ radius: 18, color: '#1A000000', offsetX: 0, offsetY: 4 })
     .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  slashCommandIcon(command: SlashCommandDefinition) {
+    if (command.name === SlashCommandCatalog.COMPACT_NAME) {
+      SymbolGlyph($r('sys.symbol.rectangle_stack'))
+        .fontSize(16)
+        .fontColor([$r('app.color.brand')])
+    } else if (command.name === SlashCommandCatalog.STORAGE_NAME) {
+      SymbolGlyph($r('sys.symbol.histogram'))
+        .fontSize(16)
+        .fontColor([$r('app.color.brand')])
+    } else {
+      SymbolGlyph($r('sys.symbol.trash'))
+        .fontSize(16)
+        .fontColor([$r('app.color.danger')])
+    }
   }
 
   @Builder

@@ -301,7 +301,7 @@ export class ContextProjection {
 
   // Pure composition of the deterministic framed request (no state mutation). Used for budget
   // evaluation/audit without consuming pending invalidation.
-  static composeFrame(state: ContextState, hash: HashProvider): RequestFrame {
+  static composeFrame(state: ContextState, hash: HashProvider, withHash: boolean = true): RequestFrame {
     const profileHash: string = ContextProjection.profileHash(state.profile, hash);
     const header: string = CanonicalJson.encode({
       version: 'v8-request-1',
@@ -316,7 +316,8 @@ export class ContextProjection {
       frames.push(CanonicalJson.encode(blocks[i]));
     }
     const bytes: string = header + '\n' + frames.join('\n');
-    const frameHash: string = hash.sha256Hex(bytes);
+    // Budget evaluation only needs byte length; avoid hashing the whole frame on every step.
+    const frameHash: string = withHash ? hash.sha256Hex(bytes) : '';
     const frame: RequestFrame = new RequestFrame();
     frame.bytes = bytes;
     frame.hash = frameHash;

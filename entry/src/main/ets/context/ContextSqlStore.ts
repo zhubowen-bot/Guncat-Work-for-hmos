@@ -104,26 +104,48 @@ export class ContextSqlStore {
   }
 
   static saveStateRows(driver: SqlDriver, state: ContextState): void {
-    ContextSqlStore.setMeta(driver, 'schema_version', 'v8');
-    ContextSqlStore.setMeta(driver, 'profile_json', JSON.stringify(state.profile));
-    ContextSqlStore.setMeta(driver, 'nextSeq', state.nextSeq.toString());
-    ContextSqlStore.setMeta(driver, 'nextItemNum', state.nextItemNum.toString());
-    ContextSqlStore.setMeta(driver, 'nextCheckpointNum', state.nextCheckpointNum.toString());
-    ContextSqlStore.setMeta(driver, 'nextInputOrder', state.nextInputOrder.toString());
-    ContextSqlStore.setMeta(driver, 'nextInputNum', state.nextInputNum.toString());
-    ContextSqlStore.setMeta(driver, 'nextAttemptNum', state.nextAttemptNum.toString());
-    ContextSqlStore.setMeta(driver, 'nextBatchNum', state.nextBatchNum.toString());
-    ContextSqlStore.setMeta(driver, 'nextPinNum', state.nextPinNum.toString());
-    ContextSqlStore.setMeta(driver, 'archivedItemCount', state.archivedItemCount.toString());
-    ContextSqlStore.setMeta(driver, 'archivedDigestTail', state.archivedDigestTail);
-    ContextSqlStore.setMeta(driver, 'archivedPayloadBytes', state.archivedPayloadBytes.toString());
-    ContextSqlStore.setMeta(driver, 'archivedSeqMax', state.archivedSeqMax.toString());
-    ContextSqlStore.setMeta(driver, 'lastRequestHash', state.lastRequestHash);
-    // Store the previous request frame in bounded chunks (HarmonyOS RDB single-row 2MB limit):
-    // a frame below the 850k-token compaction threshold can still exceed 2MB as text.
+    // Read all meta once and batch only changed keys into a single INSERT at the end. Previously
+    // every single tool/turn command issued ~20 independent meta writes + reads plus full rewrites
+    // of threads/checkpoints/deliveries/inputs/pins/snapshots on the UI thread.
+    const existingMeta: Record<string, string> = {};
+    const metaRows: Object[] = driver.query('SELECT key,value FROM meta', []);
+    for (let i: number = 0; i < metaRows.length; i++) {
+      existingMeta[ContextSqlStore.str(metaRows[i], 'key')] = ContextSqlStore.str(metaRows[i], 'value');
+    }
+    const metaOf = (key: string): string => {
+      const v: string | undefined = existingMeta[key];
+      return v !== undefined ? v : '';
+    };
+    const pendingMetaKeys: string[] = [];
+    const pendingMetaValues: string[] = [];
+    const queueMeta = (key: string, value: string): void => {
+      if (metaOf(key) === value) {
+        return;
+      }
+      existingMeta[key] = value;
+      pendingMetaKeys.push(key);
+      pendingMetaValues.push(value);
+    };
+
+    queueMeta('schema_version', 'v8');
+    queueMeta('profile_json', JSON.stringify(state.profile));
+    queueMeta('nextSeq', state.nextSeq.toString());
+    queueMeta('nextItemNum', state.nextItemNum.toString());
+    queueMeta('nextCheckpointNum', state.nextCheckpointNum.toString());
+    queueMeta('nextInputOrder', state.nextInputOrder.toString());
+    queueMeta('nextInputNum', state.nextInputNum.toString());
+    queueMeta('nextAttemptNum', state.nextAttemptNum.toString());
+    queueMeta('nextBatchNum', state.nextBatchNum.toString());
+    queueMeta('nextPinNum', state.nextPinNum.toString());
+    queueMeta('archivedItemCount', state.archivedItemCount.toString());
+    queueMeta('archivedDigestTail', state.archivedDigestTail);
+    queueMeta('archivedPayloadBytes', state.archivedPayloadBytes.toString());
+    queueMeta('archivedSeqMax', state.archivedSeqMax.toString());
+    queueMeta('lastRequestHash', state.lastRequestHash);
+
+    // Store the previous request frame in bounded chunks (HarmonyOS RDB single-row 2MB limit).
     const frameKey: string = state.lastRequestHash + ':' + state.lastRequestBytes.length.toString();
-    const persistedFrameKey: string = ContextSqlStore.getMeta(driver, 'persisted_request_frame_key');
-    if (persistedFrameKey !== frameKey) {
+    if (metaOf('persisted_request_frame_key') !== frameKey) {
       driver.execute('DELETE FROM request_frame_chunks', []);
       const chunkSize: number = 200000;
       let chunkSeq: number = 1;
@@ -132,7 +154,7 @@ export class ContextSqlStore {
         driver.execute('INSERT INTO request_frame_chunks(seq,chunk) VALUES(?,?)', [chunkSeq, state.lastRequestBytes.substring(off, end)]);
         chunkSeq++;
       }
-      ContextSqlStore.setMeta(driver, 'persisted_request_frame_key', frameKey);
+      queueMeta('persisted_request_frame_key', frameKey);
     }
 
     // Durable transcript identities: tiny append-only rows, never rewritten or deleted by archive purge.
@@ -149,12 +171,10 @@ export class ContextSqlStore {
         [ai.itemId, seq, ai.ownerThreadId, ai.historySequence, JSON.stringify(ai), payloadBytes]);
     }
 
-    driver.execute('DELETE FROM conversation_state', []);
-    driver.execute('INSERT INTO conversation_state(id,active_thread_id,active_run_id,run_generation,compactions_in_run,pending_invalidation_reason,pending_invalidation_checkpoint_id,last_profile_hash) VALUES(1,?,?,?,?,?,?,?)',
+    driver.execute('INSERT OR REPLACE INTO conversation_state(id,active_thread_id,active_run_id,run_generation,compactions_in_run,pending_invalidation_reason,pending_invalidation_checkpoint_id,last_profile_hash) VALUES(1,?,?,?,?,?,?,?)',
       [state.activeThreadId, state.activeRunId, state.runGeneration, state.compactionsInRun, state.pendingInvalidationReason, state.pendingInvalidationCheckpointId, state.lastProfileHash]);
 
-    // Incremental item writes: immutability means only new/mutated items (dirtyItemIds) are upserted;
-    // archived raw items are removed from the active table (full evidence lives in archived_items).
+    // Incremental item writes: only new/mutated items (dirtyItemIds) are upserted.
     for (let i: number = 0; i < state.pendingArchivedItems.length; i++) {
       driver.execute('DELETE FROM items WHERE item_id=?', [state.pendingArchivedItems[i].itemId]);
     }
@@ -178,44 +198,70 @@ export class ContextSqlStore {
         [t.threadId, t.parentThreadId, t.baseSequence, t.headSequence, t.nextHistorySequence, t.sampledThroughSequence, t.generation, t.currentCheckpointId, t.status, t.graceRemaining, t.parentCheckpointForFork]);
     }
 
-    driver.execute('DELETE FROM checkpoints', []);
-    for (let i: number = 0; i < state.checkpoints.length; i++) {
-      const c: ContextCheckpoint = state.checkpoints[i];
-      driver.execute('INSERT INTO checkpoints(checkpoint_id,thread_id,seq,parent_checkpoint_id,base_head_sequence,installed_through_sequence,replacement_item_ids_json,summary_item_id,memory_snapshot_json,carried_sampled_through_sequence) VALUES(?,?,?,?,?,?,?,?,?,?)',
-        [c.checkpointId, c.threadId, c.seq, c.parentCheckpointId, c.baseHeadSequence, c.installedThroughSequence, JSON.stringify(c.replacementItemIds), c.summaryItemId, c.memorySnapshotJson, c.carriedSampledThroughSequence]);
+    // Checkpoints change only when a new checkpoint is created (compaction/fork), which always
+    // advances nextCheckpointNum. Avoid rewriting all up-to-8 checkpoint payloads every command.
+    if (metaOf('persisted_checkpoints_next') !== state.nextCheckpointNum.toString()) {
+      driver.execute('DELETE FROM checkpoints', []);
+      for (let i: number = 0; i < state.checkpoints.length; i++) {
+        const c: ContextCheckpoint = state.checkpoints[i];
+        driver.execute('INSERT INTO checkpoints(checkpoint_id,thread_id,seq,parent_checkpoint_id,base_head_sequence,installed_through_sequence,replacement_item_ids_json,summary_item_id,memory_snapshot_json,carried_sampled_through_sequence) VALUES(?,?,?,?,?,?,?,?,?,?)',
+          [c.checkpointId, c.threadId, c.seq, c.parentCheckpointId, c.baseHeadSequence, c.installedThroughSequence, JSON.stringify(c.replacementItemIds), c.summaryItemId, c.memorySnapshotJson, c.carriedSampledThroughSequence]);
+      }
+      queueMeta('persisted_checkpoints_next', state.nextCheckpointNum.toString());
     }
 
-    driver.execute('DELETE FROM attachments', []);
-    for (let i: number = 0; i < state.attachments.length; i++) {
+    // Attachments/bindings are append-only; only insert rows beyond the persisted count.
+    const prevAttachments: number = parseInt(metaOf('persisted_attachments_count') || '0', 10);
+    let attachStart: number = prevAttachments;
+    if (state.attachments.length < prevAttachments) {
+      driver.execute('DELETE FROM attachments', []);
+      attachStart = 0;
+    }
+    for (let i: number = attachStart; i < state.attachments.length; i++) {
       const a: ContextAttachment = state.attachments[i];
-      driver.execute('INSERT INTO attachments(attachment_item_id,owner_thread_id,attachment_id,name,mime,source,kind,workspace_rel_path,sha256,byte_length,file_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+      driver.execute('INSERT OR REPLACE INTO attachments(attachment_item_id,owner_thread_id,attachment_id,name,mime,source,kind,workspace_rel_path,sha256,byte_length,file_ref) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
         [a.attachmentItemId, a.ownerThreadId, a.attachmentId, a.name, a.mime, a.source, a.kind, a.workspaceRelPath, a.sha256, a.byteLength, a.fileRef]);
     }
+    queueMeta('persisted_attachments_count', state.attachments.length.toString());
 
-    driver.execute('DELETE FROM attachment_bindings', []);
-    for (let i: number = 0; i < state.bindings.length; i++) {
+    const prevBindings: number = parseInt(metaOf('persisted_bindings_count') || '0', 10);
+    let bindStart: number = prevBindings;
+    if (state.bindings.length < prevBindings) {
+      driver.execute('DELETE FROM attachment_bindings', []);
+      bindStart = 0;
+    }
+    for (let i: number = bindStart; i < state.bindings.length; i++) {
       const b: AttachmentFileBinding = state.bindings[i];
-      driver.execute('INSERT INTO attachment_bindings(attachment_item_id,endpoint_key,mode,file_id,url,content_hash,immutable,created_txn) VALUES(?,?,?,?,?,?,?,?)',
+      driver.execute('INSERT OR REPLACE INTO attachment_bindings(attachment_item_id,endpoint_key,mode,file_id,url,content_hash,immutable,created_txn) VALUES(?,?,?,?,?,?,?,?)',
         [b.attachmentItemId, b.endpointKey, b.mode, b.fileId, b.url, b.contentHash, ContextSqlStore.boolInt(b.immutable), b.createdTxn]);
     }
+    queueMeta('persisted_bindings_count', state.bindings.length.toString());
 
-    driver.execute('DELETE FROM host_snapshots', []);
-    for (let i: number = 0; i < state.hostSnapshots.length; i++) {
-      const h: HostContextSnapshot = state.hostSnapshots[i];
-      driver.execute('INSERT INTO host_snapshots(channel,seq,content_hash,text,item_id) VALUES(?,?,?,?,?)', [h.channel, h.seq, h.contentHash, h.text, h.itemId]);
+    // Host snapshots are rewritten only when a channel content actually changed.
+    if (metaOf('persisted_host_snapshot_revision') !== state.hostSnapshotRevision.toString()) {
+      driver.execute('DELETE FROM host_snapshots', []);
+      for (let i: number = 0; i < state.hostSnapshots.length; i++) {
+        const h: HostContextSnapshot = state.hostSnapshots[i];
+        driver.execute('INSERT OR REPLACE INTO host_snapshots(channel,seq,content_hash,text,item_id) VALUES(?,?,?,?,?)', [h.channel, h.seq, h.contentHash, h.text, h.itemId]);
+      }
+      queueMeta('persisted_host_snapshot_revision', state.hostSnapshotRevision.toString());
     }
 
-    driver.execute('DELETE FROM item_deliveries', []);
-    for (let i: number = 0; i < state.itemDeliveries.length; i++) {
-      const d: ItemDeliveryRecord = state.itemDeliveries[i];
-      driver.execute('INSERT INTO item_deliveries(thread_id,item_id,state) VALUES(?,?,?)', [d.threadId, d.itemId, d.state]);
-    }
-
-    driver.execute('DELETE FROM inputs', []);
-    for (let i: number = 0; i < state.inputs.length; i++) {
-      const inp: ContextInput = state.inputs[i];
-      driver.execute('INSERT INTO inputs(input_id,client_message_id,kind,payload_ref,state,acceptance_order,materialized_thread_id,materialized_item_id,history_sequence) VALUES(?,?,?,?,?,?,?,?,?)',
-        [inp.inputId, inp.clientMessageId, inp.kind, inp.payloadRef, inp.state, inp.acceptanceOrder, inp.materializedThreadId, inp.materializedItemId, inp.historySequence]);
+    // Inputs/deliveries change only on input acceptance/materialization/sampling/fork; tool begin and
+    // record commands no longer rewrite the whole per-input history on every tool call.
+    if (metaOf('persisted_delivery_revision') !== state.deliveryRevision.toString()) {
+      driver.execute('DELETE FROM item_deliveries', []);
+      for (let i: number = 0; i < state.itemDeliveries.length; i++) {
+        const d: ItemDeliveryRecord = state.itemDeliveries[i];
+        driver.execute('INSERT INTO item_deliveries(thread_id,item_id,state) VALUES(?,?,?)', [d.threadId, d.itemId, d.state]);
+      }
+      driver.execute('DELETE FROM inputs', []);
+      for (let i: number = 0; i < state.inputs.length; i++) {
+        const inp: ContextInput = state.inputs[i];
+        driver.execute('INSERT OR REPLACE INTO inputs(input_id,client_message_id,kind,payload_ref,state,acceptance_order,materialized_thread_id,materialized_item_id,history_sequence) VALUES(?,?,?,?,?,?,?,?,?)',
+          [inp.inputId, inp.clientMessageId, inp.kind, inp.payloadRef, inp.state, inp.acceptanceOrder, inp.materializedThreadId, inp.materializedItemId, inp.historySequence]);
+      }
+      queueMeta('persisted_delivery_revision', state.deliveryRevision.toString());
     }
 
     // Attempts / tool batches / budget ledger are mutable but small: upsert only dirty rows.
@@ -262,26 +308,26 @@ export class ContextSqlStore {
     }
 
     // Append-only audit tables: insert only entries beyond the persisted count.
-    const usagePersisted: number = parseInt(ContextSqlStore.getMeta(driver, 'persisted_usage_count') || '0', 10);
+    const usagePersisted: number = parseInt(metaOf('persisted_usage_count') || '0', 10);
     for (let i: number = usagePersisted; i < state.usageRecords.length; i++) {
       const u: ContextUsageRecord = state.usageRecords[i];
       driver.execute('INSERT INTO usage_records(attempt_id,provider,model,prompt_tokens,completion_tokens,cost_micros) VALUES(?,?,?,?,?,?)', [u.attemptId, u.provider, u.model, u.promptTokens, u.completionTokens, u.costMicros]);
     }
-    ContextSqlStore.setMeta(driver, 'persisted_usage_count', state.usageRecords.length.toString());
+    queueMeta('persisted_usage_count', state.usageRecords.length.toString());
 
-    const eventsPersisted: number = parseInt(ContextSqlStore.getMeta(driver, 'persisted_events_count') || '0', 10);
+    const eventsPersisted: number = parseInt(metaOf('persisted_events_count') || '0', 10);
     for (let i: number = eventsPersisted; i < state.events.length; i++) {
       const e: ContextEvent = state.events[i];
       driver.execute('INSERT INTO events(event_type,payload_json) VALUES(?,?)', [e.eventType, e.payloadJson]);
     }
-    ContextSqlStore.setMeta(driver, 'persisted_events_count', state.events.length.toString());
+    queueMeta('persisted_events_count', state.events.length.toString());
 
-    const invPersisted: number = parseInt(ContextSqlStore.getMeta(driver, 'persisted_invalidations_count') || '0', 10);
+    const invPersisted: number = parseInt(metaOf('persisted_invalidations_count') || '0', 10);
     for (let i: number = invPersisted; i < state.invalidations.length; i++) {
       const c: CacheInvalidation = state.invalidations[i];
       driver.execute('INSERT INTO cache_invalidations(reason,old_hash,new_hash,checkpoint_id,profile_hash) VALUES(?,?,?,?,?)', [c.reason, c.oldHash, c.newHash, c.checkpointId, c.profileHash]);
     }
-    ContextSqlStore.setMeta(driver, 'persisted_invalidations_count', state.invalidations.length.toString());
+    queueMeta('persisted_invalidations_count', state.invalidations.length.toString());
 
     const seenDirtyBudget: Record<string, boolean> = {};
     for (let i: number = 0; i < state.dirtyBudgetIds.length; i++) {
@@ -301,20 +347,35 @@ export class ContextSqlStore {
       }
     }
 
-    driver.execute('DELETE FROM pins', []);
-    for (let i: number = 0; i < state.pins.length; i++) {
-      const p: PinConstraint = state.pins[i];
-      driver.execute('INSERT INTO pins(pin_id,source_kind,source_item_id,source_message_id,text,seq,active) VALUES(?,?,?,?,?,?,?)',
-        [p.pinId, p.sourceKind, p.sourceItemId, p.sourceMessageId, p.text, p.seq, ContextSqlStore.boolInt(p.active)]);
+    if (metaOf('persisted_pins_revision') !== state.pinsRevision.toString()) {
+      driver.execute('DELETE FROM pins', []);
+      for (let i: number = 0; i < state.pins.length; i++) {
+        const p: PinConstraint = state.pins[i];
+        driver.execute('INSERT INTO pins(pin_id,source_kind,source_item_id,source_message_id,text,seq,active) VALUES(?,?,?,?,?,?,?)',
+          [p.pinId, p.sourceKind, p.sourceItemId, p.sourceMessageId, p.text, p.seq, ContextSqlStore.boolInt(p.active)]);
+      }
+      queueMeta('persisted_pins_revision', state.pinsRevision.toString());
     }
 
-    const compPersisted: number = parseInt(ContextSqlStore.getMeta(driver, 'persisted_compaction_records_count') || '0', 10);
+    const compPersisted: number = parseInt(metaOf('persisted_compaction_records_count') || '0', 10);
     for (let i: number = compPersisted; i < state.compactionRecords.length; i++) {
       const c: CompactionRecord = state.compactionRecords[i];
       driver.execute('INSERT OR REPLACE INTO compaction_records(attempt_id,checkpoint_id,trigger_name,installed,rejected_code,model,protocol,before_frame_chars,after_frame_chars,before_estimated_tokens,after_estimated_tokens,saved_tokens,prompt_tokens,completion_tokens,summary_chars,duration_ms,dropped_summary_messages) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         [c.attemptId, c.checkpointId, c.trigger, ContextSqlStore.boolInt(c.installed), c.rejectedCode, c.model, c.protocol, c.beforeFrameChars, c.afterFrameChars, c.beforeEstimatedTokens, c.afterEstimatedTokens, c.savedTokens, c.promptTokens, c.completionTokens, c.summaryChars, c.durationMs, c.droppedSummaryMessages]);
     }
-    ContextSqlStore.setMeta(driver, 'persisted_compaction_records_count', state.compactionRecords.length.toString());
+    queueMeta('persisted_compaction_records_count', state.compactionRecords.length.toString());
+
+    // Flush meta changes in one multi-row upsert instead of ~20 independent statements.
+    if (pendingMetaKeys.length > 0) {
+      const rows: string[] = [];
+      const binds: Object[] = [];
+      for (let i: number = 0; i < pendingMetaKeys.length; i++) {
+        rows.push('(?,?)');
+        binds.push(pendingMetaKeys[i]);
+        binds.push(pendingMetaValues[i]);
+      }
+      driver.execute('INSERT OR REPLACE INTO meta(key,value) VALUES ' + rows.join(','), binds);
+    }
   }
 
   static loadState(driver: SqlDriver): ContextState {
@@ -339,6 +400,9 @@ export class ContextSqlStore {
     state.archivedDigestTail = ContextSqlStore.getMeta(driver, 'archivedDigestTail');
     state.archivedPayloadBytes = parseNum('archivedPayloadBytes', 0);
     state.archivedSeqMax = parseNum('archivedSeqMax', 0);
+    state.deliveryRevision = parseNum('persisted_delivery_revision', 0);
+    state.pinsRevision = parseNum('persisted_pins_revision', 0);
+    state.hostSnapshotRevision = parseNum('persisted_host_snapshot_revision', 0);
     state.lastRequestHash = ContextSqlStore.getMeta(driver, 'lastRequestHash');
     const frameRows: Object[] = driver.query('SELECT chunk FROM request_frame_chunks ORDER BY seq ASC', []);
     const frameParts: string[] = [];

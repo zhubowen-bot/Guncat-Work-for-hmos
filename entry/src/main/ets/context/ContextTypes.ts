@@ -310,6 +310,11 @@ export class ContextState {
   dirtyAttemptIds: string[] = [];
   dirtyBatchIds: string[] = [];
   dirtyBudgetIds: string[] = [];
+  // Transient persistence revisions for tables that used to be rewritten on every command.
+  // SQL persists them in meta; loadState restores them; they are not part of the business digest.
+  deliveryRevision: number = 0;
+  pinsRevision: number = 0;
+  hostSnapshotRevision: number = 0;
   // Durable imported/recorded transcript identities (survive compaction and explicit archive purge).
   importedLegacyRefs: string[] = [];
   pendingImportedLegacyRefs: string[] = [];

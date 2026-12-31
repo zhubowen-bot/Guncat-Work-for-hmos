@@ -459,3 +459,38 @@ test('production account scope: endpoint/profile keys isolate file_id reuse acro
   assert.equal(ContextProjection.findBinding(stateB, attB.itemId, epB), null);
   assert.throws(() => ContextProjection.buildRequestFrame(stateB, hash), /MISSING_ATTACHMENT_BINDING/);
 });
+
+test('tool outcome fast path: pending -> completed/sealed in one kernel call; strict record-before-begin remains rejected', () => {
+  const state = ContextStateOps.newState(deepseekProfile(), hash);
+  const inp = ContextDeliveryOps.acceptInput(state, 'client-fast-tool', 'payload-fast');
+  const texts = {};
+  texts[inp.inputId] = 'run tool fast';
+  const kernel = new ContextKernel(state, hash);
+  const prep = kernel.prepareTurn(texts);
+  assert.equal(prep.ok, true, prep.code);
+  assert.equal(kernel.armAttempt(prep.attemptId, 0).ok, true);
+  const resp = new CompleteResponse();
+  resp.text = '';
+  resp.complete = true;
+  resp.finishReason = 'tool_calls';
+  resp.responseHash = 'fast-tool';
+  const tc = new ToolCallRequest();
+  tc.name = 'run_python';
+  tc.argsJson = '{"code":"1"}';
+  resp.toolCalls = [tc];
+  const done = kernel.completeTurn(prep.attemptId, resp);
+  assert.equal(done.ok, true, done.code);
+  assert.equal(done.status, 'TOOL_CALLS_PENDING');
+  const batch = state.toolBatches[0];
+  const uid = batch.calls[0].callUid;
+  // Existing strict API still rejects a result before beginTool.
+  const strict = kernel.recordToolResult(done.batchId, uid, 'out', false);
+  assert.equal(strict.ok, false);
+  assert.equal(strict.code, 'CALL_NOT_EXECUTING');
+  // Live fast path completes the pending call and seals the batch atomically.
+  const fast = kernel.recordToolResult(done.batchId, uid, 'out', false, true);
+  assert.equal(fast.ok, true, fast.code);
+  assert.equal(fast.status, 'TOOL_BATCH_SEALED');
+  assert.equal(state.toolBatches[0].calls[0].state, 'completed');
+  assert.ok(state.items.some(it => it.kind === 'function_call_output' && it.callUid === uid && it.text === 'out'));
+});

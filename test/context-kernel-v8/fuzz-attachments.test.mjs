@@ -261,7 +261,9 @@ function runFuzzSeed(seedInit, steps) {
       // random SQL fault inside pin/unpin or recordUserMessage
       const beforeDigest = ContextDigest.stateDigest(svc.getState(), hash);
       const beforeFrame = ContextProjection.composeFrame(svc.getState(), hash).bytes;
-      driver.watch = true; driver.execCount = 0; driver.failAt = 1 + pick(25);
+      // Incremental persistence reduced recordUserMessage's SQL writes; keep the injected failure
+      // within the command's actual statement count so every chosen fault point is exercised.
+      driver.watch = true; driver.execCount = 0; driver.failAt = 1 + pick(5);
       const out = svc.recordUserMessage(txn('fault'), '[fz2 fault] ' + step, 'harness');
       driver.watch = false; driver.failAt = 0;
       if (!out.ok) {

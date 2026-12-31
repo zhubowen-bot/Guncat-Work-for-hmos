@@ -3145,22 +3145,12 @@ export class ChatViewModel {
         rejected++;
       }
     }
-    let activePins: number = 0;
-    const pinLines: string[] = [];
-    for (let i: number = 0; i < st.pins.length; i++) {
-      const pin = st.pins[i];
-      if (pin.active) {
-        activePins++;
-        const preview: string = pin.text.length > 48 ? pin.text.substring(0, 48) + '…' : pin.text;
-        pinLines.push('• ' + pin.pinId + ' [' + pin.sourceKind + '] ' + preview);
-      }
-    }
     const mb = (bytes: number): string => (bytes / 1048576).toFixed(1);
     let lines: string[] = [];
     lines.push('存储占用：' + mb(report.totalBytes) + ' / ' + mb(report.hardLimitBytes) + ' MB（' + levelText +
       '；软警告 ' + mb(report.softLimitBytes) + ' MB）');
     lines.push('活跃条目 ' + st.items.length + ' 条；归档原始证据 ' + st.archivedItemCount + ' 条 / ' + mb(report.archivedBytes) +
-      ' MB；检查点 ' + st.checkpoints.length + ' 个；显式钉住 ' + activePins + ' 条');
+      ' MB；检查点 ' + st.checkpoints.length + ' 个');
     lines.push('压缩记录：安装 ' + installed + ' 次，拒绝 ' + rejected + ' 次' +
       (installed > 0 ? '；最近节省 ' + lastSaved + ' tokens' + (lastModel !== '' ? '（' + lastModel + '）' : '') : ''));
     const totalRecs: number = st.compactionRecords.length;
@@ -3182,12 +3172,6 @@ export class ChatViewModel {
           line += '；原因 ' + rec.rejectedCode;
         }
         lines.push(line);
-      }
-    }
-    if (pinLines.length > 0) {
-      lines.push('显式钉住项（压缩时保留）：');
-      for (let i: number = 0; i < pinLines.length; i++) {
-        lines.push(pinLines[i]);
       }
     }
     result.ok = true;
@@ -3221,10 +3205,14 @@ export class ChatViewModel {
     }
     const st: ContextState = host.getState();
     const mb: string = (st.archivedPayloadBytes / 1048576).toFixed(1);
+    if (st.archivedItemCount === 0) {
+      result.ok = false;
+      result.message = '当前没有归档原始证据可清理';
+      return result;
+    }
     result.ok = true;
-    result.message = st.archivedItemCount === 0 ? '当前没有归档原始证据可清理' :
-      '归档原始证据 ' + st.archivedItemCount + ' 条（约 ' + mb + ' MB）；确认清理请发送 /purge-archive-confirm。' +
-      '清理不可恢复，但不会删除当前上下文、检查点或显式钉住约束。';
+    result.message = '将清理归档原始证据 ' + st.archivedItemCount + ' 条（约 ' + mb + ' MB），并回收不再被引用的会话附件文件。' +
+      '清理不可恢复，但不会删除当前上下文或检查点。';
     return result;
   }
 
@@ -3527,7 +3515,7 @@ export class ChatViewModel {
   // Host-owned runtime snapshot + project instructions: kernel appends at history tail only on
   // content change (dedupe by content hash); prefix stays byte-identical across turns.
   private async kernelAppendRuntimeContext(host: ContextConversationHost, conv: Conversation,
-    ctx: common.UIAbilityContext): Promise<void> {
+    ctx: common.UIAbilityContext): Promise<boolean> {
     const tree: string = await WorkFileService.listWorkspaceTree(ctx, conv.id);
     const todoText: string = WorkFileService.readTodo(ctx, conv.id);
     let goalText: string = '';
@@ -3538,11 +3526,19 @@ export class ChatViewModel {
     }
     const scheduleText: string = ScheduleService.renderList(ScheduleService.list(root));
     const projectInstructions: string = WorkFileService.loadProjectInstructions(ctx, conv.id);
+    let changed: boolean = false;
     if (projectInstructions !== '') {
-      host.appendHostSnapshot('project_instructions', projectInstructions);
+      const p = host.appendHostSnapshot('project_instructions', projectInstructions);
+      if (p.ok && p.appended) {
+        changed = true;
+      }
     }
     const snapshot: string = AgentLoopService.buildRuntimeSnapshot(tree, todoText, goalText, scheduleText);
-    host.appendHostSnapshot('runtime', snapshot);
+    const p2 = host.appendHostSnapshot('runtime', snapshot);
+    if (p2.ok && p2.appended) {
+      changed = true;
+    }
+    return changed;
   }
 
   // Two-phase kernel compaction: request -> arm -> free-text summary model call -> basic gate ->
@@ -3669,7 +3665,9 @@ export class ChatViewModel {
     if (operation.toolBegun[callUid] !== true || operation.toolRecorded[callUid] === true) {
       return;
     }
-    const r: HostPlan = operation.host.recordToolResult(operation.toolBatchId, callUid, call.result, call.isError);
+    // Single transaction: pending -> completed (or sealed when last call terminates). The UI thread
+    // no longer pays a separate begin-tool RDB commit/fsync for every serial/parallel tool.
+    const r: HostPlan = operation.host.recordToolOutcome(operation.toolBatchId, callUid, call.result, call.isError);
     if (r.ok) {
       operation.toolRecorded[callUid] = true;
     }
@@ -4217,8 +4215,12 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
         if (compactOutcome.compacted) {
           metrics.recordCompaction();
         }
-        await this.kernelAppendRuntimeContext(host, conv, ctx);
-        ChatViewModel.replaceLoopMessages(messages, host.projectLoopMessages());
+        const runtimeChanged: boolean = await this.kernelAppendRuntimeContext(host, conv, ctx);
+        // Compaction already rebuilt `messages`; only re-project when a runtime snapshot was actually
+        // appended, avoiding a third full-history projection on every single step.
+        if (runtimeChanged) {
+          ChatViewModel.replaceLoopMessages(messages, host.projectLoopMessages());
+        }
 
         let streamStartMs: number = Date.now();
         let callbacks: LoopTurnCallbacks = new LoopTurnCallbacks();
@@ -4506,15 +4508,7 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
                 };
                 cur.preparing = false;
                 cur.started = true;
-                if (callUid !== '' && operation.toolBatchId !== '' && host !== null) {
-                  const beginPlan: HostPlan = host.beginTool(operation.toolBatchId, callUid);
-                  if (!beginPlan.ok) {
-                    let exec: ToolExecResult = new ToolExecResult();
-                    exec.ok = false;
-                    exec.output = 'ERROR: CONTEXT_BEGIN_TOOL_FAILED:' + beginPlan.code;
-                    finishOnce(exec, callUid);
-                    return;
-                  }
+                if (callUid !== '' && operation.toolBatchId !== '') {
                   operation.toolBegun[callUid] = true;
                 }
                 WorkToolRunner.execute(ctx, conv.id, cur.name, cur.argsJson, runSignal)
@@ -4544,11 +4538,7 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
             headCall.preparing = false;
             headCall.started = true;
             let serialUid: string = ci < operation.toolCallUids.length ? operation.toolCallUids[ci] : '';
-            if (serialUid !== '' && operation.toolBatchId !== '' && host !== null) {
-              const beginPlan: HostPlan = host.beginTool(operation.toolBatchId, serialUid);
-              if (!beginPlan.ok) {
-                throw new Error('CONTEXT_BEGIN_TOOL_FAILED:' + beginPlan.code);
-              }
+            if (serialUid !== '' && operation.toolBatchId !== '') {
               operation.toolBegun[serialUid] = true;
             }
             this.notifyUIChange();
@@ -4645,14 +4635,9 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
     }
     let lastErr: Error = new Error('CONTEXT_OVERFLOW_RETRY_EXHAUSTED');
     for (let tries: number = 1; tries <= 2; tries++) {
-      const plan: HostPlan = await host.prepareTurn();
+      const plan: HostPlan = await host.prepareTurnAndArm();
       if (!plan.ok) {
         throw new Error('CONTEXT_PREPARE_FAILED:' + plan.code);
-      }
-      const arm: HostPlan = host.armAttempt(plan.attemptId);
-      if (!arm.ok) {
-        host.failAttempt(plan.attemptId, arm.code !== '' ? arm.code : 'ARM_FAILED');
-        throw new Error('CONTEXT_ARM_FAILED:' + arm.code);
       }
       operation.turnAttemptId = plan.attemptId;
       try {

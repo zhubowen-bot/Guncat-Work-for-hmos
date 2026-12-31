@@ -206,6 +206,25 @@ export class ContextSessionService {
     return this.run(txnId, 'prepare_turn', (st: ContextState, k: ContextKernel): KernelResult => k.prepareTurn(inputTexts));
   }
 
+  // Live loop fast path: plan a turn and arm it in one actor transaction/fsync. The intermediate
+  // "prepared" state is not externally observable (all validation happens in the same command); a
+  // crash still recovers an armed attempt conservatively as failed_request.
+  prepareTurnAndArm(txnId: string, inputTexts: Record<string, string>): CommandOutcome {
+    return this.actor.submit(txnId, 'prepare_turn', (st: ContextState): string => {
+      const k: ContextKernel = this.kernel(st);
+      const prep: KernelResult = k.prepareTurn(inputTexts);
+      if (!prep.ok) {
+        return encodeKernel(prep);
+      }
+      const arm: KernelResult = k.armAttempt(prep.attemptId, 0);
+      if (!arm.ok) {
+        k.failAttempt(prep.attemptId, arm.code !== '' ? arm.code : 'ARM_FAILED');
+        return encodeKernel(arm);
+      }
+      return encodeKernel(arm);
+    });
+  }
+
   armAttempt(txnId: string, attemptId: string, actualTokens: number): CommandOutcome {
     return this.run(txnId, 'arm_attempt', (st: ContextState, k: ContextKernel): KernelResult => k.armAttempt(attemptId, actualTokens));
   }
@@ -220,6 +239,15 @@ export class ContextSessionService {
 
   recordToolResult(txnId: string, batchId: string, callUid: string, outputText: string, isError: boolean = false): CommandOutcome {
     return this.run(txnId, 'record_tool', (st: ContextState, k: ContextKernel): KernelResult => k.recordToolResult(batchId, callUid, outputText, isError));
+  }
+
+  // Fast path for the UI loop: a tool call may go pending -> completed in one transaction when the
+  // result is ready. A crash during execution leaves the call pending, which recovery still maps
+  // to the same conservative unknown result; no separate begin-tool commit/fsync is needed.
+  recordToolOutcome(txnId: string, batchId: string, callUid: string, outputText: string,
+    isError: boolean = false): CommandOutcome {
+    return this.run(txnId, 'record_tool', (st: ContextState, k: ContextKernel): KernelResult =>
+      k.recordToolResult(batchId, callUid, outputText, isError, true));
   }
 
   failAttempt(txnId: string, attemptId: string, errorCode: string): CommandOutcome {
