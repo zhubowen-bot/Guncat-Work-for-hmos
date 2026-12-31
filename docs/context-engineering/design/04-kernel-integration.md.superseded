@@ -1,0 +1,172 @@
+# 设计 04：ContextKernel 与现有循环的接线和收敛方案
+
+时间：2026-12-30 UTC
+状态：接线设计草案；不直接编码。
+
+## 1. 目标
+
+把 `ChatViewModel.ets` 中 5962 行的上下文职责迁出，同时不中断现有业务。最终只有一条主链：
+
+```
+UI/ViewModel -> ContextKernel.command -> Journal/Projection/Compaction
+WorkLoopDriver -> ContextKernel.projectForRequest -> AgentLoopService.execute
+AgentLoopService -> ContextKernel.recordModelResponse -> Journal commit
+```
+
+## 2. 当前双循环
+
+- 旧链：`executeWorkLoop`（ChatViewModel.ets:3421），直接操纵局部 `LoopMessage[]` 与队列。
+- 新链：`executeWorkLoopDriver`（3925），使用 `WorkLoopDriver` + `runDriverStep`，但 `messages` 仍由 `buildWorkLoopMessages()` 构造，压缩仍回调 `compactWorkHistoryIfNeeded()`。
+- 两者共享 `workSteerQueue`、`activeRun`、`compactWorkHistoryIfNeeded`、usage 锚点、SessionLogService。
+
+收敛原则：**保留 WorkLoopDriver 作为执行编排器，废弃旧 executeWorkLoop 的上下文所有权；不能让两套循环长期并存。**
+
+## 3. 目标接口
+
+### 3.1 ContextKernel 命令面
+
+```ts
+interface ContextKernel {
+  openConversation(convId: string): Promise<ContextSessionView>
+  submitUserMessage(cmd: SubmitInput): Promise<Receipt>
+  enqueueSteer(cmd: SteerInput): Promise<Receipt>
+  beginRun(cmd: BeginRun): Promise<RunHandle>
+  projectForRequest(q: ProjectionQuery): Promise<RequestPlan>
+  recordModelResponse(cmd: RecordResponse): Promise<Receipt>
+  recordToolResult(cmd: ToolResultInput): Promise<Receipt>
+  requestCompaction(cmd: CompactCommand): Promise<CompactionHandle>
+  cancelRun(runId: string): Promise<void>
+  rollback(cmd: RollbackCommand): Promise<Receipt>
+  switchModel(cmd: ModelSwitch): Promise<Receipt>
+  switchProtocol(cmd: ProtocolSwitch): Promise<Receipt>
+  recover(convId: string): Promise<RecoveryReport>
+  queryEvents(q: EventQuery): ContextEvent[]
+}
+```
+
+### 3.2 RequestPlan
+
+```
+RequestPlan {
+  runId, executionId, conversationId, projectionEpoch,
+  protocol, model, provider, baseUrl,
+  systemPrompt, tools, messages: ProjectedMessage[],
+  requestFingerprint, coveredMaxSequence,
+  budget: BudgetSnapshot,
+  resume: ResumeMetadata,
+  protocolProjection: { reasoningPolicy, toolPairPolicy }
+}
+```
+
+`AgentLoopService` 只根据 `RequestPlan` 序列化请求；不得再访问 `Conversation.messages`、`contextState`、全局 `lastWorkPromptTokens`。
+
+### 3.3 ProjectedMessage
+
+```
+ProjectedMessage {
+  sourceId, kind, role, contentParts,
+  reasoning: { mode, text?, signature?, encryptedItems? },
+  toolCalls: { callId, name, argsJson, result?, state }[],
+  protocolHints: { cacheStableId, boundPrefixHash }
+}
+```
+
+协议构建器只消费 `ProjectedMessage`；请求构建前再次执行 `normalizeProjectedMessages()`，保证工具配对、角色交替、模态能力。
+
+## 4. 主流程接线
+
+### 4.1 发送/插话
+
+1. UI 调 `submitUserMessage`；内核先提交 `InputQueued` 与 `HistoryAppended`，再返回。
+2. `beginRun` 创建 `RunHandle`，记录 `inputRevision/historyVersion/projectionEpoch`。
+3. `projectForRequest` 生成 `RequestPlan`；`coveredMaxSequence` 覆盖本次请求包含的全部输入。
+4. 请求成功且记录模型输出后，`recordModelResponse` 在同一事务推进 `InputSampled` 与 usage 锚点。
+
+### 4.2 工具执行
+
+1. 模型输出 tool_call 先提交 `HistoryAppended`（assistant）。
+2. 工具执行期间，结果写入 `ToolResultAppended`（含 blob 引用），再进入 mailbox。
+3. 下一次 `projectForRequest` 必须包含该工具结果；中断时补 `aborted` 结果。
+
+### 4.3 压缩
+
+1. 触发器只调用 `requestCompaction`；手动/自动/溢出统一。
+2. 内核从当前不可变快照构造 `baseCAS`，锁外摘要，产出完整 `ReplacementHistory + WorkingState`。
+3. `Validating` 校验 CAS、预算、工具配对、pending 顺序、协议绑定。
+4. `CommitProtocol.appendBatch` 提交 `CompactionCommitted`，回执后 `Installed`。
+5. `WorkLoopDriver` 不直接改 `messages`；下一步 `projectForRequest` 自然得到新窗口。
+
+### 4.4 恢复
+
+1. App 启动只做 `recover(convId)`，返回 `RecoveryReport`。
+2. 恢复后 `projectForRequest` 与崩溃前最后一次 `Installed` 投影必须一致；不一致记 mismatch。
+3. 恢复不推进 sampledThrough；压缩不推进；失败请求不推进。
+
+## 5. ViewModel 职责收缩
+
+保留：
+
+- 页面状态、导航、流式 UI、工作区展示、标题、通知。
+- 通过 `ContextKernel` 读写会话。
+
+迁出：
+
+- `compactWorkHistoryIfNeeded`
+- `buildWorkLoopMessages`（改为内核投影）
+- `lastWorkPromptTokens/Chars`（进 BudgetLedger）
+- `workSteerQueue`（进 InputMailbox）
+- `activeRun`（进 RunHandle/Kernel）
+- `dropThinkingSignatures`（进 ProtocolBinding 投影）
+- `clearWorkUsageAnchor/recordWorkUsage`
+- `repairInterruptedToolCalls/restoreInterruptedToolCalls`
+- `persistConversations/flushConversations` 的业务语义（进 CommitProtocol）
+
+UI 只读投影：
+
+```
+ConversationView { messages: MessageView[], contextHealth: ContextHealth, running: bool }
+ContextHealth { activeTokens, threshold, lastCompaction, recoveryStatus, costSummary }
+```
+
+## 6. 双循环收敛步骤
+
+阶段 A（设计冻结后）：
+
+- 让 `executeWorkLoop` 只保留 UI 编排，内部直接调用 `executeWorkLoopDriver`；删除重复循环分支，先不改变行为。
+
+阶段 B：
+
+- `WorkLoopDriver` 的 `runStep` 钩子改为 `ContextKernel.projectForRequest` + `AgentLoopService` + `recordModelResponse`。
+- 删除 `runStepWithOverflowRetry` 中的直接压缩调用，改为内核溢出响应。
+
+阶段 C：
+
+- 删除 `buildWorkLoopMessages`、旧 checkpoint 投影、旧 `LoopMessage[]` 真实历史职责。
+- 旧 `ContextCheckpoint/ContextCompression` 仅保留迁移读取。
+
+阶段 D：
+
+- 移除 `executeWorkLoop` 旧实现、`SteerQueue`、ViewModel 私有预算/压缩状态。
+
+## 7. 兼容与迁移
+
+- 首次打开旧会话时由 `LegacyMigration` 生成 `SessionCreated + HistoryAppended*` 事务；旧 checkpoint 作为 `LegacyCheckpoint` 事实。
+- 迁移成功前不删除旧文件；迁移后 UI 读内核投影。
+- 迁移期允许双读对照：旧 `buildWorkLoopMessages` 与新 `Projection` 的输出差异写入事件，连续 N 次一致后切换。
+
+## 8. 测试接线
+
+- `ContextKernel` 必须是纯逻辑模块，Node harness 可注入假时钟、假 JournalStore、假模型。
+- `AgentLoopService` 的三协议构建器保留为纯函数测试，输入改为 `ProjectedMessage[]`。
+- `WorkLoopDriver` 继续保留仿真测试；新增 `ContextKernel` 状态机模型测试。
+
+## 9. 不做的事
+
+- 不在 ViewModel 里再加一层适配器长期寄生；适配器只存在于迁移阶段并标删除条件。
+- 不让 `SessionLogService` 继续承担事实日志职责。
+- 不保留“压缩时直接 splice messages”的接口。
+
+
+---
+
+> **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。

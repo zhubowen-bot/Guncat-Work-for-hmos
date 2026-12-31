@@ -1,0 +1,239 @@
+# 设计 06：Projection 与 ProtocolBinding 的可判定规则
+
+时间：2026-12-30 UTC
+状态：设计草案。目标是把“当前窗口如何生成、哪些协议字段合法”变成纯函数和可测试不变量。
+
+## 1. 投影总函数
+
+```
+project(session, requestContext) -> RequestPlan
+
+输入：
+  realHistory: HistoryItemEnvelope[]      // 日志恢复的真实历史
+  activeReplacement?: ReplacementHistory  // 最新有效 compaction
+  requestContext: {
+    protocol, provider, model, baseUrl,
+    systemPrompt, tools, toolSurfaceHash,
+    thinkingEnabled, reasoningEffort, webSearchEnabled,
+    inputModalities, now
+  }
+
+输出：
+  RequestPlan { prefix, messages, requestFingerprint, coveredMaxSequence,
+                budget, resume, protocolProjection }
+```
+
+投影是纯函数：不写日志、不改真实历史、不推进投递、不改 usage。
+
+## 2. 窗口基底选择
+
+### 2.1 有有效 replacement
+
+直接使用 `replacement.prefix + replacement.summary + replacement.workingState + replacement.retained + replacement.pending + replacement.suffix`，然后追加 replacement 之后提交的真实历史后缀。
+
+禁止重新拼装 summary/retained。
+
+### 2.2 无有效 replacement
+
+从真实历史构造完整窗口；不沿用旧 checkpoint 的摘要。
+
+### 2.3 最新 replacement 非法
+
+进入 `DegradedRebuild`：
+
+- 保留完整真实历史；
+- 重新计算预算与协议绑定；
+- 记录 `CheckpointInvalidated` 与 `RecoveryPerformed`；
+- **不得回退到更早 replacement**，因为它可能已被后续替换语义覆盖。
+
+## 3. 投影阶段
+
+```
+stage 0: choose base window
+stage 1: append post-checkpoint suffix
+stage 2: normalize tool pairs
+stage 3: apply protocol projection
+stage 4: apply modality projection
+stage 5: compute stable IDs and prefix hashes
+stage 6: compute budget and trim decision
+stage 7: emit RequestPlan
+```
+
+每个阶段都是纯函数；trim 只能产生 `TrimDecision`，由内核决定是否作为独立事务提交。
+
+## 4. 工具配对不变量
+
+### 4.1 数据模型
+
+真实历史中，工具调用与结果是两个独立 envelope，通过 `ToolPairBinding` 关联：
+
+```
+ToolCallEnvelope { kind=tool_call, callId, name, args, pairId }
+ToolResultEnvelope { kind=tool_result, callId, result, pairId, interrupted }
+```
+
+### 4.2 归一化规则
+
+- 每个 call 必须有且只有一个 result；缺失时合成 `aborted` result，ID 为 `uuidv5(pairId + ":aborted")`。
+- 每个 result 必须有对应 call；孤儿 result 从投影移除，真实历史保留并记事件。
+- 同一 assistant 输出多个 call 时，顺序与 call 顺序一致。
+- 压缩/回滚/裁剪必须以 `pairId` 为原子单位。
+
+### 4.3 三协议映射
+
+| 逻辑 | Completions | Responses | Anthropic |
+|---|---|---|---|
+| call | assistant `tool_calls[]` | `function_call` | `tool_use` |
+| result | `role=tool` | `function_call_output` | `tool_result` |
+| aborted | `content="aborted"` | `output="aborted"` | `content="aborted"` |
+| 顺序 | call 后紧跟全部 result | call/result 相邻 | assistant call 后 user result |
+
+## 5. ProtocolBinding 生命周期
+
+### 5.1 绑定生成
+
+每次模型响应记录时，内核生成：
+
+```
+ProtocolBinding {
+  protocol, provider, model, baseUrlFingerprint,
+  projectionEpoch,
+  boundPrefixHash: hashProtocolPrefix(requestPlan),
+  reasoning: fromResponse(turn),
+  toolCalls: pairBindings
+}
+```
+
+`boundPrefixHash` 覆盖：
+
+- base/system/instructions
+- 工具 schema 与顺序
+- 当前协议要求回传的历史 reasoning 形态
+- 请求参数：thinking/reasoning/webSearch
+
+必须拆成两个指纹：
+
+- `usageRequestFingerprint`：用于判断 token 账是否可比；包含协议、endpointClass、模型、工具 schema、消息 shape、估算相关参数。
+- `reasoningBindingPrefixHash`：用于判断签名/加密 reasoning 是否可回传；只对**实际发射单元**计算。
+
+每个协议的发射投影不同，不能共用一个 canonical JSON 哈希。
+
+### 5.2 失效规则
+
+```
+on model switch:
+  投影 epoch +1；所有 binding 按目标协议能力重评估
+on protocol switch:
+  epoch +1；所有 binding invalidated
+on prefix rewrite (compaction/prune/rollback/edit):
+  epoch +1
+on same-protocol continuation:
+  epoch 不变；新增条目追加
+```
+
+### 5.3 各协议回传决策
+
+**Completions**
+
+- `reasoning` 文本不是签名；前缀变化不要求删除。
+- 但 provider 能力矩阵决定是否必须回传：`requiresReasoningWithTools=true` 时，含工具历史的 assistant 必须带 reasoning，否则丢弃该工具历史或报协议错误。
+- 切换 provider 后若目标不支持 reasoning，允许省略；记 `binding_invalidated`。
+
+**Responses**
+
+- `reasoningItems` 含 `encrypted_content`：作为不透明 item 原样回传；仍受 `projectionEpoch` 约束，但不需要前缀哈希相等。
+- 明文 reasoning：只有 `boundPrefixHash` 与当前一致时回传；否则省略。
+- `store=false` 下必须保留 encrypted item；丢失则不能伪造明文签名。
+
+**Anthropic**
+
+- `thinking` 必须带合法 signature；`redacted_thinking` 同理。
+- 只有 `boundPrefixHash` 一致时才回传；否则整段 thinking 省略。
+- 兼容端点可按配置 `allowUnsignedHistory` 回传无签名历史；官方端点禁止。
+
+### 5.4 禁止的“伪安全”
+
+- 不允许把 Responses 的 encrypted item 与 Anthropic signature 互转。
+- 不允许把 Completions 纯文本 reasoning 伪造成 Anthropic thinking 签名。
+- 不允许在 `projectionEpoch` 变化后继续携带旧 `boundPrefixHash`。
+
+## 6. 稳定 ID 与缓存
+
+- `cacheStableId = uuidv5(namespace, sourceId + ":" + projectionEpoch + ":" + contentHash)`。
+- 同一事实在投影/恢复/重试中必须得到同一 ID；epoch 变化才改变。
+- system/tools/base 使用内容寻址；未变化前缀不重写。
+- 合成 aborted result 使用 `uuidv5(pairId + ":aborted")`，跨重试/恢复稳定。
+- 禁止使用随机 UUID。
+
+## 7. 前缀稳定策略
+
+### 7.1 Prefix 分段
+
+```
+prefix = [
+  tools declaration,
+  base/system instructions,
+  persistent context (AGENTS/skills/mode),
+  session context (workspace/instructions),
+  world state (volatile)
+]
+```
+
+- 每段独立 hash；变化只影响该段及之后。
+- 摘要/压缩后重建 prefix 时，能复用旧段就复用原 envelope，不重新渲染文本。
+
+### 7.2 WorldState 简化版
+
+Guncat 移动端不需要 Codex 的完整 world state 机制，但至少需要：
+
+- `SectionId` 稳定；
+- `Snapshot` 可序列化；
+- `renderDiff(previous)` 只输出变化段；
+- `Placement` 决定 prefix/standalone/mergeable；
+- 变化段只追加，不重写历史前缀。
+
+否则“每轮重建整段 system”必然破坏缓存。
+
+## 8. 预算与裁剪决策
+
+Projection 计算 `BudgetSnapshot` 后输出 `TrimDecision`：
+
+```
+TrimDecision {
+  overBudget
+  reason: tokens|chars|protocol
+  candidates: TrimCandidate[] { itemId, category, tokens, reason, atomicGroup }
+  mustKeep: itemId[]
+}
+```
+
+规则：
+
+- `mustKeep`：系统、工具 schema、当前 pending、显式 pin、最近用户要求、working state 必需项。
+- 裁剪只能按原子组进行；工具对、媒体区间、paired reasoning 不可拆。
+- 自动路径可以提交裁剪事务；手动路径只能拒绝，不能裁剪。
+- 裁剪后必须重算 `BudgetSnapshot`；仍超预算则拒绝候选。
+
+## 9. 可证明不变量
+
+- `INV-P1`：`project` 不改变任何输入状态。
+- `INV-P2`：同一真实历史 + 同一 replacement + 同一 requestContext => 同一 RequestPlan。
+- `INV-P3`：RequestPlan 中每个 tool result 恰有一个 call；每个 call 恰有一个 result。
+- `INV-P4`：投影只包含当前协议合法 reasoning 字段。
+- `INV-P5`：`boundPrefixHash` 与输出前缀一致；不一致条目不得回传绑定字段。
+- `INV-P6`：pending 条目全部出现在摘要/working state 之后，且按 historySequence 升序。
+- `INV-P7`：coveredMaxSequence = 本次请求包含输入的最大 sequence；不得包含未包含项。
+- `INV-P8`：恢复后 project 与崩溃前最后一次 installed project 逐字节一致。
+
+## 10. 测试要点
+
+- 三协议工具配对矩阵：正常、缺 result、孤儿 result、多 call、压缩截断。
+- reasoning：Completions 保留、Responses encrypted 保留/明文失效、Anthropic 签名失效。
+- 稳定 ID：同一状态投影两次一致；恢复后一致；epoch 变化后按规则变化。
+- 前缀：未变化段 hash 不变；变化只影响后续段。
+- pending：插话、工具结果、系统注入在压缩期间顺序正确。
+
+
+---
+
+> **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。

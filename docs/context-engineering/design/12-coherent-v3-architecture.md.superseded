@@ -1,0 +1,191 @@
+# 设计 12：连贯的 v3 目标架构（设计定稿候选，禁止据此直接编码）
+
+时间：2026-12-30 UTC
+状态：用户明确要求当前阶段只做调研、设计与审稿；本文不授权实现。
+定位：把 00-11 与 07/10/11/12 号对抗报告收敛成一份可独立阅读的架构叙述。
+边界：不改仓库；不修改预算常量；不进入编码。
+
+## 1. 目标与非目标
+
+目标是移动端长期工作记忆基础设施：数百步、数小时、多次压缩、进程重启、用户插话、模型/协议切换后，仍能恢复同一工作的目标、硬约束、决策、证据、产物、剩余步骤；同时解释 token、调用、费用、保留和丢弃。
+
+不是目标：
+
+- 更长的六节摘要；
+- 保留旧数据结构以减少 diff；
+- 把主流程跑通当成正确性证明；
+- 跨进程 exactly-once 投递；
+- 当前阶段直接编码。
+
+## 2. 七层结构
+
+1. **接入层**：`AcceptInput`、工具回执、系统事件；只接受与排队，不压缩。
+2. **事实层**：每会话追加日志，记录 accepted/materialized/sampled/response/tool/compaction/rollback/protocol switch。
+3. **工作状态层**：宿主权威 `WorkingMemory`，模型只提交 delta。
+4. **窗口投影层**：真实历史 + 安全前缀 replacement -> RequestPlan -> 协议最终发射对象。
+5. **预算层**：上下文账、计费账、价值账；统一口径、真实 usage 校准。
+6. **事务层**：同步 reducer + 异步 effect + 单写者 JournalSequencer + CommitMarker。
+7. **审计层**：事件即事实，能重建因果、成本、保留/丢弃、恢复一致性。
+
+UI、AgentLoop、协议适配器只能通过内核命令和只读投影访问上下文。
+
+## 3. 真实历史与投递
+
+### 3.1 规范条目
+
+`HistoryItemEnvelope` 是真实历史条目：`id/kind/role/content/metadata`。metadata 至少包含 `historySequence、sourceMessageId、acceptedInputId、contentHash、sourceVersion、branchId、rollbackEpoch、delivery、protocolBinding、toolPair`。
+
+真实历史只追加。编辑、删除、重生成、回滚以新事实改变可见投影，审计事实保留。
+
+### 3.2 Mailbox
+
+用户/系统输入先持久化 `InputAccepted`，不立即分配 `historySequence`。mailbox 条目状态：`accepted -> materialized -> sampled/cancelled/orphaned`。
+
+`PrepareSampling` 是唯一物化点：按 mailboxSequence 选择连续前缀，事务提交 `InputMaterialized + HistoryAppended`，再生成 RequestPlan。内容只存一份，HistoryAppended 只引用 acceptedInputId。
+
+### 3.3 投递证明
+
+`sampledThrough` 只由成功的常规模型响应推进。请求记录实际覆盖集合；标量水位只能推进到连续已覆盖前缀，禁止跨洞。请求已发出但响应未记录且进程崩溃，恢复为 `DeliveryUnknown`，默认不自动重发；跨进程语义明确为 at-least-once。
+
+### 3.4 投影不变量
+
+真实历史顺序就是模型可见因果顺序。禁止按 `historySequence > sampledThrough` 分类后重排 pending/suffix。assistant 响应、工具调用、工具结果按事实顺序追加；插话在下一次采样前物化到当前尾部。
+
+## 4. 压缩
+
+### 4.1 安全前缀
+
+压缩只替换 `safeCut` 之前的前缀。safeCut 必须：
+
+- 之前外部输入为 proven 或显式 legacy_assumed；
+- 不切工具对、媒体原子区间、采样/物化/提交事务；
+- 位于当前 replacement 覆盖边界之后；
+- 不因普通插话推进 inputRevision 而失效。
+
+suffix 定义为 safeCut 之后真实历史原序，投影时派生，不由 manifest 冻结 pendingRange。
+
+### 4.2 ReplacementManifest
+
+manifest 保存 `replacementId/generation/baseHistoryVersion/baseAppendSeq/baseChainHash/coveredThrough/prefixRefs/summaryBlob/workingMemorySnapshot/retainedRefs/sampledThrough/protocolEpoch/metrics/reason`。
+
+逻辑完整，物理共享：不变前缀、保留项、尾部工具输出按引用复用；大内容 blob 化；禁止反复全量复制。
+
+### 4.3 连续压缩
+
+基于当前已安装 replacement + 后继事实构造下一代；禁止摘要的摘要。WorkingMemory 的稳定 ID、证据引用和未决事项必须继承。压缩事务只写 manifest，真实历史由 append 事务拥有。
+
+## 5. WorkingMemory
+
+### 5.1 家族
+
+`objective、hardConstraints、decisions、findings、openQuestions、failedAttempts、artifacts、modifiedFiles、verification、remainingSteps、evidence、acceptedInputs、superseded`。
+
+每条有稳定 ID、来源、版本、状态、来源证据和必要的替代关系。
+
+### 5.2 权限
+
+模型只提交 `WorkingMemoryDelta`；宿主 reconcile 后产生完整快照。硬约束、授权、验证通过、完成状态只能由用户原始事件或宿主回执产生，模型不能自报。
+
+### 5.3 支持性
+
+证据校验拆成 `provenanceValid` 与 `supportStatus(supported|contradicted|insufficient|unknown)`。真实 quote/hash 只证明来源真实，不证明结论。硬约束必须保留例外和条件；截断导致语义不完整时不得作为可执行约束。
+
+### 5.4 生命周期
+
+Evidence 有 `available|omitted|erased|missing` 状态、sourceVersion、branchId、rollbackEpoch。GC/截断/隐私删除必须计算所有根和级联失效；audit JSONL 不是权威证据源。rollback/edit/regenerate/branch 必须同事务失效或重定位 WorkingState。
+
+## 6. 并发与事务
+
+- 每会话同步无 await reducer；I/O 是 reducer 外 effect，完成只能投递命令。
+- 每会话单写者 JournalSequencer；事务帧连续，序号/哈希由线性化点分配。
+- 完成命令在同步 reducer 重新校验 `conversationId/runId/executionId/runGeneration/inputRevision/resetVersion`。
+- 破坏性动作同事务推进 revision、失效旧 execution、取消回调、隔离旧 mailbox。
+- 压缩候选锁外准备、单租约提交；普通 append 不使候选失效，破坏性动作才作废。
+
+## 7. 日志、持久化与恢复
+
+### 7.1 唯一提交点
+
+所有事务必须“数据帧 + 独立 CommitMarker”。删除单帧自提交。CommitMarker 占 seq、参与链，精确绑定 recordSeqs/payloadHash/chainAnchor。坏帧即停，后续隔离。
+
+### 7.2 持久根
+
+快照、段截断、blob GC、隐私擦除共享根集合：可回退 checkpoint、有效快照及链锚点、CommitUnknown、未物化 mailbox、保留段、待审计记录。先持久化保留清单，再删除对象。
+
+### 7.3 快照
+
+快照绑定 `journalId/appliedSeq/appliedChainHash/stateHash`。自洽 stateHash 不能证明对应 appliedSeq；缺链锚点时不得作为回放起点。
+
+### 7.4 恢复
+
+恢复目标是应用全部已提交事务，而不是恢复崩溃前 Installed 缓存。Committed 优先于 Installed。
+
+物理损坏回退旧 checkpoint 必须证明：baseAppendSeq/baseChainHash 匹配、suffix 连续、版本可导出、区间无 rollback/delete/reset、状态哈希一致；否则禁止回退。
+
+坏尾先截断/隔离，再允许新 append；重复恢复 stateHash 相同。
+
+### 7.5 回滚
+
+记录真实用户轮次边界、移除的 accepted/input/turn、baseAppendSeq/baseChainHash、WorkingState/协议/水位裁决。禁止只存 numTurns 后在 replacement 展示顺序上删最后 N 条。
+
+## 8. 协议投影
+
+每个协议先构造最终发射对象，再计算指纹。发射对象已包含 extraBody 合并、Anthropic 同角色合并与 tool_result 提升、Completions system 位置、Responses instructions/reasoning item、实际字段顺序。
+
+- `usageRequestFingerprint`：token 账可比性。
+- `reasoningBindingPrefixHash`：签名/加密 reasoning 回传合法性。
+
+每条 assistant 保存自己的发射前缀哈希。三协议 reasoning 不互译；跨协议/endpoint class 默认 unbound。工具 callId 来自稳定事实 ID，aborted 使用固定 namespace UUIDv5。
+
+## 9. 预算与成本
+
+三本账：上下文、计费、价值。每次请求尝试记录 requestId/attemptId/requestKind/provider/model/protocol/shape/usage/cache/cost/duration；失败、重试、后台摘要都入账。估算与 provider_reported 分列。
+
+WorkingMemory 渲染计入预算，稳定锚点与易变状态分区，避免每次验证变化污染前缀。不可裁 family 超预算时有限步进入 degraded/blocked；净收益非正有明确策略。
+
+## 10. 迁移
+
+旧数据不能全设 pending。迁移写 `LegacyDeliveryBaselined{throughSequence, confidence:legacy_assumed, ruleVersion}`，不伪造 InputSampled。末尾不完整 turn/空工具结果/明显中断尾部才 pending。
+
+断网超预算只对 assumed 前缀确定性降级，保留最后 N 个完整 turn 和 pending 尾部，记录 legacy_degraded；首次网络请求不是唯一水位推进机会。
+
+## 11. 验证与反证
+
+六类验证：
+
+1. 状态机模型检查：并发、旧候选、插话、工具、取消、回滚、恢复；
+2. 持久化断点故障注入：写、fsync、rename、段滚动、GC、快照；
+3. 确定性模型桩：摘要、幻觉、超长、协议切换；
+4. 长程仿真：240+ 步、多次压缩、插话、切换、重启；
+5. 反事实成本：不压缩/六节/WorkingState/预算化 WorkingState；
+6. 负对照：真引用错结论、截断例外、证据悬空、回滚复活、全量保留作弊。
+
+“连续 10 次压缩”必须同时检验存在性、状态正确性、支持正确性、经济性；负对照必须能失败。
+
+## 12. 当前仍需关闭的设计问题
+
+1. 统一输入队列是否比“用户进 mailbox、工具直接写历史”更优；移动端体验与持久成本需最终裁决。
+2. `InputAccepted` 内容 blob 的 GC、隐私擦除和证据根闭合的精确算法。
+3. 跨进程 DeliveryUnknown 的用户交互与服务端幂等键能力矩阵。
+4. WorkingMemory 支持性判定中，宿主规则、验证器、模型提议、人审的边界。
+5. 预算净收益的真实小样本校准和反事实实验方案。
+6. 现有双循环收敛顺序与不中断业务的迁移对照。
+
+## 13. 本轮已否决且不得复活的方案
+
+- `pending = seq > sampledThrough`；
+- `pending -> suffix` 固定重排；
+- 冻结 `pendingRange` 并在安装时自动扩展；
+- 单帧自提交；
+- `InputSampled` 由摘要/恢复/失败推进；
+- 只存六节摘要；
+- 真实 quote 等于支持结论；
+- 只靠 appliedSeq/stateHash 判断快照；
+- 只记录 numTurns 的 rollback；
+- 在最终发射对象之前计算协议指纹；
+- 随机 callId 兜底进入可恢复投影。
+
+
+---
+
+> **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。

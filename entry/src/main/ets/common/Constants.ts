@@ -130,8 +130,6 @@ export class Constants {
   static readonly WORK_LIST_MAX_DEPTH: number = 6;
   // 上下文压缩时保留原样的最近消息条数(最近轮次对后续执行最关键, 不参与汇总)
   static readonly WORK_COMPACT_KEEP_MESSAGES: number = 12;
-  // 上下文压缩摘要的最大字符数
-  static readonly WORK_SUMMARY_MAX_CHARS: number = 2400;
   // 压缩后另行保留的原始用户要求: 单条与合计双限额, 防止摘要漏掉关键约束
   static readonly WORK_COMPACT_RETAIN_USER_MAX_CHARS: number = 16000;
   static readonly WORK_COMPACT_RETAIN_PER_MESSAGE_CHARS: number = 6000;

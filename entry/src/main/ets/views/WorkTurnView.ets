@@ -32,6 +32,7 @@ export struct WorkTurnView {
   // 本轮是否会产出思考内容: 交互模式选「关闭」思考时为 false,
   // 用于避免流式期间挂一条永远不填内容的"思考中"条
   @Prop thinkingExpected: boolean = true;
+  @Prop pinnedAskKeys: string[] = [];
   // 渲染段: 'full'(工作模式, 思考条 + 正文 + 工具行) / 'grouped'(交互模式本回合最后一轮:
   // 聚合活动折叠栏 + 正文) / 'content'(交互模式本回合的历史轮: 只出正文, 不出活动)
   @Prop section: string = 'full';
@@ -45,6 +46,8 @@ export struct WorkTurnView {
   private onCopyMarkdown: (id: string) => void = (_id: string): void => {};
   private onExportWord: (id: string) => void = (_id: string): void => {};
   private onRegenerate: (id: string) => void = (_id: string): void => {};
+  private onPinAskAnswer: (messageId: string, callId: string) => void =
+    (_messageId: string, _callId: string): void => {};
   @State private reasoningExpanded: boolean = false;
   // 合并折叠栏里"哪一轮的思考被展开"(默认空 = 全部收起, 想看哪轮点哪轮):
   // 值是该轮消息 id, 同一时刻只展开一条
@@ -1053,6 +1056,23 @@ export struct WorkTurnView {
                 this.buildDiffCard(this.parseDiff(call) as FileDiff, call)
               } else {
                 this.buildIoCard(call)
+              }
+              if (call.name === 'ask_user_question' && !call.isError && call.result.trim() !== '') {
+                Row() {
+                  Blank()
+                  Button(this.pinnedAskKeys.indexOf(this.message.id + '#ask#' + call.id) >= 0 ? '已钉住（点击取消）' : '钉住回答')
+                    .height(24)
+                    .fontSize(11)
+                    .fontColor($r('app.color.brand'))
+                    .backgroundColor($r('app.color.raised_surface'))
+                    .borderRadius(12)
+                    .padding({ left: 10, right: 10 })
+                    .onClick(() => {
+                      this.onPinAskAnswer(this.message.id, call.id);
+                    })
+                }
+                .width('100%')
+                .padding({ top: 4 })
               }
             }
             .width('100%')

@@ -38,7 +38,7 @@ import {
   TextReaderService
 } from '../service/TextReaderService';
 import { abilityAccessCtrl, common, PermissionRequestResult } from '@kit.AbilityKit';
-import { KeyboardAvoidMode, router, window } from '@kit.ArkUI';
+import {KeyboardAvoidMode, router, window, promptAction } from '@kit.ArkUI';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { DocxExporter } from '../export/DocxExporter';
 
@@ -1849,6 +1849,7 @@ struct ChatPage {
               msg.role === 'assistant',
             // 交互模式选「关闭」思考时不再挂空的"思考中"条(历史消息有思考内容仍会显示)
             thinkingExpected: this.vm.loopThinkingEnabled,
+            pinnedAskKeys: this.vm.pinnedAskAnswerKeys(),
             // 交互模式: 仅最新一轮界面可交互, 历史界面块与执行中的界面置灰防重复提交
             // 只有交互模式渲染交互卡片; 工作模式一律纯文本(同一个 WorkTurnView)
             allowUi: this.vm.interactiveMode,
@@ -1872,6 +1873,11 @@ struct ChatPage {
             onCopyMarkdown: (id: string) => {
               this.vm.copyMessageMarkdown(id);
               this.showToast('已复制 Markdown');
+            },
+            onPinAskAnswer: (messageId: string, callId: string): void => {
+              const pinMsg: string = this.vm.togglePinAskAnswer(messageId, callId);
+              this.showToast(pinMsg);
+              this.refreshTick++;
             },
             onExportWord: (id: string) => {
               this.handleExportWord(id);
@@ -1959,6 +1965,20 @@ struct ChatPage {
             this.showToast('已复制');
           });
         })
+        Button() {
+          Text(this.vm.isUserMessagePinned(msg.id) ? '已钉住' : '钉住')
+            .fontSize(11)
+            .fontColor(this.vm.isUserMessagePinned(msg.id) ? $r('app.color.brand') : $r('app.color.text_secondary'))
+        }
+        .height(26)
+        .borderRadius(13)
+        .padding({ left: 9, right: 9 })
+        .backgroundColor(Color.Transparent)
+        .onClick(() => {
+          const pinResult: string = this.vm.togglePinUserMessage(msg.id);
+          this.showToast(pinResult);
+          this.refreshTick++;
+        })
       }
       .width('100%')
       .padding({ left: 46 })
@@ -2028,6 +2048,15 @@ struct ChatPage {
     if (this.vm.agentLoopMode && SlashCommandCatalog.isCompactCommand(text)) {
       return await this.handleCompactCommand();
     }
+    if (this.vm.agentLoopMode && SlashCommandCatalog.isStorageCommand(text)) {
+      return await this.handleStorageCommand();
+    }
+    if (this.vm.agentLoopMode && SlashCommandCatalog.isPurgeArchiveCommand(text)) {
+      return await this.handlePurgeArchivePreview();
+    }
+    if (this.vm.agentLoopMode && SlashCommandCatalog.isPurgeArchiveConfirmCommand(text)) {
+      return await this.handlePurgeArchiveConfirm();
+    }
     // 执行中点击发送必须先落到"插话"上, 不能在这里被 isStreaming 直接吞掉:
     // 之前这里无条件 `if (isStreaming) return`, 而输入框在确认"已发送"后就把文本清空了,
     // 于是插话按钮点下去的实际效果是"字消失、任务无感"。
@@ -2055,6 +2084,64 @@ struct ChatPage {
     this.refreshTick++;
     this.scrollToBottomDelayed();
     return true;
+  }
+
+  private async handlePurgeArchivePreview(): Promise<boolean> {
+    try {
+      let result: SlashCommandExecutionResult = await this.vm.contextArchivePurgePreview();
+      if (result.message !== '') {
+        try {
+          await promptAction.showDialog({
+            title: '清理上下文归档',
+            message: result.message,
+            buttons: [{ text: '知道了', color: '#666666' }]
+          });
+        } catch (e) {
+          this.showToast(result.message);
+        }
+      }
+      return result.ok;
+    } catch (e) {
+      this.showToast('归档清理预览失败: ' + (e as Error).message);
+      return false;
+    }
+  }
+
+  private async handlePurgeArchiveConfirm(): Promise<boolean> {
+    try {
+      let result: SlashCommandExecutionResult = await this.vm.contextArchivePurgeConfirmed();
+      if (result.message !== '') {
+        this.showToast(result.message);
+      }
+      if (result.ok) {
+        this.refreshTick++;
+      }
+      return result.ok;
+    } catch (e) {
+      this.showToast('归档清理失败: ' + (e as Error).message);
+      return false;
+    }
+  }
+
+  private async handleStorageCommand(): Promise<boolean> {
+    try {
+      let result: SlashCommandExecutionResult = await this.vm.contextStorageStatus();
+      if (result.message !== '') {
+        try {
+          await promptAction.showDialog({
+            title: '上下文存储与压缩审计',
+            message: result.message,
+            buttons: [{ text: '关闭', color: '#666666' }]
+          });
+        } catch (e) {
+          this.showToast(result.message);
+        }
+      }
+      return result.ok;
+    } catch (e) {
+      this.showToast('上下文存储状态读取失败: ' + (e as Error).message);
+      return false;
+    }
   }
 
   private async handleCompactCommand(): Promise<boolean> {

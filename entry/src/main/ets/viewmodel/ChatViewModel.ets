@@ -19,13 +19,12 @@ import { LoopMetrics } from '../common/LoopMetrics';
 import { ToolScheduler, ScheduledGroup } from '../common/ToolScheduler';
 import { RepeatDetector } from '../common/RepeatDetector';
 import { LoopDecisions } from '../common/LoopDecisions';
-import { CompactionRetention, RetainedUserRequirement } from '../common/CompactionRetention';
-import {
-  ContextCheckpoint,
-  ContextCheckpointLogic,
-  ContextProjection,
-  ContextUsageAnchor
-} from '../common/ContextCheckpoint';
+import { ContextUsageAnchor } from '../common/ContextCheckpoint';
+import { ContextConversationHost, HostPlan, HostBudget } from '../context/ContextConversationHost';
+import { ContextLoopBridge } from '../service/ContextLoopBridge';
+import { ContextProfileFactory } from '../service/ContextProfileFactory';
+import { ContextProfile, ContextState } from '../context/ContextTypes';
+import { ContextCompactionMetrics } from '../common/ContextCompression';
 import { SlashCommandExecutionResult } from '../common/SlashCommand';
 import { ShellCommandPolicy } from '../common/ShellCommandPolicy';
 import { WorkLoopStateMachine } from '../common/WorkLoopStateMachine';
@@ -99,10 +98,35 @@ class WorkLoopStepState {
 
 class WorkCompactionOutcome {
   compacted: boolean = false;
+  pruned: boolean = false;
+  trimmed: boolean = false;
   persisted: boolean = false;
   error: string = '';
   beforeChars: number = 0;
   afterChars: number = 0;
+  beforeTokens: number = 0;
+  afterTokens: number = 0;
+  metrics: ContextCompactionMetrics = new ContextCompactionMetrics();
+}
+
+class RetainedCandidateSet {
+  contents: string[] = [];
+  messageIds: string[] = [];
+}
+
+class RunOwnership {
+  serial: number = 0;
+  signal: AbortSignal = new AbortSignal();
+  convId: string = '';
+  // Kernel binding is per-run: an old run resumed after an await must never read/clear a newer run's
+  // host/attempt/batch identifiers.
+  host: ContextConversationHost | null = null;
+  hostConvId: string = '';
+  turnAttemptId: string = '';
+  toolBatchId: string = '';
+  toolCallUids: string[] = [];
+  toolBegun: Record<string, boolean> = {};
+  toolRecorded: Record<string, boolean> = {};
 }
 
 class SteerBoundaryOutcome {
@@ -132,6 +156,9 @@ class WorkspaceSyncOutcome {
 
 @Observed
 export class ChatViewModel {
+  // Kernel compaction prompt: free-form handoff summary (no rigid section contract).
+  private static readonly KERNEL_COMPACTION_INSTRUCTION: string =
+    '【上下文压缩请求】以上是当前任务的历史。请用自由文本写一份完整、精确的交接摘要，供后续接手的模型无缝继续当前工作。必须保留：当前目标与用户硬约束；已作出的决策及理由；关键发现、证据与精确引用（文件路径、命令、输出、错误）；已修改或产出的文件与位置；失败尝试及原因；已确认与尚未验证的事项；剩余步骤、依赖与下一步。不得编造未验证事实，不得只写模糊概括，不要调用任何工具。直接输出摘要正文。';
   agents: Agent[] = [];
   conversations: Conversation[] = [];
   // 当前会话指针缓存: 页面 build 里 currentConversation/currentMessages 会被读取
@@ -144,6 +171,10 @@ export class ChatViewModel {
   // 本次运行归属哪个会话。isStreaming 是全局的(同时只跑一个任务), 但"这个任务属于谁"必须记下来:
   // 用户切到别的会话后, 那边既不能把消息当成插话塞进正在跑的任务(会串台), 也不该看到"插话/停止"按钮。
   runningConvId: string = '';
+  // 每次任务/离线压缩拥有独立的 signal 与所有权令牌。stop 后立即启动新任务时，
+  // 旧异步循环即使晚返回也不能清理新任务的 stream/timer/state。
+  private runSerial: number = 0;
+  private activeRun: RunOwnership | null = null;
   thinkingEnabled: boolean = false;
   // 工作模式的推理强度('max' / 'high' / 'low'), Agent Loop 每轮请求都带上。
   // 注意: 工作模式与交互模式都强制开启深度思考(工具行不显示开关), 档位在模型弹层里选。
@@ -188,6 +219,8 @@ export class ChatViewModel {
   lastTurnCostText: string = '—';
   // @deprecated 重复调用防护已迁移到 RepeatDetector, 保留兼容
   private workRepeatKey: string = '';
+  // v8 context kernel hosts per conversation (RDB-backed); run-local kernel state lives in RunOwnership.
+  private contextHosts: Map<string, ContextConversationHost> = new Map();
   private workRepeatCount: number = 0;
   // 重复调用防护状态(连续同工具同参数计数, 每次任务循环开始时重置)
   private workRepeatDetector: RepeatDetector = new RepeatDetector();
@@ -658,7 +691,17 @@ export class ChatViewModel {
     this.currentConversationId = convId;
     LLMProtocol.bindConversationSession(convId);
     this.releaseOldImagePayloads(conv);
-    // 立刻通知 UI (scrollTo bottom + rebuildPreviewItems), 不等 storage 落盘
+    // Initialize the kernel host before rendering so pins/knowledge state restored from RDB are
+    // visible immediately after restart (render paths themselves never open a DB).
+    if (this.context !== null && conv.messages.length > 0 &&
+      (conv.mode === Constants.MODE_WORK || conv.mode === Constants.MODE_INTERACTIVE)) {
+      try {
+        this.ensureKernelHost(conv);
+      } catch (e) {
+        // a broken/unavailable store must not block opening the conversation UI
+      }
+    }
+    // 立刻通知 UI (scroll to bottom + rebuildPreviewItems), 不等 storage 落盘
     this.notifyUIChange();
     if (this.context !== null) {
       await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_CONV_ID, convId);
@@ -749,6 +792,23 @@ export class ChatViewModel {
     }
     WorkFileService.deleteWorkspace(this.context, convId);
     SessionLogService.close(this.context, convId, true);
+    this.disposeKernelHost(convId, true);
+  }
+
+  // Remove the conversation's kernel host from the cache and delete its RDB + scoped attachment binaries.
+  // When no host is cached (e.g. deleted after restart), remove the on-disk store directly.
+  private disposeKernelHost(convId: string, deleteStore: boolean): void {
+    const host: ContextConversationHost | undefined = this.contextHosts.get(convId);
+    if (host !== undefined) {
+      this.contextHosts.delete(convId);
+      host.dispose(deleteStore).catch((e: Error): void => {
+        // best-effort cleanup; deletion must not block conversation removal
+      });
+      return;
+    }
+    if (deleteStore && this.context !== null) {
+      ContextConversationHost.disposeConversationStore(this.context, convId);
+    }
   }
 
   // 任务收尾时再确认一次: 运行期间会话被删了(用户点了垃圾桶), 循环随后可能又写入过工作区,
@@ -766,6 +826,7 @@ export class ChatViewModel {
       try {
         if (RetainedWorkspaces.protectedIds(this.context).indexOf(WorkFileService.workspaceDirName(convId)) >= 0) {
           SessionLogService.close(this.context, convId, true);
+          this.disposeKernelHost(convId, true);
           return;
         }
       } catch (e) { return; }
@@ -2491,34 +2552,24 @@ export class ChatViewModel {
   }
 
   // 交互模式: 把消息里携带的界面绑定值翻译成一句模型能读懂的话。
-  // 对齐参考项目把 `]]>openui:context` 改写成 "(User's edits to this route: …)" 的做法:
-  // 状态尾标记本身对模型是噪音, 必须换成自然语言; 界面程序源码保持原样。
-  private assistantLoopContent(m: Message): string {
-    if (m.content === '') {
-      return m.content;
+  // 状态尾标记只存在于会话消息; 内核已采样的 assistant 前缀不重写, 而是把当前绑定值描述作为
+  // 一条新的 kernel-visible 输入追加在请求之前, 保证模型看到最新设置。
+  private uiStateSentence(content: string): string {
+    if (content === '') {
+      return '';
     }
-    let split: GuncatUiSplit = GuncatUiTrailer.split(m.content);
-    let body: string = split.body.trim();
+    const split: GuncatUiSplit = GuncatUiTrailer.split(content);
     if (!split.hasState) {
-      return body;
+      return '';
     }
-    // 有状态时才解析程序(为了拿到"金额"这类用户可见标签)
+    const body: string = split.body.trim();
     let program: UiProgram | null = null;
     if (GuncatUiParts.hasProgram(body)) {
       program = GuncatUiLang.parse(body);
     }
-    let sentence: string = GuncatUiRuntime.describeStateForModel(program, split.stateJson);
-    if (sentence === '') {
-      return body;
-    }
-    return body + '\n\n' + sentence;
+    return GuncatUiRuntime.describeStateForModel(program, split.stateJson);
   }
 
-  // ===== 交互模式 (Intelligent UI): 界面回传 =====
-  // 用户在交互界面上的操作有两种语义:
-  //   kind='action' —— 需要模型重新计算(例如"按新口径重算"), 转成一条 user 消息走 Agent Loop;
-  //   kind='state'  —— 只是本地调参(拖动滑块/勾选项), 只更新随消息持久化的绑定值, 不发请求。
-  // 历史界面块视为已归档: 只允许操作最后一条 assistant 消息上的界面。
   sendUiInteraction(messageId: string, ev: GuncatUiEvent): void {
     let conv: Conversation | null = this.currentConversation;
     if (conv === null) {
@@ -2547,18 +2598,48 @@ export class ChatViewModel {
     }
     // 先把最新绑定值写回消息, 再追加用户消息 —— 模型看到的是"设置 + 诉求"
     this.persistUiState(conv, messageId, ev.stateJson);
+    let stateSentence: string = '';
+    for (let i: number = conv.messages.length - 1; i >= 0; i--) {
+      if (conv.messages[i].id === messageId && conv.messages[i].role === 'assistant') {
+        stateSentence = this.uiStateSentence(conv.messages[i].content);
+        break;
+      }
+    }
     let text: string = ev.message.trim();
     if (text === '') {
       return;
     }
     let userMsg: Message = Message.ofUser(generateMessageId(), text, text, []);
+    if (this.isStreaming) {
+      conv.messages.push(userMsg);
+      this.persistConversations();
+      this.notifyUIChange();
+      // Steer is recorded at the next safe boundary; carry the current UI state with the request.
+      this.workSteerQueue.push(stateSentence !== '' ? stateSentence + '\n' + text : text, userMsg.id);
+      return;
+    }
+    if (stateSentence !== '' && this.context !== null) {
+      try {
+        const host: ContextConversationHost = this.ensureKernelHost(conv);
+        host.ingestConversation(conv);
+        const statePlan: HostPlan = host.recordUserMessage(stateSentence, 'ui_state');
+        if (!statePlan.ok) {
+          promptAction.showToast({
+            message: '界面设置同步失败：' + statePlan.code,
+            duration: 2500
+          });
+        }
+      } catch (e) {
+        const err: Error = e as Error;
+        promptAction.showToast({
+          message: '界面设置同步失败：' + (err.message !== undefined ? err.message : '未知错误'),
+          duration: 2500
+        });
+      }
+    }
     conv.messages.push(userMsg);
     this.persistConversations();
     this.notifyUIChange();
-    if (this.isStreaming) {
-      this.workSteerQueue.push(text, userMsg.id);
-      return;
-    }
     this.executeWorkLoop(conv);
   }
 
@@ -2810,24 +2891,24 @@ export class ChatViewModel {
       result.message = '当前会话还没有可压缩的上下文';
       return result;
     }
-    let projection: ContextProjection =
-      ContextCheckpointLogic.project(conv.messages, conv.contextState);
-    if (projection.checkpointUsed && projection.suffixStartIndex >= conv.messages.length) {
-      result.ok = true;
-      result.message = '当前会话上下文已压缩，无需重复处理';
-      return result;
-    }
-
-    let operationSignal: AbortSignal = new AbortSignal();
-    this.abortSignal = operationSignal;
-    this.runningConvId = conv.id;
+    let operation: RunOwnership = this.beginRunOwnership(conv.id);
+    let operationSignal: AbortSignal = operation.signal;
     this.streamTarget = null;
     this.streamTimer = -1;
-    this.markStreamStart();
     try {
-      let messages: LoopMessage[] = this.buildWorkLoopMessages(conv, true);
+      // 冷启动后的第一个动作可能直接是 /compact；必须先把持久化的真实 usage 锚点装入，
+      // 否则预算判定与压缩遥测会错误退回“历史正文/2”，丢失系统提示、工具面与图片开销。
+      this.loadWorkUsageAnchor(conv);
+      const host: ContextConversationHost = this.ensureKernelHost(conv);
+      operation.host = host;
+      operation.hostConvId = conv.id;
+      const bindPlan: HostPlan = await host.ensureEndpointBindings();
+      if (!bindPlan.ok) {
+        throw new Error('CONTEXT_ATTACHMENT_BINDING_FAILED:' + bindPlan.code);
+      }
+      let messages: LoopMessage[] = host.buildLoopMessages(conv);
       let outcome: WorkCompactionOutcome =
-        await this.compactWorkHistoryIfNeeded(messages, true, conv.mode, conv, true, operationSignal);
+        await this.kernelCompactIfNeeded(host, messages, conv, true, true, operationSignal, 'manual');
       if (!outcome.persisted) {
         result.message = outcome.error !== '' ? outcome.error : '上下文压缩失败，历史保持不变';
         return result;
@@ -2845,16 +2926,340 @@ export class ChatViewModel {
       return result;
     } finally {
       // 停止后用户可立即开始新任务；旧压缩只能清理自己仍在持有的运行态。
-      if (this.abortSignal === operationSignal) {
+      if (this.activeRun === operation) {
         if (this.streamTimer !== -1) {
           clearTimeout(this.streamTimer);
           this.streamTimer = -1;
         }
         this.streamTarget = null;
         this.markStreamEnd();
+        this.activeRun = null;
+        operation.host = null;
+        operation.hostConvId = '';
         this.notifyUIChange();
       }
     }
+  }
+
+  // Active ask_user_question pin keys (messageId#ask#callId) for UI button state.
+  pinnedAskAnswerKeys(): string[] {
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      return [];
+    }
+    const host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      return [];
+    }
+    const st = host.getState();
+    const out: string[] = [];
+    for (let i: number = 0; i < st.pins.length; i++) {
+      const pin = st.pins[i];
+      if (pin.active && pin.sourceKind === 'ask_user_question') {
+        out.push(pin.sourceMessageId);
+      }
+    }
+    return out;
+  }
+
+  // Toggle explicit pin of an ask_user_question answer (tool result text) for this message/call.
+  togglePinAskAnswer(messageId: string, callId: string): string {
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      return '当前没有会话';
+    }
+    if (this.context === null) {
+      return '应用尚未完成初始化';
+    }
+    let target: Message | null = null;
+    for (let i: number = 0; i < conv.messages.length; i++) {
+      if (conv.messages[i].id === messageId) {
+        target = conv.messages[i];
+        break;
+      }
+    }
+    if (target === null) {
+      return '消息不存在';
+    }
+    let call: ToolCallRecord | null = null;
+    for (let i: number = 0; i < target.toolCalls.length; i++) {
+      if (target.toolCalls[i].id === callId && target.toolCalls[i].name === 'ask_user_question') {
+        call = target.toolCalls[i];
+        break;
+      }
+    }
+    if (call === null) {
+      return '这不是 ask_user_question 回答';
+    }
+    const answerText: string = call.result;
+    if (answerText.trim() === '') {
+      return '该回答没有可钉住的文本';
+    }
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      host = this.ensureKernelHost(conv);
+    }
+    const sourceKey: string = messageId + '#ask#' + callId;
+    const st: ContextState = host.getState();
+    for (let i: number = 0; i < st.pins.length; i++) {
+      const pin = st.pins[i];
+      if (pin.active && pin.sourceKind === 'ask_user_question' && pin.sourceMessageId === sourceKey) {
+        const unp: HostPlan = host.unpinItem(pin.pinId);
+        if (unp.ok) {
+          return '已取消钉住该用户回答';
+        }
+        return '取消钉住失败';
+      }
+    }
+    const prefix: string = 'legacy:' + messageId + ':out:';
+    let sourceItemId: string = '';
+    for (let i: number = 0; i < st.items.length; i++) {
+      const it = st.items[i];
+      if (it.kind === 'function_call_output' && it.legacyRef.startsWith(prefix) && it.text === answerText) {
+        sourceItemId = it.itemId;
+        break;
+      }
+    }
+    const pinOut: HostPlan = host.pinItem('ask_user_question', sourceItemId, sourceKey, answerText);
+    if (!pinOut.ok) {
+      return '钉住回答失败: ' + pinOut.code;
+    }
+    return '已钉住该用户回答：后续压缩会保留它';
+  }
+
+  // Explicit user pin of a work task requirement (ordinary user_message). Reads existing host state
+  // without creating a host during render; returns false if not initialized yet.
+  isUserMessagePinned(messageId: string): boolean {
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      return false;
+    }
+    const host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      return false;
+    }
+    const st = host.getState();
+    for (let i: number = 0; i < st.pins.length; i++) {
+      const pin = st.pins[i];
+      if (pin.active && pin.sourceKind === 'user_message' && pin.sourceMessageId === messageId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // Toggle explicit pin for a user task message (never auto-extracted); sync kernel command.
+  togglePinUserMessage(messageId: string): string {
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      return '当前没有会话';
+    }
+    if (this.context === null) {
+      return '应用尚未完成初始化';
+    }
+    let msg: Message | null = null;
+    for (let i: number = 0; i < conv.messages.length; i++) {
+      if (conv.messages[i].id === messageId) {
+        msg = conv.messages[i];
+        break;
+      }
+    }
+    if (msg === null || msg.role !== 'user') {
+      return '只能钉住用户任务消息';
+    }
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      host = this.ensureKernelHost(conv);
+    }
+    const st = host.getState();
+    for (let i: number = 0; i < st.pins.length; i++) {
+      const pin = st.pins[i];
+      if (pin.active && pin.sourceKind === 'user_message' && pin.sourceMessageId === messageId) {
+        const unp: HostPlan = host.unpinItem(pin.pinId);
+        if (unp.ok) {
+          return '已取消钉住该要求';
+        }
+        return '取消钉住失败';
+      }
+    }
+    const text: string = msg.content !== '' ? msg.content : msg.displayContent;
+    if (text === '') {
+      return '该消息没有可钉住的文本';
+    }
+    let sourceItemId: string = '';
+    const legacyRef: string = 'legacy:' + messageId;
+    for (let i: number = 0; i < st.items.length; i++) {
+      if (st.items[i].legacyRef === legacyRef) {
+        sourceItemId = st.items[i].itemId;
+        break;
+      }
+    }
+    const pinOut: HostPlan = host.pinItem('user_message', sourceItemId, messageId, text);
+    if (!pinOut.ok) {
+      return '钉住失败: ' + pinOut.code;
+    }
+    return '已钉住该要求：后续压缩会保留它';
+  }
+
+  // Read-only kernel storage/audit status for the /storage slash command.
+  async contextStorageStatus(): Promise<SlashCommandExecutionResult> {
+    let result: SlashCommandExecutionResult = new SlashCommandExecutionResult();
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      result.message = '当前没有可查看的会话';
+      return result;
+    }
+    if (conv.mode !== Constants.MODE_WORK && conv.mode !== Constants.MODE_INTERACTIVE) {
+      result.message = '/storage 仅支持工作模式和交互模式';
+      return result;
+    }
+    if (this.context === null) {
+      result.message = '应用尚未完成初始化，暂时无法查看上下文存储';
+      return result;
+    }
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      if (this.isStreaming) {
+        result.message = '当前任务尚未初始化内核存储，请稍后再查看';
+        return result;
+      }
+      host = this.ensureKernelHost(conv);
+    }
+    const report = host.storageReport();
+    const st: ContextState = host.getState();
+    const levelText: string = report.level === 'ok' ? '正常' :
+      (report.level === 'soft_warning' ? '软警告' : '硬上限只读');
+    let installed: number = 0;
+    let rejected: number = 0;
+    let lastSaved: number = 0;
+    let lastDropped: number = 0;
+    let lastModel: string = '';
+    for (let i: number = 0; i < st.compactionRecords.length; i++) {
+      const rec = st.compactionRecords[i];
+      if (rec.installed) {
+        installed++;
+        lastSaved = rec.savedTokens;
+        lastDropped = rec.droppedSummaryMessages;
+        lastModel = rec.model;
+      } else {
+        rejected++;
+      }
+    }
+    let activePins: number = 0;
+    const pinLines: string[] = [];
+    for (let i: number = 0; i < st.pins.length; i++) {
+      const pin = st.pins[i];
+      if (pin.active) {
+        activePins++;
+        const preview: string = pin.text.length > 48 ? pin.text.substring(0, 48) + '…' : pin.text;
+        pinLines.push('• ' + pin.pinId + ' [' + pin.sourceKind + '] ' + preview);
+      }
+    }
+    const mb = (bytes: number): string => (bytes / 1048576).toFixed(1);
+    let lines: string[] = [];
+    lines.push('存储占用：' + mb(report.totalBytes) + ' / ' + mb(report.hardLimitBytes) + ' MB（' + levelText +
+      '；软警告 ' + mb(report.softLimitBytes) + ' MB）');
+    lines.push('活跃条目 ' + st.items.length + ' 条；归档原始证据 ' + st.archivedItemCount + ' 条 / ' + mb(report.archivedBytes) +
+      ' MB；检查点 ' + st.checkpoints.length + ' 个；显式钉住 ' + activePins + ' 条');
+    lines.push('压缩记录：安装 ' + installed + ' 次，拒绝 ' + rejected + ' 次' +
+      (installed > 0 ? '；最近节省 ' + lastSaved + ' tokens' + (lastModel !== '' ? '（' + lastModel + '）' : '') : ''));
+    const totalRecs: number = st.compactionRecords.length;
+    const startIdx: number = totalRecs > 6 ? totalRecs - 6 : 0;
+    if (totalRecs > 0) {
+      lines.push('最近压缩明细：');
+      for (let i: number = startIdx; i < totalRecs; i++) {
+        const rec = st.compactionRecords[i];
+        let line: string = '• ' + (rec.installed ? '安装' : '拒绝') + ' ' + rec.trigger +
+          '：' + rec.beforeEstimatedTokens + '→' + rec.afterEstimatedTokens + ' tok，省 ' + rec.savedTokens +
+          ' tok；摘要输入输出 ' + rec.promptTokens + '/' + rec.completionTokens + '；耗时 ' + rec.durationMs + ' ms';
+        if (rec.model !== '') {
+          line += '；' + rec.model;
+        }
+        if (rec.droppedSummaryMessages > 0) {
+          line += '；摘要输入裁剪 ' + rec.droppedSummaryMessages + ' 条';
+        }
+        if (!rec.installed && rec.rejectedCode !== '') {
+          line += '；原因 ' + rec.rejectedCode;
+        }
+        lines.push(line);
+      }
+    }
+    if (pinLines.length > 0) {
+      lines.push('显式钉住项（压缩时保留）：');
+      for (let i: number = 0; i < pinLines.length; i++) {
+        lines.push(pinLines[i]);
+      }
+    }
+    result.ok = true;
+    result.message = lines.join('\n');
+    return result;
+  }
+
+  // Two-step explicit archive purge (raw evidence is never deleted automatically).
+  async contextArchivePurgePreview(): Promise<SlashCommandExecutionResult> {
+    let result: SlashCommandExecutionResult = new SlashCommandExecutionResult();
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      result.message = '当前没有可清理的会话';
+      return result;
+    }
+    if (conv.mode !== Constants.MODE_WORK && conv.mode !== Constants.MODE_INTERACTIVE) {
+      result.message = '/purge-archive 仅支持工作模式和交互模式';
+      return result;
+    }
+    if (this.context === null) {
+      result.message = '应用尚未完成初始化';
+      return result;
+    }
+    if (this.isStreaming) {
+      result.message = '任务执行中，请先停止或等待结束再清理归档';
+      return result;
+    }
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      host = this.ensureKernelHost(conv);
+    }
+    const st: ContextState = host.getState();
+    const mb: string = (st.archivedPayloadBytes / 1048576).toFixed(1);
+    result.ok = true;
+    result.message = st.archivedItemCount === 0 ? '当前没有归档原始证据可清理' :
+      '归档原始证据 ' + st.archivedItemCount + ' 条（约 ' + mb + ' MB）；确认清理请发送 /purge-archive-confirm。' +
+      '清理不可恢复，但不会删除当前上下文、检查点或显式钉住约束。';
+    return result;
+  }
+
+  async contextArchivePurgeConfirmed(): Promise<SlashCommandExecutionResult> {
+    let result: SlashCommandExecutionResult = new SlashCommandExecutionResult();
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      result.message = '当前没有可清理的会话';
+      return result;
+    }
+    if (conv.mode !== Constants.MODE_WORK && conv.mode !== Constants.MODE_INTERACTIVE) {
+      result.message = '/purge-archive-confirm 仅支持工作模式和交互模式';
+      return result;
+    }
+    if (this.context === null) {
+      result.message = '应用尚未完成初始化';
+      return result;
+    }
+    if (this.isStreaming) {
+      result.message = '任务执行中，请先停止或等待结束再清理归档';
+      return result;
+    }
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      host = this.ensureKernelHost(conv);
+    }
+    // Always run purge: even with zero archived rows, scoped attachment GC may reclaim orphan binaries.
+    const purged = host.purgeArchivedEvidence(0);
+    const mb = (bytes: number): string => (bytes / 1048576).toFixed(1);
+    result.ok = true;
+    result.message = '已清理归档 ' + purged.removedCount + ' 条（约 ' + mb(purged.removedBytes * 2) +
+      ' MB），附件文件 ' + purged.removedAttachmentFiles + ' 个；当前存储状态：' +
+      (host.storageReport().level === 'ok' ? '正常' :
+      (host.storageReport().level === 'soft_warning' ? '软警告' : '硬上限只读'));
+    return result;
   }
 
   // 发送消息
@@ -3022,22 +3427,6 @@ export class ChatViewModel {
   // 「运行时上下文」快照 user 消息追加到历史末尾且仅在内容变化时追加; 历史严格
   // 追加式增长(压缩是唯一改写历史的操作)。相邻两轮请求因此共享逐字节相同的前缀,
   // 模型侧 KV 缓存可跨轮命中, 每轮只有真正新增的尾部需要重新计算。
-  // 把用户消息随附的图片附件展开成多模态循环消息。
-  // LoopMessage 一条 user 消息只能带一张图(imageDataUrl 单值), 所以每张图各追加一条带说明的消息,
-  // 与 view_image 工具注入图片的方式保持一致。
-  private pushUserImageMessages(messages: LoopMessage[], m: Message): void {
-    for (let i: number = 0; i < m.attachments.length; i++) {
-      let att: Attachment = m.attachments[i];
-      if (att.type === 'image' && (att.dataUrl !== '' || att.fileId !== '')) {
-        let remoteUrl: string = isHttpUrl(att.dataUrl) ? att.dataUrl : '';
-        let inlineData: string = remoteUrl === '' ? att.dataUrl : '';
-        messages.push(LoopMessage.userImage(
-          '【用户上传的图片】' + att.name + '\n这是用户随本条消息发来的图片, 请结合图片内容处理当前请求。',
-          inlineData, att.fileId, remoteUrl, null, '', '', att.fileUploadTried, att));
-      }
-    }
-  }
-
   // 把工具执行结果里的图片转成循环附件(原始字节/URL 优先, data URL 兼容插件旧形态)
   private appendExecImage(imageAtts: ToolImageAttachment[], toolName: string,
     argsJson: string, exec: ToolExecResult): void {
@@ -3095,189 +3484,310 @@ export class ChatViewModel {
     }
   }
 
-  private cloneToolCallsForLoop(calls: ToolCallRecord[]): ToolCallRecord[] {
-    let out: ToolCallRecord[] = [];
-    for (let i: number = 0; i < calls.length; i++) {
-      let src: ToolCallRecord = calls[i];
-      let dst: ToolCallRecord = new ToolCallRecord();
-      dst.id = src.id;
-      dst.name = src.name;
-      dst.argsJson = src.argsJson;
-      dst.result = src.result;
-      dst.isError = src.isError;
-      dst.durationMs = src.durationMs;
-      dst.meta = src.meta;
-      dst.timeout = src.timeout;
-      dst.cancelled = src.cancelled;
-      dst.schemaError = src.schemaError;
-      dst.traceId = src.traceId;
-      dst.preparing = src.preparing;
-      dst.started = src.started;
-      out.push(dst);
-    }
-    return out;
+  private buildContextProfile(conv: Conversation): ContextProfile {
+    const tools: Record<string, Object>[] | null =
+      AgentLoopService.toolDefsForMode(conv.mode, this.webSearchEnabled, this.interactiveTier);
+    const flags: string = (this.loopThinkingEnabled ? 'think' : 'nothink') + ':' +
+      this.loopEffortForRequest + ':' + (this.webSearchEnabled ? 'web' : 'noweb');
+    const toolHash: string = ContextProfileFactory.toolRegistryHash(tools, conv.mode, this.webSearchEnabled, flags);
+    const systemPrompt: string = this.modeSystemPrompt(conv.mode);
+    return ContextProfileFactory.build(this.apiConfig, systemPrompt, '', toolHash);
   }
 
-  private markToolCallInterrupted(call: ToolCallRecord): void {
-    call.result = '(执行被中断, 无结果)';
-    call.isError = true;
-    call.cancelled = true;
-    if (call.durationMs < 0) {
-      call.durationMs = 0;
+  private ensureKernelHost(conv: Conversation): ContextConversationHost {
+    if (this.context === null) {
+      throw new Error('CONTEXT_UNAVAILABLE');
+    }
+    const ctx: common.UIAbilityContext = this.context;
+    const profile: ContextProfile = this.buildContextProfile(conv);
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      host = new ContextConversationHost(ctx, conv.id, this.apiConfig, profile);
+      this.contextHosts.set(conv.id, host);
+    } else {
+      host.updateConfig(this.apiConfig, profile);
+    }
+    return host;
+  }
+
+  private currentKernelHost(conv: Conversation, operation: RunOwnership): ContextConversationHost | null {
+    if (operation.host !== null && operation.hostConvId === conv.id) {
+      return operation.host;
+    }
+    return null;
+  }
+
+  private static replaceLoopMessages(target: LoopMessage[], next: LoopMessage[]): void {
+    target.length = 0;
+    for (let i: number = 0; i < next.length; i++) {
+      target.push(next[i]);
     }
   }
 
-  private repairInterruptedToolCalls(conv: Conversation,
-    start: number): ToolCallRepairSnapshot[] {
-    let snapshots: ToolCallRepairSnapshot[] = [];
-    for (let i: number = start; i < conv.messages.length; i++) {
-      let msg: Message = conv.messages[i];
-      if (msg.role !== 'assistant') {
-        continue;
+  // Host-owned runtime snapshot + project instructions: kernel appends at history tail only on
+  // content change (dedupe by content hash); prefix stays byte-identical across turns.
+  private async kernelAppendRuntimeContext(host: ContextConversationHost, conv: Conversation,
+    ctx: common.UIAbilityContext): Promise<void> {
+    const tree: string = await WorkFileService.listWorkspaceTree(ctx, conv.id);
+    const todoText: string = WorkFileService.readTodo(ctx, conv.id);
+    let goalText: string = '';
+    const root: string = WorkFileService.workspaceRoot(ctx, conv.id);
+    const goal = GoalService.read(root);
+    if (goal !== null) {
+      goalText = GoalService.render(goal);
+    }
+    const scheduleText: string = ScheduleService.renderList(ScheduleService.list(root));
+    const projectInstructions: string = WorkFileService.loadProjectInstructions(ctx, conv.id);
+    if (projectInstructions !== '') {
+      host.appendHostSnapshot('project_instructions', projectInstructions);
+    }
+    const snapshot: string = AgentLoopService.buildRuntimeSnapshot(tree, todoText, goalText, scheduleText);
+    host.appendHostSnapshot('runtime', snapshot);
+  }
+
+  // Two-phase kernel compaction: request -> arm -> free-text summary model call -> basic gate ->
+  // install checkpoint (explicit cache invalidation on next request) -> rebuild messages from kernel.
+  // On any failure history is untouched.
+  private async kernelCompactIfNeeded(host: ContextConversationHost, messages: LoopMessage[],
+    conv: Conversation, force: boolean, manual: boolean,
+    operationSignal?: AbortSignal | null, trigger: string = ''): Promise<WorkCompactionOutcome> {
+    const startedAt: number = Date.now();
+    const outcome: WorkCompactionOutcome = new WorkCompactionOutcome();
+    const signal: AbortSignal = operationSignal !== undefined && operationSignal !== null ?
+      operationSignal : this.abortSignal;
+    const triggerName: string = trigger !== '' ? trigger : (manual ? 'manual' : (force ? 'overflow' : 'auto'));
+    const budget: HostBudget = host.budgetDecision();
+    const beforeChars: number = this.estimateWorkRequestChars(messages, conv.mode);
+    outcome.beforeChars = beforeChars;
+    outcome.beforeTokens = budget.effectiveEstimateTokens;
+    outcome.metrics.thresholdTokens = budget.thresholdTokens;
+    outcome.metrics.beforeChars = beforeChars;
+    outcome.metrics.beforeTokens = outcome.beforeTokens;
+    if (manual && messages.length <= 1) {
+      outcome.error = '当前会话还没有可压缩的上下文';
+      return outcome;
+    }
+    if (!manual && !force) {
+      if (!budget.supported) {
+        outcome.error = budget.code;
+        return outcome;
       }
-      for (let c: number = 0; c < msg.toolCalls.length; c++) {
-        let call: ToolCallRecord = msg.toolCalls[c];
-        if (call.result !== '') {
-          continue;
+      if (!budget.needsCompact && !budget.overHard) {
+        outcome.afterChars = beforeChars;
+        outcome.afterTokens = budget.effectiveEstimateTokens;
+        return outcome;
+      }
+    }
+    const req: HostPlan = host.requestCompaction();
+    if (!req.ok) {
+      outcome.error = req.code !== '' ? req.code : 'COMPACTION_BLOCKED';
+      return outcome;
+    }
+    const attemptId: string = req.attemptId;
+    const arm: HostPlan = host.armAttempt(attemptId);
+    if (!arm.ok) {
+      host.failAttempt(attemptId, arm.code);
+      outcome.error = arm.code !== '' ? arm.code : 'COMPACTION_ARM_FAILED';
+      return outcome;
+    }
+    try {
+      const input: LoopMessage[] = host.projectLoopMessages();
+      let droppedSummaryMessages: number = 0;
+      let overflowRounds: number = 0;
+      let turn: LoopTurnResult | null = null;
+      while (true) {
+        const send: LoopMessage[] = [];
+        for (let i: number = 0; i < input.length; i++) {
+          send.push(input[i]);
         }
-        let snapshot: ToolCallRepairSnapshot = new ToolCallRepairSnapshot();
-        snapshot.messageIndex = i;
-        snapshot.callIndex = c;
-        snapshot.result = call.result;
-        snapshot.isError = call.isError;
-        snapshot.cancelled = call.cancelled;
-        snapshot.durationMs = call.durationMs;
-        snapshots.push(snapshot);
-        this.markToolCallInterrupted(call);
-      }
-    }
-    return snapshots;
-  }
-
-  private restoreInterruptedToolCalls(conv: Conversation,
-    snapshots: ToolCallRepairSnapshot[]): void {
-    for (let i: number = 0; i < snapshots.length; i++) {
-      let snapshot: ToolCallRepairSnapshot = snapshots[i];
-      if (snapshot.messageIndex < 0 || snapshot.messageIndex >= conv.messages.length) {
-        continue;
-      }
-      let calls: ToolCallRecord[] = conv.messages[snapshot.messageIndex].toolCalls;
-      if (snapshot.callIndex < 0 || snapshot.callIndex >= calls.length) {
-        continue;
-      }
-      let call: ToolCallRecord = calls[snapshot.callIndex];
-      call.result = snapshot.result;
-      call.isError = snapshot.isError;
-      call.cancelled = snapshot.cancelled;
-      call.durationMs = snapshot.durationMs;
-    }
-  }
-
-  // 从完整 UI 历史构造模型窗口：若最新检查点仍与覆盖前缀匹配，只恢复
-  // 「摘要 + 原始用户要求 + 边界之后的消息」；否则安全回退完整历史。
-  private buildWorkLoopMessages(conv: Conversation, readOnly: boolean = false): LoopMessage[] {
-    let messages: LoopMessage[] = [];
-    messages.push(LoopMessage.system(this.modeSystemPrompt(conv.mode)));
-    let projection: ContextProjection =
-      ContextCheckpointLogic.project(conv.messages, conv.contextState);
-    if (!readOnly && conv.contextState.checkpoint !== null && !projection.checkpointUsed) {
-      // 历史被编辑/重生成或检查点损坏：丢弃不可信窗口，避免摘要引用不存在的旧状态。
-      conv.contextState.checkpoint = null;
-      conv.contextState.usage = null;
-      this.persistConversations();
-    }
-    let start: number = 0;
-    if (projection.checkpointUsed) {
-      let checkpoint: ContextCheckpoint | null = projection.checkpoint;
-      if (checkpoint !== null) {
-        messages.push(LoopMessage.user('【上下文压缩】以下为此前 ' +
-          checkpoint.coveredMessageCount.toString() +
-          ' 条会话历史的状态摘要，请基于它继续任务；后续附带的原始用户消息优先于摘要中的改写:\n' +
-          checkpoint.summary));
-        if (checkpoint.retained.length > 0) {
-          messages.push(LoopMessage.user(CompactionRetention.PREAMBLE));
-          for (let r: number = 0; r < checkpoint.retained.length; r++) {
-            let retained: RetainedUserRequirement = checkpoint.retained[r];
-            let retainedMessage: LoopMessage = LoopMessage.user(retained.content);
-            retainedMessage.sourceMessageId = retained.messageId;
-            messages.push(retainedMessage);
-          }
-        }
-        start = projection.suffixStartIndex;
-      }
-    }
-
-    // 只把窗口内最近 3 条用户消息的图片重新注入请求；更早图片仍可由工作区 read_file 找回。
-    let userTotal: number = 0;
-    for (let ui: number = start; ui < conv.messages.length; ui++) {
-      if (conv.messages[ui].role === 'user' && conv.messages[ui].content !== '') {
-        userTotal++;
-      }
-    }
-    let userSeen: number = 0;
-    for (let i: number = start; i < conv.messages.length; i++) {
-      let m: Message = conv.messages[i];
-      if (m.role === 'user' && m.content !== '') {
-        let userMessage: LoopMessage = LoopMessage.user(m.content);
-        userMessage.sourceMessageId = m.id;
-        messages.push(userMessage);
-        userSeen++;
-        if (userTotal - userSeen < 3) {
-          this.pushUserImageMessages(messages, m);
-        }
-      } else if (m.role === 'assistant' &&
-        (m.content !== '' || m.toolCalls.length > 0 || m.reasoning !== '')) {
-        // 中断遗留的空结果标记为已中断，避免模型把空串当成功。
-        let sourceCalls: ToolCallRecord[] = m.toolCalls;
-        let calls: ToolCallRecord[] = this.cloneToolCallsForLoop(sourceCalls);
-        for (let c: number = 0; c < calls.length; c++) {
-          if (calls[c].result === '') {
-            this.markToolCallInterrupted(calls[c]);
-            if (!readOnly && c < sourceCalls.length) {
-              this.markToolCallInterrupted(sourceCalls[c]);
+        send.push(LoopMessage.user(ChatViewModel.KERNEL_COMPACTION_INSTRUCTION));
+        const callbacks: LoopTurnCallbacks = new LoopTurnCallbacks();
+        try {
+          turn = await AgentLoopService.runTurnWithRetry(
+            this.apiConfig, send, this.loopThinkingEnabled, this.loopEffortForRequest, false,
+            callbacks, signal, false, 1, null);
+          break;
+        } catch (e) {
+          const err: Error = e as Error;
+          const overflow: boolean = err instanceof LoopError && (err as LoopError).isContextOverflow();
+          if (overflow && !signal.aborted && overflowRounds < 8) {
+            const removed: number = ContextLoopBridge.trimOldestForSummaryOverflow(input, 0.2);
+            if (removed > 0) {
+              droppedSummaryMessages += removed;
+              overflowRounds++;
+              continue;
             }
           }
+          throw err;
         }
-        let loopMsg: LoopMessage = LoopMessage.assistant(this.assistantLoopContent(m), calls);
-        loopMsg.reasoning = m.reasoning;
-        loopMsg.thinkingSignature = m.thinkingSignature;
-        loopMsg.redactedThinking = m.redactedThinking;
-        loopMsg.reasoningItems = m.reasoningItems;
-        loopMsg.reasoningFromHistory = true;
-        // 从 UI 历史重建会漏掉当时未落盘的运行时快照/项目指令等合成前缀；
-        // 因而所有历史 assistant 都不能证明旧签名仍绑定同一前缀，统一只保留思考正文。
-        loopMsg.discardBoundReasoningState();
-        loopMsg.sourceMessageId = m.id;
-        messages.push(loopMsg);
+      }
+      if (turn === null) {
+        throw new Error('SUMMARY_TURN_MISSING');
+      }
+      const summaryTurn: LoopTurnResult = turn;
+      if (signal.aborted) {
+        host.failAttempt(attemptId, 'cancelled');
+        outcome.error = '上下文压缩已取消';
+        return outcome;
+      }
+      const durationMs: number = Date.now() - startedAt;
+      const installed: HostPlan = host.recordCompactionResult(attemptId, summaryTurn.content, true, summaryTurn.finishReason,
+        summaryTurn.usage.output, 32768, summaryTurn.usage.totalInput(), summaryTurn.usage.output,
+        summaryTurn.toolCalls.length > 0, '', '', triggerName, durationMs, droppedSummaryMessages);
+      if (!installed.ok) {
+        outcome.error = installed.code !== '' ? installed.code : 'SUMMARY_REJECTED';
+        return outcome;
+      }
+      const rebuilt: LoopMessage[] = host.projectLoopMessages();
+      ChatViewModel.replaceLoopMessages(messages, rebuilt);
+      outcome.compacted = true;
+      outcome.persisted = true;
+      outcome.afterChars = this.estimateWorkRequestChars(messages, conv.mode);
+      outcome.afterTokens = Math.ceil(outcome.afterChars / 4);
+      outcome.metrics.afterChars = outcome.afterChars;
+      outcome.metrics.afterTokens = outcome.afterTokens;
+      outcome.metrics.savedChars = Math.max(0, beforeChars - outcome.afterChars);
+      outcome.metrics.durationMs = Date.now() - startedAt;
+      const afterBudget: HostBudget = host.budgetDecision();
+      outcome.afterTokens = afterBudget.effectiveEstimateTokens;
+      outcome.metrics.afterTokens = outcome.afterTokens;
+      return outcome;
+    } catch (e) {
+      host.failAttempt(attemptId, 'summary_request_failed');
+      const err: Error = e as Error;
+      outcome.error = err.message !== undefined && err.message !== '' ? err.message : '摘要请求失败';
+      return outcome;
+    }
+  }
+
+  // Persist one finished tool result immediately (called from the serial/parallel completion callback).
+  // The kernel batch seals automatically when the last call becomes terminal.
+  private recordToolResultNow(operation: RunOwnership, callUid: string, call: ToolCallRecord): void {
+    if (callUid === '' || operation.host === null || operation.toolBatchId === '') {
+      return;
+    }
+    if (operation.toolBegun[callUid] !== true || operation.toolRecorded[callUid] === true) {
+      return;
+    }
+    const r: HostPlan = operation.host.recordToolResult(operation.toolBatchId, callUid, call.result, call.isError);
+    if (r.ok) {
+      operation.toolRecorded[callUid] = true;
+    }
+  }
+
+  // Seal conservatively when a batch was interrupted/incomplete; then attach tool-returned images to
+  // their sealed function_call_output (upload once / URL / base64 fallback).
+  private async kernelSyncToolBatch(host: ContextConversationHost, turn: LoopTurnResult,
+    operation: RunOwnership, imageAtts: ToolImageAttachment[], aborted: boolean): Promise<void> {
+    const batchId: string = operation.toolBatchId;
+    const callUids: string[] = operation.toolCallUids;
+    if (batchId === '' || callUids.length === 0) {
+      operation.toolBegun = {};
+      operation.toolRecorded = {};
+      return;
+    }
+    let allRecorded: boolean = true;
+    for (let i: number = 0; i < callUids.length; i++) {
+      if (operation.toolRecorded[callUids[i]] !== true) {
+        allRecorded = false;
+        break;
       }
     }
-    return messages;
+    if (aborted || !allRecorded) {
+      host.abortToolBatch(batchId, aborted ? '(执行被中断, 无结果)' : '(执行未完成, 无结果)');
+    }
+    // Bind + attach tool-returned images to their function_call_output (upload once / URL / fallback).
+    const usedCall: Record<number, boolean> = {};
+    for (let a: number = 0; a < imageAtts.length; a++) {
+      const img: ToolImageAttachment = imageAtts[a];
+      let target: number = -1;
+      for (let i: number = 0; i < turn.toolCalls.length && i < callUids.length; i++) {
+        if (usedCall[i] === true) {
+          continue;
+        }
+        if (turn.toolCalls[i].name === img.toolName && turn.toolCalls[i].argsJson === img.argsJson) {
+          target = i;
+          break;
+        }
+      }
+      if (target < 0) {
+        for (let i: number = 0; i < turn.toolCalls.length && i < callUids.length; i++) {
+          if (usedCall[i] !== true && turn.toolCalls[i].name === img.toolName) {
+            target = i;
+            break;
+          }
+        }
+      }
+      if (target < 0) {
+        continue;
+      }
+      usedCall[target] = true;
+      const imgPlan: HostPlan = await host.recordToolImage(callUids[target], img);
+      if (!imgPlan.ok && imgPlan.code !== 'NO_IMAGE') {
+        throw new Error('KERNEL_TOOL_IMAGE_FAILED:' + imgPlan.code);
+      }
+    }
+    operation.toolBatchId = '';
+    operation.toolCallUids = [];
+    operation.toolBegun = {};
+    operation.toolRecorded = {};
   }
 
   private loadWorkUsageAnchor(conv: Conversation): void {
     this.lastWorkPromptTokens = 0;
     this.lastWorkPromptChars = 0;
     let anchor: ContextUsageAnchor | null = conv.contextState.usage;
+    let protocol: string = LLMProtocol.pick(this.apiConfig.provider);
     if (anchor === null || anchor.promptTokens <= 0 || anchor.promptChars <= 0 ||
-      anchor.provider !== this.apiConfig.provider || anchor.model !== this.apiConfig.model) {
+      anchor.provider !== this.apiConfig.provider || anchor.model !== this.apiConfig.model ||
+      (anchor.protocol !== '' && anchor.protocol !== protocol)) {
       return;
     }
     this.lastWorkPromptTokens = anchor.promptTokens;
     this.lastWorkPromptChars = anchor.promptChars;
   }
 
+  private appendTurnStartEvent(conv: Conversation, lastUserText: string,
+    messages: LoopMessage[], loopMode: string, operation: RunOwnership): void {
+    if (this.context === null) {
+      return;
+    }
+    let requestChars: number = this.estimateWorkRequestChars(messages, loopMode);
+    const host: ContextConversationHost | null = this.currentKernelHost(conv, operation);
+    let payload: Record<string, Object> = {
+      'user': lastUserText,
+      'protocol': LLMProtocol.pick(this.apiConfig.provider),
+      'contextChars': requestChars
+    };
+    if (host !== null) {
+      const budget: HostBudget = host.budgetDecision();
+      payload['contextEstimatedTokens'] = budget.effectiveEstimateTokens;
+      payload['contextRawEstimateTokens'] = budget.rawEstimateTokens;
+      payload['contextThresholdTokens'] = budget.thresholdTokens;
+      payload['contextTokenRatio'] = budget.calibrationRatio;
+      payload['overBudget'] = budget.needsCompact || budget.overHard;
+      payload['budgetCode'] = budget.code;
+    }
+    if (AgentLoopService.lastPromptBudget !== null) {
+      payload['systemPromptBudget'] = AgentLoopService.lastPromptBudget;
+    }
+    SessionLogService.append(this.context, conv.id, 'turn_start', payload);
+  }
+
   private recordWorkUsage(conv: Conversation, turn: LoopTurnResult, requestChars: number): void {
     if (turn.promptTokens <= 0) {
       return;
     }
+    let actualChars: number = turn.requestChars > 0 ? turn.requestChars : requestChars;
     this.lastWorkPromptTokens = turn.promptTokens;
-    this.lastWorkPromptChars = requestChars;
+    this.lastWorkPromptChars = actualChars;
     let anchor: ContextUsageAnchor = new ContextUsageAnchor();
     anchor.provider = this.apiConfig.provider;
     anchor.model = this.apiConfig.model;
-    anchor.protocol = AgentLoopService.lastProtocol;
+    anchor.protocol = turn.requestProtocol !== '' ? turn.requestProtocol :
+      LLMProtocol.pick(this.apiConfig.provider);
     anchor.promptTokens = turn.promptTokens;
-    anchor.promptChars = requestChars;
+    anchor.promptChars = actualChars;
     anchor.updatedAt = Date.now();
     conv.contextState.usage = anchor;
     this.persistConversations();
@@ -3286,10 +3796,20 @@ export class ChatViewModel {
   // 安全边界按 FIFO 消费插话与控制命令：普通文本进入模型历史，`/compact` 只压缩当前
   // live window，绝不作为用户补充文本发给模型。压缩期间新到条目留在队列给下一边界。
   private async consumePendingSteerActions(messages: LoopMessage[], conv: Conversation,
-    metrics: LoopMetrics): Promise<SteerBoundaryOutcome> {
+    metrics: LoopMetrics, boundarySignal: AbortSignal,
+    operation: RunOwnership): Promise<SteerBoundaryOutcome> {
     let outcome: SteerBoundaryOutcome = new SteerBoundaryOutcome();
-    let boundarySignal: AbortSignal = this.abortSignal;
+    const host: ContextConversationHost | null = this.currentKernelHost(conv, operation);
+    if (host === null) {
+      outcome.aborted = true;
+      return outcome;
+    }
     do {
+      // 旧运行晚到安全边界时不得取走新任务刚入队的用户输入。
+      if (boundarySignal.aborted || !this.ownsRun(operation)) {
+        outcome.aborted = true;
+        break;
+      }
       let actions: SteerAction[] = this.workSteerQueue.drainActions();
       if (actions.length === 0) {
         break;
@@ -3310,8 +3830,8 @@ export class ChatViewModel {
           let compacted: WorkCompactionOutcome = new WorkCompactionOutcome();
           let unexpectedError: string = '';
           try {
-            compacted = await this.compactWorkHistoryIfNeeded(
-              messages, true, conv.mode, conv, true, boundarySignal);
+            compacted = await this.kernelCompactIfNeeded(
+              host, messages, conv, true, true, boundarySignal, 'boundary');
           } catch (e) {
             let err: Error = e as Error;
             unexpectedError = err.message !== undefined && err.message !== '' ?
@@ -3346,509 +3866,33 @@ export class ChatViewModel {
         if (action.sourceMessageId !== '') {
           injected.sourceMessageId = action.sourceMessageId;
         }
-        messages.push(injected);
+        const injectedPlan: HostPlan = host.recordUserMessage(injected.content, 'steer', action.sourceMessageId);
+        if (!injectedPlan.ok) {
+          throw new Error('KERNEL_STEER_FAILED:' + injectedPlan.code);
+        }
         outcome.textCount++;
       }
       outcome.hasMore = this.workSteerQueue.hasPending();
     } while (outcome.hasMore && !boundarySignal.aborted);
     outcome.aborted = outcome.aborted || boundarySignal.aborted;
     outcome.hasMore = this.workSteerQueue.hasPending();
+    if (!outcome.aborted) {
+      ChatViewModel.replaceLoopMessages(messages, host.projectLoopMessages());
+    }
     return outcome;
   }
 
   private async executeWorkLoop(conv: Conversation): Promise<void> {
-    // 先登记"这次运行属于哪个会话": 两套循环(驱动/旧路径)都从这里进,
-    // 插话与停止按钮据此判断归属, 避免 A 会话的任务吃掉 B 会话里发的消息。
-    this.runningConvId = conv.id;
-    if (Constants.WORK_USE_DRIVER_LOOP) {
-      await this.executeWorkLoopDriver(conv);
-      return;
-    }
-    this.abortSignal = new AbortSignal();
-    this.workStateMachine.reset();
-    this.workStateMachine.start();
-    let metrics: LoopMetrics = new LoopMetrics();
-    let traceSeq: number = 0;
-    this.markStreamStart();
-    this.streamTimer = -1;
-    this.workRepeatKey = '';
-    this.workRepeatCount = 0;
-    this.workRepeatDetector.reset();
-    // 新任务从空队列开始: 上一轮遗留的插话早已进了会话历史(会随历史一起带给模型), 不会丢
-    this.workSteerQueue.clear();
-    this.compactBoundaryRunId++;
-    this.compactAtBoundaryRunning = false;
-    this.pendingAsk = null;
-    if (this.context !== null) {
-      SubagentService.bind(this.apiConfig, this.loopThinkingEnabled, this.loopEffortForRequest,
-        (ctx: common.UIAbilityContext, cid: string, name: string, argsJson: string,
-          abortSignal?: AbortSignal | null): Promise<ToolExecResult> => {
-          let signal: AbortSignal | null =
-            abortSignal !== undefined && abortSignal !== null ? abortSignal : null;
-          return WorkToolRunner.execute(ctx, cid, name, argsJson, signal);
-        });
-    }
-
-    let turnToolEvents: Record<string, Object>[] = [];
-
-    try {
-      // 模型窗口由检查点投影；完整 UI 历史仍保留在 conv.messages 中供展示和回溯。
-      let messages: LoopMessage[] = this.buildWorkLoopMessages(conv);
-      this.loadWorkUsageAnchor(conv);
-
-      // 会话事件日志(对齐 dsh append-only session log): turn/start 留痕
-      let lastUserText: string = '';
-      for (let i: number = conv.messages.length - 1; i >= 0; i--) {
-        if (conv.messages[i].role === 'user' && conv.messages[i].content !== '') {
-          lastUserText = conv.messages[i].content;
-          break;
-        }
-      }
-      if (this.context !== null) {
-        let turnStartPayload: Record<string, Object> = { 'user': lastUserText };
-        if (AgentLoopService.lastPromptBudget !== null) {
-          turnStartPayload['promptBudget'] = AgentLoopService.lastPromptBudget;
-        }
-        if (AgentLoopService.lastProtocol !== '') {
-          turnStartPayload['protocol'] = AgentLoopService.lastProtocol;
-        }
-        SessionLogService.append(this.context, conv.id, 'turn_start', turnStartPayload);
-      }
-      let turnEndStatus: string = 'complete';
-      let finalAnswerText: string = '';
-
-      let step: number = 0;
-      for (step = 0; step < Constants.WORK_MAX_STEPS; step++) {
-        if (this.abortSignal.aborted) {
-          turnEndStatus = 'aborted';
-          break;
-        }
-        if (this.context === null) {
-          break;
-        }
-        let ctx: common.UIAbilityContext = this.context;
-        // 本轮独立消息: 本轮的思考/工具/文本都挂在这一条上
-        let turnMsg: Message = Message.ofAssistant(generateMessageId(), '');
-        conv.messages.push(turnMsg);
-        this.streamTarget = turnMsg;
-        this.persistConversations();
-        this.notifyUIChange();
-
-        // 上下文预算管理(缓存感知): 超预算先无模型剪枝, 再前缀复用式压缩, 最后整条裁剪。
-        // assistant 与其工具结果在同一条消息内, 压缩/裁剪都不会拆散协议对;
-        // 任务清单与工作区文件不参与压缩, 始终可由模型 read_file 找回。
-        let compactOutcome: WorkCompactionOutcome =
-          await this.compactWorkHistoryIfNeeded(messages, false, conv.mode, conv);
-        if (compactOutcome.compacted) {
-          metrics.recordCompaction();
-        }
-        // 运行时快照(取代旧的系统提示词内嵌刷新): 内容与历史末尾快照一致时不追加,
-        // 请求前缀保持逐字节稳定——这是跨轮 KV 缓存命中的关键。
-        await this.appendRuntimeSnapshotIfNeeded(messages, ctx, conv.id);
-
-        let streamStartMs: number = Date.now();
-        let callbacks: LoopTurnCallbacks = new LoopTurnCallbacks();
-        callbacks.onToken = (delta: string): void => {
-          turnMsg.content += delta;
-          this.updateLiveTokenSpeed(turnMsg, streamStartMs);
-          this.scheduleStreamUpdate();
-        };
-        callbacks.onReasoning = (text: string): void => {
-          turnMsg.reasoning = text;
-          this.updateLiveTokenSpeed(turnMsg, streamStartMs);
-          this.scheduleStreamUpdate();
-        };
-        callbacks.onToolCalls = (calls: ToolCallRecord[]): void => {
-          // 模型生成调用参数的过程中即时同步到时间线(preparing 态),
-          // 由 WorkTurnView 的流式定时器在 33ms 内上屏, 不等整轮响应结束
-          for (let i: number = 0; i < calls.length; i++) {
-            let call: ToolCallRecord = calls[i];
-            if (call.name === '' || turnMsg.toolCalls.indexOf(call) >= 0) {
-              continue;
-            }
-            turnMsg.toolCalls.push(call);
-            call.preparing = true;
-          }
-        };
-        callbacks.onUsage = (speed: number, hit: number): void => {
-          if (speed > 0) {
-            turnMsg.tokenSpeed = speed;
-          }
-          if (hit >= 0) {
-            turnMsg.cacheHitRate = hit;
-          }
-          this.scheduleStreamUpdate();
-        };
-
-        callbacks.onRetry = (attempt: number, reason: string): void => {
-          metrics.recordRetry();
-          // 重试会重新流式输出: 清掉上一次尝试已流出的正文/思考/未完成工具行, 避免"旧半截 + 新全文"。
-          // 重试提示只做临时 toast, 不写进回答正文 —— 正文里的话会永久留在消息里, 很难看。
-          turnMsg.content = '';
-          turnMsg.reasoning = '';
-          turnMsg.toolCalls = [];
-          this.scheduleStreamUpdate();
-          promptAction.showToast({
-            message: reason + '，正在自动重试(第 ' + attempt.toString() + ' 次)…',
-            duration: 3000
-          });
-        };
-
-        // 请求成功后再读取实际历史字符量：若中途做过溢出强制压缩，
-        // usage 对应的已是压缩后的重试请求，不能在调用前提前取字符数。
-        let turn: LoopTurnResult = await this.runStepWithOverflowRetry(
-          messages, turnMsg, callbacks, ctx, conv, (): void => {
-            // 上下文超限强制压缩后重试: 清掉上一次尝试已流出的部分工具行
-            metrics.recordCompaction();
-            turnMsg.toolCalls = [];
-          });
-        // Anthropic 思考块签名 / 加密思考块、Responses reasoning item 随消息持久化：
-        // 下一轮（含重启后）回传思考时必须原样携带。
-        turnMsg.thinkingSignature = turn.thinkingSignature;
-        turnMsg.redactedThinking = turn.redactedThinking;
-        turnMsg.reasoningItems = turn.reasoningItems;
-        if (this.abortSignal.aborted) {
-          turnEndStatus = 'aborted';
-          this.finalizeWorkTurn(turnMsg, true, conv);
-          break;
-        }
-        // 评估指标: 每轮记录是否携带工具调用(无工具调用的轮次计为无效步)
-        metrics.recordTurn(turn.toolCalls.length > 0);
-        this.recordWorkUsage(conv, turn, loopMsgChars(messages));
-        this.lastTurnTokens = turn.usage.totalTokens();
-        this.lastTurnCostText = ChatViewModel.formatUsageCost(turn.usage);
-        // 步骤事件留痕(assistant 内容 + 思考摘要 + 调用清单)
-        if (ctx !== null) {
-          let callsForLog: Object[] = [];
-          for (let i: number = 0; i < turn.toolCalls.length; i++) {
-            let callLog: Record<string, Object> = {
-              'id': turn.toolCalls[i].id,
-              'name': turn.toolCalls[i].name,
-              'args': turn.toolCalls[i].argsJson.substring(0, 2000)
-            };
-            callsForLog.push(callLog);
-          }
-          let logPayload: Record<string, Object> = {
-            'step': step,
-            'content': turn.content,
-            'reasoning': turn.reasoning.length > Constants.WORK_LOG_REASONING_CHARS ?
-              turn.reasoning.substring(0, Constants.WORK_LOG_REASONING_CHARS) +
-              '…(已截断)' : turn.reasoning,
-            'toolCalls': callsForLog,
-            'finishReason': turn.finishReason
-          };
-          SessionLogService.append(ctx, conv.id, 'assistant_message', logPayload);
-        }
-
-        // 单轮评估: 由纯决策层 WorkLoopPlanner 决定下一步(工具/收尾/压缩/中止)
-        let planInfo: WorkLoopTurnInfo = new WorkLoopTurnInfo();
-        planInfo.toolCallsCount = turn.toolCalls.length;
-        planInfo.contentLength = turn.content.length;
-        planInfo.finishReason = turn.finishReason;
-        planInfo.aborted = this.abortSignal.aborted;
-        let plan = WorkLoopPlanner.decide(planInfo);
-        if (plan.action === WorkLoopStep.FINISH) {
-          // 收尾前先看插话队列: 有插话时"收尾"就是最近的安全插话点 —— 本轮 assistant 已完整落地,
-          // 先按 FIFO 处理普通补充与 `/compact`, 有补充时再跑一轮。
-          let finishBoundary: SteerBoundaryOutcome | null = null;
-          let maxTokensHandled: boolean = false;
-          if (this.workSteerQueue.hasPending()) {
-            this.finalizeWorkTurn(turnMsg, false, conv);
-            messages.push(LoopMessage.fromTurn(turn, turnMsg.id));
-            if (!this.workSteerQueue.hasPendingText() &&
-              LoopDecisions.shouldBreakOnMaxTokens(turn.finishReason)) {
-              metrics.recordMaxTokens();
-              let tailNote: string = this.needsUiContinuation(conv) ?
-                ' 本轮输出达到模型上限(max tokens), 界面还没成形, 正在自动重新生成…' :
-                ' 本轮输出达到模型上限(max tokens), 已自动收尾。发送"继续"接着输出。';
-              this.appendTurnNote(turnMsg, tailNote);
-              turnEndStatus = 'max_tokens';
-              maxTokensHandled = true;
-            }
-            finishBoundary = await this.consumePendingSteerActions(messages, conv, metrics);
-            if (finishBoundary.aborted || this.abortSignal.aborted) {
-              turnEndStatus = 'aborted';
-              break;
-            }
-            if (finishBoundary.textCount > 0) {
-              continue;
-            }
-          } else {
-            this.finalizeWorkTurn(turnMsg, false, conv);
-          }
-          finalAnswerText = turn.content;
-          // 粘性 max-tokens(对齐 dsh): 输出顶到上限即收尾并提示续跑
-          if (!maxTokensHandled && LoopDecisions.shouldBreakOnMaxTokens(turn.finishReason)) {
-            metrics.recordMaxTokens();
-            let tailNote: string = this.needsUiContinuation(conv) ?
-              ' 本轮输出达到模型上限(max tokens), 界面还没成形, 正在自动重新生成…' :
-              ' 本轮输出达到模型上限(max tokens), 已自动收尾。发送"继续"接着输出。';
-            this.appendTurnNote(turnMsg, tailNote);
-            turnEndStatus = 'max_tokens';
-          }
-          break;
-        }
-
-        // 工具轮: 连续的“只读或并行安全”调用经有界滚动池并发执行(上限 WORK_MAX_PARALLEL_TOOLS,
-        // UI 按完成顺序展示, 给模型的 tool_result 仍按模型顺序提交), 其余调用逐个执行(对齐 dsh 的 exclusive/parallel 调度)。
-        // subagent 为并行安全工具: 独立上下文/独立 LLM 循环, 多个子代理可并行派发。
-        // fromTurn 携带思考文本与签名: Anthropic 思考模式下下一轮请求需回传 thinking 块
-        let turnLoopMsg: LoopMessage = LoopMessage.fromTurn(turn, turnMsg.id);
-        let imageAtts: ToolImageAttachment[] = [];
-        let reminders: string[] = [];
-        let parallelFlags: boolean[] = [];
-        for (let f: number = 0; f < turn.toolCalls.length; f++) {
-          parallelFlags.push(this.isParallelizableToolCall(turn.toolCalls[f]));
-        }
-        let groups: ScheduledGroup[] = ToolScheduler.schedule(
-          parallelFlags, Constants.WORK_MAX_PARALLEL_TOOLS, Constants.WORK_ALLOW_PARALLEL_TOOLS);
-        for (let g: number = 0; g < groups.length; g++) {
-          let group: ScheduledGroup = groups[g];
-          let ci: number = group.start;
-          let gj: number = ci + group.count;
-          if (this.abortSignal.aborted) {
-            break;
-          }
-          let headCall: ToolCallRecord = turn.toolCalls[ci];
-          if (group.parallel) {
-            // 并行组: 先整体展示“执行中”状态, 再经有界滚动池并发执行;
-            // 谁先完成谁先回填结果/刷新 UI(不再按模型顺序等待); 给模型的 tool_result 仍按原顺序保留。
-            for (let k: number = ci; k < gj; k++) {
-              this.ensureToolRecordOnTimeline(turnMsg, turn.toolCalls[k]);
-            }
-            for (let k: number = ci; k < gj; k++) {
-              // 模型参数已生成完: 未启动的进入“等待中”, 已启动的进入“执行中”
-              turn.toolCalls[k].preparing = false;
-            }
-            this.persistConversations();
-            this.notifyUIChange();
-            // 先让"执行中"工具行上屏, 再开始可能长时间占用主线程的同步工具执行
-            await this.sleep(30);
-            let groupCount: number = gj - ci;
-            let poolSize: number = ToolScheduler.poolSize(group, Constants.WORK_MAX_PARALLEL_TOOLS);
-            let nextIdx: number = poolSize;
-            let remaining: number = groupCount;
-            await new Promise<void>((resolve: () => void, _reject: (e: Error) => void): void => {
-              let finishExec = (cur: ToolCallRecord, exec: ToolExecResult, execStart: number): void => {
-                this.applyToolResult(ctx, conv.id, cur, exec, execStart);
-                metrics.recordToolCall(!cur.isError, cur.timeout, cur.cancelled, cur.schemaError);
-                if (cur.name === 'subagent') {
-                  metrics.recordSubagentCall();
-                }
-                if (cur.traceId === '') {
-                  cur.traceId = 'call-' + traceSeq.toString();
-                }
-                traceSeq++;
-                this.appendExecImage(imageAtts, cur.name, cur.argsJson, exec);
-                if (ctx !== null) {
-                  let toolEvent: Record<string, Object> = {
-                    'step': step,
-                    'name': cur.name,
-                    'ok': !cur.isError,
-                    'durationMs': cur.durationMs,
-                    'timeout': cur.timeout,
-                    'cancelled': cur.cancelled,
-                    'schemaError': cur.schemaError,
-                    'traceId': cur.traceId,
-                    'result': cur.result
-                  };
-                  turnToolEvents.push(toolEvent);
-                  SessionLogService.append(ctx, conv.id, 'tool_result', toolEvent);
-                }
-                let reminder: string = this.noteWorkRepeat(cur);
-                if (reminder !== '') {
-                  reminders.push(reminder);
-                }
-                this.persistConversations();
-                this.notifyUIChange();
-                remaining--;
-                if (remaining === 0) {
-                  resolve();
-                  return;
-                }
-                if (nextIdx < groupCount) {
-                  let n: number = nextIdx;
-                  nextIdx++;
-                  launchOne(n);
-                }
-              };
-              let launchOne = (idx: number): void => {
-                let cur: ToolCallRecord = turn.toolCalls[ci + idx];
-                let execStart: number = Date.now();
-                // 每个调用只允许完成一次(成功或失败二选一), 防止 then 处理器内部抛错时
-                // 被 catch 再次回填导致计数重复
-                let settled: boolean = false;
-                let finishOnce = (exec: ToolExecResult): void => {
-                  if (settled) {
-                    return;
-                  }
-                  settled = true;
-                  finishExec(cur, exec, execStart);
-                };
-                cur.preparing = false;
-                cur.started = true;
-                WorkToolRunner.execute(ctx, conv.id, cur.name, cur.argsJson, this.abortSignal)
-                  .then((exec: ToolExecResult): void => {
-                    finishOnce(exec);
-                  })
-                  .catch((e: Error): void => {
-                    let exec: ToolExecResult = new ToolExecResult();
-                    exec.ok = false;
-                    let msg: string = e.message !== undefined ? e.message : '并行工具执行失败';
-                    exec.output = 'ERROR: ' + msg;
-                    finishOnce(exec);
-                  });
-              };
-              for (let k: number = 0; k < poolSize; k++) {
-                launchOne(k);
-              }
-              this.notifyUIChange();
-            });
-            // 并行组也可能产生 .spill 溢出文件, 组结束后同样刷新面板
-            await this.refreshWorkspace();
-          } else {
-            this.ensureToolRecordOnTimeline(turnMsg, headCall);
-            this.persistConversations();
-            this.notifyUIChange();
-            await this.sleep(30);
-            headCall.preparing = false;
-            headCall.started = true;
-            this.notifyUIChange();
-            let execStart: number = Date.now();
-            let exec: ToolExecResult = await WorkToolRunner.execute(
-              ctx, conv.id, headCall.name, headCall.argsJson, this.abortSignal);
-            this.applyToolResult(ctx, conv.id, headCall, exec, execStart);
-            metrics.recordToolCall(!headCall.isError, headCall.timeout, headCall.cancelled, headCall.schemaError);
-            if (headCall.name === 'subagent') {
-              metrics.recordSubagentCall();
-            }
-            if (headCall.traceId === '') {
-              headCall.traceId = 'call-' + traceSeq.toString();
-            }
-            traceSeq++;
-            this.appendExecImage(imageAtts, headCall.name, headCall.argsJson, exec);
-            if (WorkFileService.isMutatingTool(headCall.name) || headCall.name === 'subagent') {
-              await this.refreshWorkspace();
-            }
-            if (ctx !== null) {
-              let toolEvent: Record<string, Object> = {
-                'step': step,
-                'name': headCall.name,
-                'ok': !headCall.isError,
-                'durationMs': headCall.durationMs,
-                'timeout': headCall.timeout,
-                'cancelled': headCall.cancelled,
-                'schemaError': headCall.schemaError,
-                'traceId': headCall.traceId,
-                'result': headCall.result
-              };
-              turnToolEvents.push(toolEvent);
-              SessionLogService.append(ctx, conv.id, 'tool_result', toolEvent);
-            }
-            let reminder: string = this.noteWorkRepeat(headCall);
-            if (reminder !== '') {
-              reminders.push(reminder);
-            }
-            this.persistConversations();
-            this.notifyUIChange();
-          }
-        }
-        if (this.abortSignal.aborted) {
-          turnEndStatus = 'aborted';
-          this.finalizeWorkTurn(turnMsg, true, conv);
-          break;
-        }
-        this.finalizeWorkTurn(turnMsg, false, conv);
-        // 本轮(assistant + 工具结果)进入下一轮请求历史
-        messages.push(turnLoopMsg);
-        // view_image: 每张图各作为一条多模态用户消息注入(逐张追加, 不覆盖),
-        // 图片不能塞进 tool_result —— 三种协议的工具结果通道都只能带文本。
-        AgentLoopService.appendToolImageMessages(messages, imageAtts);
-        // 重复调用提醒在本轮结果之后追加, 时序上紧跟触发它的那轮工具调用
-        for (let r: number = 0; r < reminders.length; r++) {
-          messages.push(LoopMessage.user(reminders[r]));
-        }
-        // 本轮工具结果已全部落地: 按 FIFO 注入普通补充，并在命令位置压缩 live window。
-        let boundary: SteerBoundaryOutcome =
-          await this.consumePendingSteerActions(messages, conv, metrics);
-        if (boundary.aborted || this.abortSignal.aborted) {
-          turnEndStatus = 'aborted';
-          break;
-        }
-      }
-
-      // 步数耗尽: 在最后一条消息上标注(防失控保险, 正常长任务触不到)
-      if (!this.abortSignal.aborted && step >= Constants.WORK_MAX_STEPS && conv.messages.length > 0) {
-        turnEndStatus = 'max_steps';
-        let last: Message = conv.messages[conv.messages.length - 1];
-        if (last.role === 'assistant') {
-          this.appendTurnNote(last, ' 已连续执行 ' + Constants.WORK_MAX_STEPS.toString() +
-            ' 轮工具调用(防失控保险), 发送"继续"可接着执行。');
-        }
-      }
-      if (this.context !== null) {
-        SessionLogService.append(this.context, conv.id, 'turn_end', {
-          'status': turnEndStatus,
-          'metrics': metrics.snapshot()
-        });
-        this.appendToolLatencyEvents(conv, turnToolEvents);
-      }
-      if (finalAnswerText !== '' && !this.abortSignal.aborted) {
-        this.maybeGenerateTitle(conv, lastUserText, finalAnswerText);
-      }
-    } catch (e) {
-      let err: Error = e as Error;
-      if (!this.abortSignal.aborted) {
-        let userMsg: string = '';
-        if (err instanceof LoopError && (err as LoopError).userMessage !== '') {
-          userMsg = (err as LoopError).userMessage;
-        }
-        let msg: string = userMsg !== '' ? userMsg :
-          (err.message !== undefined ? err.message : '任务执行失败');
-        let last: Message | null = conv.messages.length > 0 ? conv.messages[conv.messages.length - 1] : null;
-        if (last !== null && last.role === 'assistant') {
-          this.appendTurnNote(last, '【请求失败】' + msg);
-        } else {
-          let errMsg: Message = Message.ofAssistant(generateMessageId(), '【请求失败】' + msg);
-          errMsg.displayContent = errMsg.content;
-          conv.messages.push(errMsg);
-        }
-        if (this.context !== null) {
-          SessionLogService.append(this.context, conv.id, 'turn_end',
-            { 'status': 'error', 'error': msg, 'metrics': metrics.snapshot() });
-          this.appendToolLatencyEvents(conv, turnToolEvents);
-        }
-      }
-    } finally {
-      this.markStreamEnd();
-      if (this.abortSignal.aborted) {
-        this.workStateMachine.abort();
-        this.workStateMachine.aborted();
-      } else {
-        this.workStateMachine.finish();
-      }
-      this.streamTarget = null;
-      this.pendingAsk = null;
-      AskUserBridge.cancelAll();
-      if (this.streamTimer !== -1) {
-        clearTimeout(this.streamTimer);
-        this.streamTimer = -1;
-      }
-      this.persistConversations();
-      this.notifyUIChange();
-      // 运行期间会话被删掉的话, 上面这些写盘动作可能已经把工作区目录重新建出来了 —— 补删一次
-      this.reapDeletedConversation(conv.id);
-    }
+    const operation: RunOwnership = this.beginRunOwnership(conv.id);
+    await this.executeWorkLoopDriver(conv, operation);
   }
 
-
-private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
-    this.abortSignal = new AbortSignal();
+  private async executeWorkLoopDriver(conv: Conversation, operation: RunOwnership): Promise<void> {
+    let runSignal: AbortSignal = operation.signal;
     this.workStateMachine.reset();
     this.workStateMachine.start();
     let metrics: LoopMetrics = new LoopMetrics();
     let traceSeq: number = 0;
-    this.markStreamStart();
     this.streamTimer = -1;
     this.workRepeatKey = '';
     this.workRepeatCount = 0;
@@ -3871,7 +3915,29 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
     let turnToolEvents: Record<string, Object>[] = [];
 
     try {
-      let messages: LoopMessage[] = this.buildWorkLoopMessages(conv);
+      if (this.context !== null) {
+        const host: ContextConversationHost = this.ensureKernelHost(conv);
+        operation.host = host;
+        operation.hostConvId = conv.id;
+        operation.turnAttemptId = '';
+        operation.toolBatchId = '';
+        operation.toolCallUids = [];
+        operation.toolBegun = {};
+        operation.toolRecorded = {};
+        const bindPlan: HostPlan = await host.ensureEndpointBindings();
+        if (!bindPlan.ok) {
+          throw new Error('CONTEXT_ATTACHMENT_BINDING_FAILED:' + bindPlan.code);
+        }
+        const storage = host.storageReport();
+        if (storage.level === 'soft_warning') {
+          SessionLogService.append(this.context, conv.id, 'storage_warning',
+            { 'bytes': storage.totalBytes, 'softLimit': storage.softLimitBytes, 'hardLimit': storage.hardLimitBytes });
+        }
+      }
+      let messages: LoopMessage[] = [];
+      if (operation.host !== null) {
+        messages = operation.host.buildLoopMessages(conv);
+      }
       this.loadWorkUsageAnchor(conv);
 
       // 会话事件日志(对齐 dsh append-only session log): turn/start 留痕
@@ -3882,15 +3948,8 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
           break;
         }
       }
-      if (this.context !== null) {
-        let turnStartPayload: Record<string, Object> = { 'user': lastUserText };
-        if (AgentLoopService.lastPromptBudget !== null) {
-          turnStartPayload['promptBudget'] = AgentLoopService.lastPromptBudget;
-        }
-        if (AgentLoopService.lastProtocol !== '') {
-          turnStartPayload['protocol'] = AgentLoopService.lastProtocol;
-        }
-        SessionLogService.append(this.context, conv.id, 'turn_start', turnStartPayload);
+      if (this.ownsRun(operation)) {
+        this.appendTurnStartEvent(conv, lastUserText, messages, conv.mode, operation);
       }
       let turnEndStatus: string = 'complete';
       let finalAnswerText: string = '';
@@ -3902,14 +3961,15 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
       let continueRounds: number = 0;
       let startStep: number = 0;
       let res = await WorkLoopDriverBridge.runWithStep(async (i: number): Promise<WorkLoopTurnInfo> => {
-        return await this.runDriverStep(conv, messages, metrics, turnToolEvents, state, i + startStep);
+        return await this.runDriverStep(conv, messages, metrics, turnToolEvents, state,
+          i + startStep, runSignal, operation);
       }, Constants.WORK_MAX_STEPS, (s: number, action: string, reason?: string): void => {
         if (this.context !== null) {
           SessionLogService.append(this.context, conv.id, 'driver_step',
             { 'step': s, 'action': action, 'reason': reason !== undefined ? reason : '' });
         }
       });
-      while (!this.abortSignal.aborted &&
+      while (this.ownsRun(operation) &&
         continueRounds < Constants.UI_CONTINUE_MAX_ROUNDS &&
         this.needsUiContinuation(conv) && messages.length > 0) {
         continueRounds++;
@@ -3921,11 +3981,11 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
         let programText: string = '';
         try {
           programText = await AgentLoopService.generateUiProgram(
-            this.apiConfig, messages, this.abortSignal);
+            this.apiConfig, messages, runSignal);
         } catch (e) {
           programText = '';
         }
-        if (this.abortSignal.aborted) {
+        if (runSignal.aborted || !this.ownsRun(operation)) {
           break;
         }
         let uiMsgId: string = generateMessageId();
@@ -3936,10 +3996,11 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
           conv.messages.push(uiMsg);
           this.persistConversations();
           this.notifyUIChange();
-          // 让下一轮请求也能看到这份界面(保持历史完整)
-          let uiLoopMsg: LoopMessage = LoopMessage.assistant(blockText, []);
-          uiLoopMsg.sourceMessageId = uiMsg.id;
-          messages.push(uiLoopMsg);
+          // Let the kernel ingest this UI program as a legacy assistant message (idempotent by msg id).
+          if (operation.host === null) {
+            throw new Error('CONTEXT_HOST_UNAVAILABLE');
+          }
+          operation.host.ingestConversation(conv);
           break;
         }
         // 兜底: 单独生成也失败, 退回"文本续写"路径(让模型接着把界面写完)
@@ -3947,16 +4008,21 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
         let continueMsg: Message = Message.ofUser(uiMsgId, continueText,
           '（界面输出被截断，已自动续写）', []);
         conv.messages.push(continueMsg);
-        let continueLoopMsg: LoopMessage = LoopMessage.user(continueText);
-        continueLoopMsg.sourceMessageId = continueMsg.id;
-        messages.push(continueLoopMsg);
+        if (operation.host === null) {
+          throw new Error('CONTEXT_HOST_UNAVAILABLE');
+        }
+        const continuePlan: HostPlan = operation.host.recordUserMessage(continueText, 'harness', continueMsg.id);
+        if (!continuePlan.ok) {
+          throw new Error('KERNEL_CONTINUE_FAILED:' + continuePlan.code);
+        }
         this.persistConversations();
         this.notifyUIChange();
         startStep = startStep + Math.max(1, res.steps);
         state = new WorkLoopStepState();
         this.markStreamStart();
         res = await WorkLoopDriverBridge.runWithStep(async (i: number): Promise<WorkLoopTurnInfo> => {
-          return await this.runDriverStep(conv, messages, metrics, turnToolEvents, state, i + startStep);
+          return await this.runDriverStep(conv, messages, metrics, turnToolEvents, state,
+            i + startStep, runSignal, operation);
         }, Constants.WORK_MAX_STEPS, (s: number, action: string, reason?: string): void => {
           if (this.context !== null) {
             SessionLogService.append(this.context, conv.id, 'driver_step',
@@ -3968,17 +4034,17 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
       // 这时不能再"等下一轮"——下一轮开始会清空队列; 也不能塞进已经定稿的历史。
       // 补跑有限几轮, 把插话交给模型(依然是轮边界, 不打断任何在途工具)。
       let tailSteerRounds: number = 0;
-      while (!this.abortSignal.aborted &&
+      while (this.ownsRun(operation) &&
         tailSteerRounds < Constants.WORK_STEER_TAIL_ROUNDS && this.workSteerQueue.hasPending() &&
         (!res.maxStepsReached || !this.workSteerQueue.hasPendingText())) {
         tailSteerRounds++;
         let tailBoundary: SteerBoundaryOutcome =
-          await this.consumePendingSteerActions(messages, conv, metrics);
+          await this.consumePendingSteerActions(messages, conv, metrics, runSignal, operation);
         if (this.context !== null) {
           SessionLogService.append(this.context, conv.id, 'steer_tail',
             { 'round': tailSteerRounds, 'count': tailBoundary.actionCount });
         }
-        if (tailBoundary.aborted || this.abortSignal.aborted ||
+        if (tailBoundary.aborted || runSignal.aborted || !this.ownsRun(operation) ||
           (tailBoundary.textCount === 0 && !this.workSteerQueue.hasPending())) {
           break;
         }
@@ -3986,7 +4052,8 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
         state = new WorkLoopStepState();
         this.markStreamStart();
         res = await WorkLoopDriverBridge.runWithStep(async (i: number): Promise<WorkLoopTurnInfo> => {
-          return await this.runDriverStep(conv, messages, metrics, turnToolEvents, state, i + startStep);
+          return await this.runDriverStep(conv, messages, metrics, turnToolEvents, state,
+            i + startStep, runSignal, operation);
         }, Constants.WORK_MAX_STEPS, (s: number, action: string, reason?: string): void => {
           if (this.context !== null) {
             SessionLogService.append(this.context, conv.id, 'driver_step',
@@ -3999,7 +4066,7 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
       }
       turnEndStatus = state.turnEndStatus;
       finalAnswerText = state.finalAnswerText;
-      if (this.context !== null) {
+      if (this.context !== null && this.ownsRun(operation)) {
         SessionLogService.append(this.context, conv.id, 'driver_summary', {
           'steps': res.steps, 'toolSteps': res.toolSteps, 'textSteps': res.textSteps,
           'compactSteps': res.compactSteps, 'steerSteps': res.steerSteps, 'retries': res.retries,
@@ -4010,7 +4077,7 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
       }
 
       // 步数耗尽: 在最后一条消息上标注(防失控保险, 正常长任务触不到)
-      if (!this.abortSignal.aborted && step >= Constants.WORK_MAX_STEPS && conv.messages.length > 0) {
+      if (this.ownsRun(operation) && step >= Constants.WORK_MAX_STEPS && conv.messages.length > 0) {
         turnEndStatus = 'max_steps';
         let last: Message = conv.messages[conv.messages.length - 1];
         if (last.role === 'assistant') {
@@ -4018,19 +4085,33 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
             ' 轮工具调用(防失控保险), 发送"继续"可接着执行。');
         }
       }
-      if (this.context !== null) {
+      if (this.context !== null && this.ownsRun(operation)) {
         SessionLogService.append(this.context, conv.id, 'turn_end', {
           'status': turnEndStatus,
           'metrics': metrics.snapshot()
         });
         this.appendToolLatencyEvents(conv, turnToolEvents);
       }
-      if (finalAnswerText !== '' && !this.abortSignal.aborted) {
+      if (finalAnswerText !== '' && this.ownsRun(operation)) {
         this.maybeGenerateTitle(conv, lastUserText, finalAnswerText);
       }
     } catch (e) {
       let err: Error = e as Error;
-      if (!this.abortSignal.aborted) {
+      const failingHost: ContextConversationHost | null = operation.host;
+      if (failingHost !== null) {
+        if (operation.turnAttemptId !== '') {
+          failingHost.failAttempt(operation.turnAttemptId, 'run_failed');
+          operation.turnAttemptId = '';
+        }
+        if (operation.toolBatchId !== '') {
+          failingHost.abortToolBatch(operation.toolBatchId, '任务执行失败');
+          operation.toolBatchId = '';
+          operation.toolCallUids = [];
+          operation.toolBegun = {};
+          operation.toolRecorded = {};
+        }
+      }
+      if (this.ownsRun(operation)) {
         let userMsg: string = '';
         if (err instanceof LoopError && (err as LoopError).userMessage !== '') {
           userMsg = (err as LoopError).userMessage;
@@ -4045,31 +4126,42 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
           errMsg.displayContent = errMsg.content;
           conv.messages.push(errMsg);
         }
-        if (this.context !== null) {
+        if (this.context !== null && this.ownsRun(operation)) {
           SessionLogService.append(this.context, conv.id, 'turn_end',
             { 'status': 'error', 'error': msg, 'metrics': metrics.snapshot() });
           this.appendToolLatencyEvents(conv, turnToolEvents);
         }
       }
     } finally {
-      this.markStreamEnd();
-      if (this.abortSignal.aborted) {
-        this.workStateMachine.abort();
-        this.workStateMachine.aborted();
-      } else {
-        this.workStateMachine.finish();
+      if (this.activeRun === operation) {
+        this.markStreamEnd();
+        if (runSignal.aborted) {
+          this.workStateMachine.abort();
+          this.workStateMachine.aborted();
+        } else {
+          this.workStateMachine.finish();
+        }
+        this.activeRun = null;
+        this.streamTarget = null;
+        this.pendingAsk = null;
+        AskUserBridge.cancelAll();
+        if (this.streamTimer !== -1) {
+          clearTimeout(this.streamTimer);
+          this.streamTimer = -1;
+        }
+        this.persistConversations();
+        this.notifyUIChange();
+        // 同旧路径: 收尾后再确认一次会话是否已被删除, 有就补删工作区/日志
+        this.reapDeletedConversation(conv.id);
       }
-      this.streamTarget = null;
-      this.pendingAsk = null;
-      AskUserBridge.cancelAll();
-      if (this.streamTimer !== -1) {
-        clearTimeout(this.streamTimer);
-        this.streamTimer = -1;
-      }
-      this.persistConversations();
-      this.notifyUIChange();
-      // 同旧路径: 收尾后再确认一次会话是否已被删除, 有就补删工作区/日志
-      this.reapDeletedConversation(conv.id);
+      // Release run-local kernel references; an old run's fields are isolated from any newer run.
+      operation.host = null;
+      operation.hostConvId = '';
+      operation.turnAttemptId = '';
+      operation.toolBatchId = '';
+      operation.toolCallUids = [];
+      operation.toolBegun = {};
+      operation.toolRecorded = {};
     }
   }
 
@@ -4079,9 +4171,10 @@ private async executeWorkLoopDriver(conv: Conversation): Promise<void> {
 
 
   private async runDriverStep(conv: Conversation, messages: LoopMessage[], metrics: LoopMetrics,
-    turnToolEvents: Record<string, Object>[], state: WorkLoopStepState, stepIndex: number): Promise<WorkLoopTurnInfo> {
+    turnToolEvents: Record<string, Object>[], state: WorkLoopStepState, stepIndex: number,
+    runSignal: AbortSignal, operation: RunOwnership): Promise<WorkLoopTurnInfo> {
 let info: WorkLoopTurnInfo = new WorkLoopTurnInfo();
-        if (this.abortSignal.aborted) {
+        if (runSignal.aborted || !this.ownsRun(operation)) {
           state.turnEndStatus = 'aborted';
           return WorkLoopStepInfoBuilder.aborted();
         }
@@ -4093,7 +4186,7 @@ let info: WorkLoopTurnInfo = new WorkLoopTurnInfo();
         // 本轮收尾时若有插话待注入: 记下"插话续跑"的单步信息, 让驱动继续而不是结束
         let pendingSteerInfo: WorkLoopTurnInfo | null = null;
         for (let once: number = 0; once < 1; once++) {
-if (this.abortSignal.aborted) {
+if (runSignal.aborted || !this.ownsRun(operation)) {
           state.turnEndStatus = 'aborted';
           break;
         }
@@ -4108,31 +4201,47 @@ if (this.abortSignal.aborted) {
         this.persistConversations();
         this.notifyUIChange();
 
-        // 上下文预算管理(缓存感知): 超预算先无模型剪枝, 再前缀复用式压缩, 最后整条裁剪。
-        // assistant 与其工具结果在同一条消息内, 压缩/裁剪都不会拆散协议对;
-        // 任务清单与工作区文件不参与压缩, 始终可由模型 read_file 找回。
-        let compactOutcome: WorkCompactionOutcome =
-          await this.compactWorkHistoryIfNeeded(messages, false, conv.mode, conv);
+        // v8 kernel path: rebuild model-visible messages from kernel state, compact inside kernel
+        // (explicit invalidation only), then append host runtime snapshots at history tail on change.
+        const host: ContextConversationHost | null = this.currentKernelHost(conv, operation);
+        if (host === null) {
+          throw new Error('CONTEXT_HOST_UNAVAILABLE');
+        }
+        ChatViewModel.replaceLoopMessages(messages, host.projectLoopMessages());
+        const compactOutcome: WorkCompactionOutcome =
+          await this.kernelCompactIfNeeded(host, messages, conv, false, false, runSignal);
+        if (runSignal.aborted || !this.ownsRun(operation)) {
+          state.turnEndStatus = 'aborted';
+          break;
+        }
         if (compactOutcome.compacted) {
           metrics.recordCompaction();
         }
-        // 运行时快照(取代旧的系统提示词内嵌刷新): 内容与历史末尾快照一致时不追加,
-        // 请求前缀保持逐字节稳定——这是跨轮 KV 缓存命中的关键。
-        await this.appendRuntimeSnapshotIfNeeded(messages, ctx, conv.id);
+        await this.kernelAppendRuntimeContext(host, conv, ctx);
+        ChatViewModel.replaceLoopMessages(messages, host.projectLoopMessages());
 
         let streamStartMs: number = Date.now();
         let callbacks: LoopTurnCallbacks = new LoopTurnCallbacks();
         callbacks.onToken = (delta: string): void => {
+          if (!this.ownsRun(operation)) {
+            return;
+          }
           turnMsg.content += delta;
           this.updateLiveTokenSpeed(turnMsg, streamStartMs);
           this.scheduleStreamUpdate();
         };
         callbacks.onReasoning = (text: string): void => {
+          if (!this.ownsRun(operation)) {
+            return;
+          }
           turnMsg.reasoning = text;
           this.updateLiveTokenSpeed(turnMsg, streamStartMs);
           this.scheduleStreamUpdate();
         };
         callbacks.onToolCalls = (calls: ToolCallRecord[]): void => {
+          if (!this.ownsRun(operation)) {
+            return;
+          }
           // 模型生成调用参数的过程中即时同步到时间线(preparing 态),
           // 由 WorkTurnView 的流式定时器在 33ms 内上屏, 不等整轮响应结束
           for (let i: number = 0; i < calls.length; i++) {
@@ -4145,6 +4254,9 @@ if (this.abortSignal.aborted) {
           }
         };
         callbacks.onUsage = (speed: number, hit: number): void => {
+          if (!this.ownsRun(operation)) {
+            return;
+          }
           if (speed > 0) {
             turnMsg.tokenSpeed = speed;
           }
@@ -4155,6 +4267,9 @@ if (this.abortSignal.aborted) {
         };
 
         callbacks.onRetry = (attempt: number, reason: string): void => {
+          if (!this.ownsRun(operation)) {
+            return;
+          }
           metrics.recordRetry();
           // 重试会重新流式输出: 清掉上一次尝试已流出的正文/思考/未完成工具行, 避免"旧半截 + 新全文"。
           // 重试提示只做临时 toast, 不写进回答正文 —— 正文里的话会永久留在消息里, 很难看。
@@ -4175,18 +4290,41 @@ if (this.abortSignal.aborted) {
             // 上下文超限强制压缩后重试: 清掉上一次尝试已流出的部分工具行
             metrics.recordCompaction();
             turnMsg.toolCalls = [];
-          });
+          }, runSignal, operation);
         lastTurn = turn;
         // Anthropic 思考块签名 / 加密思考块、Responses reasoning item 随消息持久化：
         // 下一轮（含重启后）回传思考时必须原样携带。
         turnMsg.thinkingSignature = turn.thinkingSignature;
         turnMsg.redactedThinking = turn.redactedThinking;
         turnMsg.reasoningItems = turn.reasoningItems;
-        if (this.abortSignal.aborted) {
+        if (runSignal.aborted || !this.ownsRun(operation)) {
+          if (host !== null && operation.turnAttemptId !== '') {
+            host.failAttempt(operation.turnAttemptId, 'aborted');
+            operation.turnAttemptId = '';
+            operation.toolBatchId = '';
+            operation.toolCallUids = [];
+            operation.toolBegun = {};
+            operation.toolRecorded = {};
+          }
           state.turnEndStatus = 'aborted';
           this.finalizeWorkTurn(turnMsg, true, conv);
           info = WorkLoopStepInfoBuilder.aborted();
           break;
+        }
+        // Kernel authoritative record: assistant message (incl. reasoning payloads) + tool calls;
+        // legacyRef ties the live turn to conv.messages so later idempotent ingestion skips it.
+        if (host !== null) {
+          const kp: HostPlan = host.completeTurn(operation.turnAttemptId, turn.content, turn.reasoning,
+            turn.thinkingSignature, turn.redactedThinking, turn.reasoningItems, turn.toolCalls,
+            turn.finishReason, true, turn.usage.totalInput(), turn.usage.output, turnMsg.id);
+          if (!kp.ok) {
+            throw new Error('CONTEXT_COMPLETE_FAILED:' + kp.code);
+          }
+          operation.turnAttemptId = '';
+          operation.toolBatchId = kp.batchId;
+          operation.toolCallUids = kp.callUids;
+          operation.toolBegun = {};
+          operation.toolRecorded = {};
         }
         // 评估指标: 每轮记录是否携带工具调用(无工具调用的轮次计为无效步)
         metrics.recordTurn(turn.toolCalls.length > 0);
@@ -4221,7 +4359,7 @@ if (this.abortSignal.aborted) {
         planInfo.toolCallsCount = turn.toolCalls.length;
         planInfo.contentLength = turn.content.length;
         planInfo.finishReason = turn.finishReason;
-        planInfo.aborted = this.abortSignal.aborted;
+        planInfo.aborted = runSignal.aborted || !this.ownsRun(operation);
         let plan = WorkLoopPlanner.decide(planInfo);
         if (plan.action === WorkLoopStep.FINISH) {
           // 收尾前先看插话队列: 本轮 assistant 已经完整落地(没有工具在跑), 这里就是最近的安全插话点。
@@ -4230,7 +4368,6 @@ if (this.abortSignal.aborted) {
           let maxTokensHandled: boolean = false;
           if (this.workSteerQueue.hasPending()) {
             this.finalizeWorkTurn(turnMsg, false, conv);
-            messages.push(LoopMessage.fromTurn(turn, turnMsg.id));
             if (!this.workSteerQueue.hasPendingText() &&
               LoopDecisions.shouldBreakOnMaxTokens(turn.finishReason)) {
               metrics.recordMaxTokens();
@@ -4241,8 +4378,9 @@ if (this.abortSignal.aborted) {
               state.turnEndStatus = 'max_tokens';
               maxTokensHandled = true;
             }
-            finishBoundary = await this.consumePendingSteerActions(messages, conv, metrics);
-            if (finishBoundary.aborted || this.abortSignal.aborted) {
+            finishBoundary = await this.consumePendingSteerActions(
+              messages, conv, metrics, runSignal, operation);
+            if (finishBoundary.aborted || runSignal.aborted || !this.ownsRun(operation)) {
               state.turnEndStatus = 'aborted';
               info = WorkLoopStepInfoBuilder.aborted();
               break;
@@ -4273,7 +4411,6 @@ if (this.abortSignal.aborted) {
         // UI 按完成顺序展示, 给模型的 tool_result 仍按模型顺序提交), 其余调用逐个执行(对齐 dsh 的 exclusive/parallel 调度)。
         // subagent 为并行安全工具: 独立上下文/独立 LLM 循环, 多个子代理可并行派发。
         // fromTurn 携带思考文本与签名: Anthropic 思考模式下下一轮请求需回传 thinking 块
-        let turnLoopMsg: LoopMessage = LoopMessage.fromTurn(turn, turnMsg.id);
         let imageAtts: ToolImageAttachment[] = [];
         let reminders: string[] = [];
         let parallelFlags: boolean[] = [];
@@ -4286,7 +4423,7 @@ if (this.abortSignal.aborted) {
           let group: ScheduledGroup = groups[g];
           let ci: number = group.start;
           let gj: number = ci + group.count;
-          if (this.abortSignal.aborted) {
+          if (runSignal.aborted || !this.ownsRun(operation)) {
             break;
           }
           let headCall: ToolCallRecord = turn.toolCalls[ci];
@@ -4309,8 +4446,9 @@ if (this.abortSignal.aborted) {
             let nextIdx: number = poolSize;
             let remaining: number = groupCount;
             await new Promise<void>((resolve: () => void, _reject: (e: Error) => void): void => {
-              let finishExec = (cur: ToolCallRecord, exec: ToolExecResult, execStart: number): void => {
+              let finishExec = (cur: ToolCallRecord, exec: ToolExecResult, execStart: number, callUid: string): void => {
                 this.applyToolResult(ctx, conv.id, cur, exec, execStart);
+                this.recordToolResultNow(operation, callUid, cur);
                 metrics.recordToolCall(!cur.isError, cur.timeout, cur.cancelled, cur.schemaError);
                 if (cur.name === 'subagent') {
                   metrics.recordSubagentCall();
@@ -4354,29 +4492,41 @@ if (this.abortSignal.aborted) {
               };
               let launchOne = (idx: number): void => {
                 let cur: ToolCallRecord = turn.toolCalls[ci + idx];
+                let callUid: string = ci + idx < operation.toolCallUids.length ? operation.toolCallUids[ci + idx] : '';
                 let execStart: number = Date.now();
                 // 每个调用只允许完成一次(成功或失败二选一), 防止 then 处理器内部抛错时
                 // 被 catch 再次回填导致计数重复
                 let settled: boolean = false;
-                let finishOnce = (exec: ToolExecResult): void => {
+                let finishOnce = (exec: ToolExecResult, uid: string): void => {
                   if (settled) {
                     return;
                   }
                   settled = true;
-                  finishExec(cur, exec, execStart);
+                  finishExec(cur, exec, execStart, uid);
                 };
                 cur.preparing = false;
                 cur.started = true;
-                WorkToolRunner.execute(ctx, conv.id, cur.name, cur.argsJson, this.abortSignal)
+                if (callUid !== '' && operation.toolBatchId !== '' && host !== null) {
+                  const beginPlan: HostPlan = host.beginTool(operation.toolBatchId, callUid);
+                  if (!beginPlan.ok) {
+                    let exec: ToolExecResult = new ToolExecResult();
+                    exec.ok = false;
+                    exec.output = 'ERROR: CONTEXT_BEGIN_TOOL_FAILED:' + beginPlan.code;
+                    finishOnce(exec, callUid);
+                    return;
+                  }
+                  operation.toolBegun[callUid] = true;
+                }
+                WorkToolRunner.execute(ctx, conv.id, cur.name, cur.argsJson, runSignal)
                   .then((exec: ToolExecResult): void => {
-                    finishOnce(exec);
+                    finishOnce(exec, callUid);
                   })
                   .catch((e: Error): void => {
                     let exec: ToolExecResult = new ToolExecResult();
                     exec.ok = false;
                     let msg: string = e.message !== undefined ? e.message : '并行工具执行失败';
                     exec.output = 'ERROR: ' + msg;
-                    finishOnce(exec);
+                    finishOnce(exec, callUid);
                   });
               };
               for (let k: number = 0; k < poolSize; k++) {
@@ -4393,11 +4543,20 @@ if (this.abortSignal.aborted) {
             await this.sleep(30);
             headCall.preparing = false;
             headCall.started = true;
+            let serialUid: string = ci < operation.toolCallUids.length ? operation.toolCallUids[ci] : '';
+            if (serialUid !== '' && operation.toolBatchId !== '' && host !== null) {
+              const beginPlan: HostPlan = host.beginTool(operation.toolBatchId, serialUid);
+              if (!beginPlan.ok) {
+                throw new Error('CONTEXT_BEGIN_TOOL_FAILED:' + beginPlan.code);
+              }
+              operation.toolBegun[serialUid] = true;
+            }
             this.notifyUIChange();
             let execStart: number = Date.now();
             let exec: ToolExecResult = await WorkToolRunner.execute(
-              ctx, conv.id, headCall.name, headCall.argsJson, this.abortSignal);
+              ctx, conv.id, headCall.name, headCall.argsJson, runSignal);
             this.applyToolResult(ctx, conv.id, headCall, exec, execStart);
+            this.recordToolResultNow(operation, serialUid, headCall);
             metrics.recordToolCall(!headCall.isError, headCall.timeout, headCall.cancelled, headCall.schemaError);
             if (headCall.name === 'subagent') {
               metrics.recordSubagentCall();
@@ -4433,26 +4592,29 @@ if (this.abortSignal.aborted) {
             this.notifyUIChange();
           }
         }
-        if (this.abortSignal.aborted) {
+        const abortedAfterTools: boolean = runSignal.aborted || !this.ownsRun(operation);
+        await this.kernelSyncToolBatch(host, turn, operation, imageAtts, abortedAfterTools);
+        if (runSignal.aborted || !this.ownsRun(operation)) {
           state.turnEndStatus = 'aborted';
           this.finalizeWorkTurn(turnMsg, true, conv);
           info = WorkLoopStepInfoBuilder.aborted();
           break;
         }
         this.finalizeWorkTurn(turnMsg, false, conv);
-        // 本轮(assistant + 工具结果)进入下一轮请求历史
-        messages.push(turnLoopMsg);
-        // view_image: 每张图各作为一条多模态用户消息注入(逐张追加, 不覆盖),
-        // 图片不能塞进 tool_result —— 三种协议的工具结果通道都只能带文本。
-        AgentLoopService.appendToolImageMessages(messages, imageAtts);
-        // 重复调用提醒在本轮结果之后追加, 时序上紧跟触发它的那轮工具调用
+        // Reminders are appended at history tail as harness user-role messages (no conv.messages copy).
         for (let r: number = 0; r < reminders.length; r++) {
-          messages.push(LoopMessage.user(reminders[r]));
+          const rp: HostPlan = host.recordUserMessage(reminders[r], 'harness');
+          if (!rp.ok) {
+            throw new Error('KERNEL_REMINDER_FAILED:' + rp.code);
+          }
         }
         // 本轮工具结果已全部落地: 按 FIFO 注入普通补充，并在命令位置压缩 live window。
         let boundary: SteerBoundaryOutcome =
-          await this.consumePendingSteerActions(messages, conv, metrics);
-        if (boundary.aborted || this.abortSignal.aborted) {
+          await this.consumePendingSteerActions(messages, conv, metrics, runSignal, operation);
+        if (!boundary.aborted) {
+          ChatViewModel.replaceLoopMessages(messages, host.projectLoopMessages());
+        }
+        if (boundary.aborted || runSignal.aborted || !this.ownsRun(operation)) {
           state.turnEndStatus = 'aborted';
           info = WorkLoopStepInfoBuilder.aborted();
           break;
@@ -4471,36 +4633,57 @@ if (this.abortSignal.aborted) {
 
   private async runStepWithOverflowRetry(messages: LoopMessage[], turnMsg: Message,
     callbacks: LoopTurnCallbacks, ctx: common.UIAbilityContext, conv: Conversation,
-    onForcedRetry: () => void): Promise<LoopTurnResult> {
+    onForcedRetry: () => void, runSignal: AbortSignal, operation: RunOwnership): Promise<LoopTurnResult> {
     // 工具面按会话模式取: 交互模式下发**裁剪后**的工具定义(只有 27 个, 长程/维护类工具不在请求里),
     // 其余模式传 null 走全量工具面。主循环与下面的溢出重试、以及上下文压缩必须用同一份工具面 ——
-    // 请求前缀里工具定义不一致会让 KV 缓存整段失效, 也会让模型看到前后矛盾的工具清单。
+    // 请求前缀里工具定义不一致会让 KV 缓存整段失效，也会让模型看到前后矛盾的工具清单。
     let toolOverride: Record<string, Object>[] | null =
       AgentLoopService.toolDefsForMode(conv.mode, this.webSearchEnabled, this.interactiveTier);
-    try {
-      return await AgentLoopService.runTurnWithRetry(
-        this.apiConfig, messages, this.loopThinkingEnabled, this.loopEffortForRequest,
-        this.webSearchEnabled, callbacks, this.abortSignal,
-        true, Constants.WORK_LLM_RETRY_MAX, toolOverride);
-    } catch (e) {
-      let err: Error = e as Error;
-      if (LoopDecisions.shouldForceCompactOnOverflow(this.abortSignal.aborted,
-        err instanceof LoopError && (err as LoopError).isContextOverflow(), false)) {
-        let forced: WorkCompactionOutcome =
-          await this.compactWorkHistoryIfNeeded(messages, true, conv.mode, conv);
-        if (forced.compacted) {
-          turnMsg.content = '';
-          onForcedRetry();
-          this.scheduleStreamUpdate();
-          // 压缩改写了历史, 末尾快照可能已随旧历史被移除, 重试前重新补快照
-          await this.appendRuntimeSnapshotIfNeeded(messages, ctx, conv.id);
-          return await AgentLoopService.runTurnWithRetry(
-            this.apiConfig, messages, this.loopThinkingEnabled, this.loopEffortForRequest, this.webSearchEnabled,
-            callbacks, this.abortSignal, true, Constants.WORK_LLM_RETRY_MAX, toolOverride);
-        }
-      }
-      throw err;
+    const host: ContextConversationHost | null = this.currentKernelHost(conv, operation);
+    if (host === null) {
+      throw new Error('CONTEXT_HOST_UNAVAILABLE');
     }
+    let lastErr: Error = new Error('CONTEXT_OVERFLOW_RETRY_EXHAUSTED');
+    for (let tries: number = 1; tries <= 2; tries++) {
+      const plan: HostPlan = await host.prepareTurn();
+      if (!plan.ok) {
+        throw new Error('CONTEXT_PREPARE_FAILED:' + plan.code);
+      }
+      const arm: HostPlan = host.armAttempt(plan.attemptId);
+      if (!arm.ok) {
+        host.failAttempt(plan.attemptId, arm.code !== '' ? arm.code : 'ARM_FAILED');
+        throw new Error('CONTEXT_ARM_FAILED:' + arm.code);
+      }
+      operation.turnAttemptId = plan.attemptId;
+      try {
+        const turn: LoopTurnResult = await AgentLoopService.runTurnWithRetry(
+          this.apiConfig, messages, this.loopThinkingEnabled, this.loopEffortForRequest,
+          this.webSearchEnabled, callbacks, runSignal,
+          true, Constants.WORK_LLM_RETRY_MAX, toolOverride);
+        return turn;
+      } catch (e) {
+        const err: Error = e as Error;
+        lastErr = err;
+        host.failAttempt(plan.attemptId, runSignal.aborted ? 'aborted' : 'request_failed');
+        operation.turnAttemptId = '';
+        if (tries === 1 && LoopDecisions.shouldForceCompactOnOverflow(runSignal.aborted,
+          err instanceof LoopError && (err as LoopError).isContextOverflow(), false)) {
+          const forced: WorkCompactionOutcome =
+            await this.kernelCompactIfNeeded(host, messages, conv, true, false, runSignal, 'overflow');
+          if (forced.compacted) {
+            if (runSignal.aborted || !this.ownsRun(operation)) {
+              throw err;
+            }
+            turnMsg.content = '';
+            onForcedRetry();
+            this.scheduleStreamUpdate();
+            continue;
+          }
+        }
+        throw err;
+      }
+    }
+    throw lastErr;
   }
 
   // 把工具调用同步到时间线(若流式阶段已同步过则跳过, 保持一次且仅一次)
@@ -4509,32 +4692,6 @@ if (this.abortSignal.aborted) {
       return;
     }
     turnMsg.toolCalls.push(call);
-  }
-
-  // 追加运行时快照(日期/文件树/任务清单/目标/提醒): 仅当与历史末尾已有快照内容不一致时追加
-  private async appendRuntimeSnapshotIfNeeded(messages: LoopMessage[],
-    ctx: common.UIAbilityContext, convId: string): Promise<void> {
-    let tree: string = await WorkFileService.listWorkspaceTree(ctx, convId);
-    let todoText: string = WorkFileService.readTodo(ctx, convId);
-    let goalText: string = '';
-    let scheduleText: string = '';
-    let root: string = WorkFileService.workspaceRoot(ctx, convId);
-    let goal = GoalService.read(root);
-    if (goal !== null) {
-      goalText = GoalService.render(goal);
-    }
-    scheduleText = ScheduleService.renderList(ScheduleService.list(root));
-    let projectInstructions: string = WorkFileService.loadProjectInstructions(ctx, convId);
-    // 项目指令独立成消息、只在正文/来源变化时追加; 不放进每次文件树变化的快照里,
-    // 否则 24KB 约定会随文件树反复复制进上下文。
-    if (projectInstructions !== '' &&
-      projectInstructions !== AgentLoopService.findLastProjectInstructions(messages)) {
-      messages.push(LoopMessage.user(projectInstructions));
-    }
-    let snapshot: string = AgentLoopService.buildRuntimeSnapshot(tree, todoText, goalText, scheduleText);
-    if (LoopDecisions.shouldAppendSnapshot(AgentLoopService.findLastSnapshot(messages), snapshot)) {
-      messages.push(LoopMessage.user(snapshot));
-    }
   }
 
   // 把本 turn 的 tool_result 聚合成 tool_latency 事件落日志
@@ -4548,270 +4705,9 @@ if (this.abortSignal.aborted) {
     }
   }
 
-  private clearWorkUsageAnchor(conv: Conversation): void {
-    this.lastWorkPromptTokens = 0;
-    this.lastWorkPromptChars = 0;
-    if (conv.contextState.usage !== null) {
-      conv.contextState.usage = null;
-      this.persistConversations();
-    }
-  }
-
-  // 缓存感知的上下文压缩：
-  // 1) 以持久化的服务端 usage 锚点为基线，只估算锚点后的新增字符；
-  // 2) 先做无模型的确定性工具结果修剪，改写前缀后立即失效旧 usage；
-  // 3) 模型摘要成功后先写检查点并落盘，再把 live history 换成「摘要 + 原始要求 + 尾部」；
-  // 4) 自动路径失败仍保留有限兜底裁剪；手动 /compact 失败时绝不裁剪或覆盖历史。
-  private async compactWorkHistoryIfNeeded(messages: LoopMessage[], force: boolean,
-    loopMode: string, conv: Conversation, manual: boolean = false,
-    operationSignal?: AbortSignal | null): Promise<WorkCompactionOutcome> {
-    let outcome: WorkCompactionOutcome = new WorkCompactionOutcome();
-    let signal: AbortSignal = operationSignal !== undefined && operationSignal !== null ?
-      operationSignal : this.abortSignal;
-    outcome.beforeChars = loopMsgChars(messages);
-    if (manual && messages.length <= 1) {
-      outcome.error = '当前会话还没有可压缩的上下文';
-      return outcome;
-    }
-    if (!manual && !force && !this.workHistoryOverBudget(messages)) {
-      return outcome;
-    }
-
-    let keepMessages: number = manual ? 0 : Constants.WORK_COMPACT_KEEP_MESSAGES;
-    let oldEnd: number = messages.length -
-      Math.min(keepMessages, messages.length - 1);
-    // 已有检查点的摘要/原始要求是压缩后骨架，兜底裁剪必须跳过它；
-    // 自动切分点也不能落进这个骨架，否则会把旧的保留消息再次当成“新历史”摘要。
-    let projection: ContextProjection =
-      ContextCheckpointLogic.project(conv.messages, conv.contextState);
-    let fallbackTrimStart: number = 1;
-    let previousBoundaryId: string = '';
-    if (projection.checkpointUsed && projection.checkpoint !== null) {
-      let retainedCount: number = projection.checkpoint.retained.length;
-      fallbackTrimStart = retainedCount > 0 ? 3 + retainedCount : 2;
-      previousBoundaryId = projection.checkpoint.coveredThroughMessageId;
-      if (!manual && oldEnd < fallbackTrimStart + 1) {
-        oldEnd = Math.min(messages.length, fallbackTrimStart + 1);
-      }
-    }
-    // 第一级不参与手动压缩：用户要求 /compact 时直接汇总全部现有模型历史，
-    // 并保证后续摘要失败时 live history 与 UI 存档都保持原样。
-    if (!manual && oldEnd > 1 && pruneOldToolResults(messages, 1, oldEnd)) {
-      outcome.compacted = true;
-      // 前缀已经改写，服务端 usage 与旧签名都不再对应这条请求。
-      this.dropThinkingSignatures(messages);
-      this.clearWorkUsageAnchor(conv);
-    }
-    if (!manual && !force && !this.workHistoryOverBudget(messages)) {
-      outcome.afterChars = loopMsgChars(messages);
-      return outcome;
-    }
-
-    let errorMessage: string = '';
-    if (oldEnd > 1) {
-      let summary: string = '';
-      try {
-        // 自动路径只把即将被覆盖的早期窗口交给摘要，近期保留尾部直接原样接在后面，
-        // 避免同一段近期历史既被概括又被原文重复发送；手动路径则汇总整个当前窗口。
-        let summaryInput: LoopMessage[] = manual ? messages : messages.slice(0, oldEnd);
-        summary = await AgentLoopService.summarizeHistory(
-          this.apiConfig, summaryInput, this.loopThinkingEnabled, this.loopEffortForRequest,
-          this.webSearchEnabled, signal,
-          AgentLoopService.toolDefsForMode(loopMode, this.webSearchEnabled, this.interactiveTier));
-      } catch (e) {
-        let err: Error = e as Error;
-        errorMessage = err.message !== undefined && err.message !== '' ?
-          err.message : '模型未返回可用摘要';
-      }
-      let ownsOperation: boolean = !signal.aborted && this.abortSignal === signal &&
-        this.runningConvId === conv.id;
-      if (ownsOperation && summary.trim() !== '') {
-        if (summary.length > Constants.WORK_SUMMARY_MAX_CHARS) {
-          summary = summary.substring(0, Constants.WORK_SUMMARY_MAX_CHARS) + '…';
-        }
-        let kept: LoopMessage[] = messages.slice(oldEnd);
-        // 摘要由模型改写，可能漏掉早期约束；额外保留真实用户消息原话及其
-        // 稳定消息 ID，使下一次手动/自动压缩仍能追踪来源。运行时快照与工具图片不进入这里。
-        let oldUserTexts: string[] = [];
-        let oldUserIds: string[] = [];
-        for (let k: number = 1; k < oldEnd; k++) {
-          let oldMsg: LoopMessage = messages[k];
-          // 空 sourceMessageId 是项目指令、运行时快照、重复提醒或工具图片等合成消息，
-          // 不应被当成用户原话保存；只有完整 UI 历史中的真实用户消息才参与保留。
-          if (oldMsg.role === 'user' && !oldMsg.hasImage() &&
-            oldMsg.sourceMessageId !== '') {
-            oldUserTexts.push(oldMsg.content);
-            oldUserIds.push(oldMsg.sourceMessageId);
-          }
-        }
-        let retained: RetainedUserRequirement[] = CompactionRetention.select(oldUserTexts,
-          Constants.WORK_COMPACT_RETAIN_USER_MAX_CHARS,
-          Constants.WORK_COMPACT_RETAIN_PER_MESSAGE_CHARS, oldUserIds);
-
-        // 已有检查点时从旧边界继续向后找，不能因骨架里的保留消息 ID 把边界扫回更早位置。
-        let boundaryId: string = previousBoundaryId;
-        for (let k: number = oldEnd - 1; k >= fallbackTrimStart; k--) {
-          if (messages[k].sourceMessageId !== '') {
-            boundaryId = messages[k].sourceMessageId;
-            break;
-          }
-        }
-        let rebuilt: LoopMessage[] = [LoopMessage.system(this.modeSystemPrompt(loopMode)),
-          LoopMessage.user('【上下文压缩】以下为此前 ' + (oldEnd - 1).toString() +
-            ' 条执行历史的状态摘要，请基于它继续任务；后续附带的原始用户消息优先于摘要中的改写:\n' + summary)];
-        if (retained.length > 0) {
-          rebuilt.push(LoopMessage.user(CompactionRetention.PREAMBLE));
-          for (let k: number = 0; k < retained.length; k++) {
-            let retainedMsg: LoopMessage = LoopMessage.user(retained[k].content);
-            retainedMsg.sourceMessageId = retained[k].messageId;
-            rebuilt.push(retainedMsg);
-          }
-        }
-        for (let k: number = 0; k < kept.length; k++) {
-          rebuilt.push(kept[k]);
-        }
-        let afterChars: number = loopMsgChars(rebuilt);
-        let trigger: string = manual ? ContextCheckpointLogic.TRIGGER_MANUAL :
-          (force ? ContextCheckpointLogic.TRIGGER_OVERFLOW : ContextCheckpointLogic.TRIGGER_AUTO);
-        let previousCheckpoint: ContextCheckpoint | null = conv.contextState.checkpoint;
-        let previousUsage: ContextUsageAnchor | null = conv.contextState.usage;
-        let previousPromptTokens: number = this.lastWorkPromptTokens;
-        let previousPromptChars: number = this.lastWorkPromptChars;
-        let repairSnapshots: ToolCallRepairSnapshot[] = [];
-        if (manual) {
-          let repairProjection: ContextProjection =
-            ContextCheckpointLogic.project(conv.messages, conv.contextState);
-          let repairStart: number = repairProjection.checkpointUsed ?
-            repairProjection.suffixStartIndex : 0;
-          repairSnapshots = this.repairInterruptedToolCalls(conv, repairStart);
-        }
-        let checkpoint: ContextCheckpoint | null = ContextCheckpointLogic.createCheckpoint(
-          generateMessageId(), trigger, summary, retained, conv.messages, boundaryId,
-          outcome.beforeChars, afterChars, this.apiConfig.model, this.apiConfig.provider);
-        if (checkpoint === null) {
-          if (manual) {
-            this.restoreInterruptedToolCalls(conv, repairSnapshots);
-          }
-          errorMessage = '未能为当前历史建立有效边界';
-        } else {
-          conv.contextState.checkpoint = checkpoint;
-          conv.contextState.usage = null;
-          this.lastWorkPromptTokens = 0;
-          this.lastWorkPromptChars = 0;
-          // 检查点必须与完整 UI 历史一起写入同一份会话存档后再继续，
-          // 否则进程中断时“摘要已替换 live history、检查点却未落盘”会造成窗口反复重建。
-          let queued: boolean = await this.persistConversations();
-          let persisted: boolean = await this.flushConversations();
-          if (!queued) {
-            persisted = false;
-          }
-          if (persisted) {
-            outcome.persisted = true;
-            // 活跃循环窗口只能在检查点确认落盘后替换；写盘失败时本轮与下次运行
-            // 都必须继续使用同一份未压缩历史，不能让临时摘要窗口泄漏到失败分支。
-            fallbackTrimStart = rebuilt.length - kept.length;
-            messages.splice(0, messages.length);
-            for (let k: number = 0; k < rebuilt.length; k++) {
-              messages.push(rebuilt[k]);
-            }
-            this.dropThinkingSignatures(messages);
-            outcome.compacted = true;
-            outcome.afterChars = afterChars;
-            if (this.context !== null) {
-              SessionLogService.append(this.context, conv.id, 'context_compaction', {
-                'status': 'succeeded',
-                'checkpointId': checkpoint.id,
-                'trigger': checkpoint.trigger,
-                'coveredThroughMessageId': checkpoint.coveredThroughMessageId,
-                'coveredMessageCount': checkpoint.coveredMessageCount,
-                'retainedUserRequirements': retained.length,
-                'summaryChars': summary.length,
-                'beforeChars': checkpoint.beforeChars,
-                'afterChars': checkpoint.afterChars,
-                'model': checkpoint.model
-              });
-            }
-          } else {
-            // 写盘未确认时撤销候选状态，并再尝试把旧状态写回去，避免可恢复的 .tmp
-            // 把一次已报告失败的压缩带进下次启动。
-            conv.contextState.checkpoint = previousCheckpoint;
-            conv.contextState.usage = previousUsage;
-            this.lastWorkPromptTokens = previousPromptTokens;
-            this.lastWorkPromptChars = previousPromptChars;
-            if (manual) {
-              this.restoreInterruptedToolCalls(conv, repairSnapshots);
-            }
-            errorMessage = '无法保存上下文检查点，历史保持不变';
-            await this.persistConversations();
-            await this.flushConversations();
-          }
-        }
-      }
-    }
-
-    if (manual && !outcome.persisted) {
-      outcome.error = signal.aborted ? '上下文压缩已取消' :
-        (errorMessage !== '' ? errorMessage : '模型未返回可用摘要，历史保持不变');
-      outcome.afterChars = outcome.beforeChars;
-      if (this.context !== null) {
-        SessionLogService.append(this.context, conv.id, 'context_compaction', {
-          'status': 'failed',
-          'trigger': ContextCheckpointLogic.TRIGGER_MANUAL,
-          'error': outcome.error,
-          'beforeChars': outcome.beforeChars
-        });
-      }
-      return outcome;
-    }
-
-    // 自动路径：摘要失败或压缩后仍超预算时，才从受保护骨架之后逐条裁剪；
-    // 手动路径已在上方返回成功或失败，绝不执行这里的破坏性兜底。
-    let threshold: number = Constants.WORK_CONTEXT_WINDOW_TOKENS * Constants.WORK_COMPACT_TOKEN_RATIO;
-    let remainingChars: number = loopMsgChars(messages);
-    let trimmed: boolean = false;
-    while (messages.length > 2 && messages.length > fallbackTrimStart &&
-      (remainingChars >= Constants.WORK_CONTEXT_MAX_CHARS ||
-        this.estimateWorkTokens(remainingChars) >= threshold)) {
-      remainingChars -= msgChars(messages[fallbackTrimStart]);
-      messages.splice(fallbackTrimStart, 1);
-      outcome.compacted = true;
-      trimmed = true;
-    }
-    if (trimmed) {
-      this.dropThinkingSignatures(messages);
-      this.clearWorkUsageAnchor(conv);
-    }
-    if (outcome.compacted) {
-      outcome.afterChars = loopMsgChars(messages);
-    }
-    return outcome;
-  }
-
-  /**
-   * 清掉循环消息里的 Anthropic thinking 签名。
-   *
-   * signature 绑定在「生成该思考块时的完整前缀」（系统提示词 + 工具面 + 更早的消息）上。
-   * 修剪工具结果 / 摘要压缩 / 整条裁剪都会改写前缀，旧签名随即失效，官方 API 会直接 400
-   * （Invalid signature in thinking block）。清掉签名并标记为历史消息后，构建器会按
-   * 「无签名」规则处理：兼容端点照常回传思考正文，官方端点省略该块；后续轮次会拿到新签名。
-   */
-  private dropThinkingSignatures(messages: LoopMessage[]): void {
-    LoopMessage.discardBoundReasoningStates(messages);
-  }
-
-  // 上下文是否超预算：由纯逻辑层按服务端 usage 锚点估算当前历史，
-  // 并同时检查 token 阈值与请求字符硬上限。
-  private workHistoryOverBudget(messages: LoopMessage[]): boolean {
-    let threshold: number = Constants.WORK_CONTEXT_WINDOW_TOKENS * Constants.WORK_COMPACT_TOKEN_RATIO;
-    let decision = ContextCheckpointLogic.budgetDecision(loopMsgChars(messages),
-      this.lastWorkPromptTokens, this.lastWorkPromptChars, threshold, Constants.WORK_CONTEXT_MAX_CHARS);
-    return decision.overBudget;
-  }
-
-  // 字符量 → token 估算: 有本会话实测比例时按实测, 否则按 中英混合 ≈ 2 字符/token 的保守值
-  private estimateWorkTokens(chars: number): number {
-    return ContextCheckpointLogic.estimateTokens(this.lastWorkPromptTokens,
-      this.lastWorkPromptChars, chars);
+  private estimateWorkRequestChars(messages: LoopMessage[], loopMode: string): number {
+    return loopMsgChars(messages) + AgentLoopService.requestOverheadChars(
+      loopMode, this.webSearchEnabled, this.interactiveTier);
   }
 
   // 工具调用能否进入「连续只读/并行安全」并发组: 文件类只读工具、并行安全工具,
@@ -5231,6 +5127,22 @@ if (this.abortSignal.aborted) {
   }
 
   // 流式任务开始: 同步 AppStorage 标记, 供 EntryAbility.onBackground 判断是否申请后台保活
+  private beginRunOwnership(convId: string): RunOwnership {
+    this.runSerial++;
+    let operation: RunOwnership = new RunOwnership();
+    operation.serial = this.runSerial;
+    operation.convId = convId;
+    this.activeRun = operation;
+    this.abortSignal = operation.signal;
+    this.runningConvId = convId;
+    this.markStreamStart();
+    return operation;
+  }
+
+  private ownsRun(operation: RunOwnership): boolean {
+    return this.activeRun === operation && !operation.signal.aborted;
+  }
+
   private markStreamStart(): void {
     this.isStreaming = true;
     AppStorage.setOrCreate<boolean>('chatStreamingActive', true);
@@ -5261,6 +5173,11 @@ if (this.abortSignal.aborted) {
   stopStreaming(): void {
     if (!this.isStreaming) {
       return;
+    }
+    let stoppedRun: RunOwnership | null = this.activeRun;
+    this.activeRun = null;
+    if (stoppedRun !== null) {
+      stoppedRun.signal.aborted = true;
     }
     this.markStreamEnd();
     this.abortSignal.aborted = true;
@@ -5324,6 +5241,20 @@ if (this.abortSignal.aborted) {
     if (this.apiConfig.apiKey === '') {
       promptAction.showToast({ message: '请先配置 API Key', duration: 2000 });
       return;
+    }
+    // Work/interactive modes keep a kernel history that is ingested incrementally by legacyRef.
+    // Removing the UI message alone would leave the old assistant/tool suffix visible to the model,
+    // so fork after the preceding user item first: T1 stays archived as evidence, T2's prefix ends
+    // at the question and the regenerated user message becomes the next new input.
+    if ((conv.mode === Constants.MODE_WORK || conv.mode === Constants.MODE_INTERACTIVE) && this.context !== null) {
+      try {
+        const host: ContextConversationHost = this.ensureKernelHost(conv);
+        host.ingestConversation(conv);
+        host.forkAfterLegacyRef('legacy:' + lastUser.id);
+      } catch (e) {
+        // If the boundary was already compacted/archived, keep the existing summarized history rather
+        // than corrupting it; the regenerated request still appends as a new input below.
+      }
     }
     // 删除该 assistant 消息
     conv.messages.splice(aiIdx, 1);
@@ -5500,9 +5431,21 @@ function loopMsgChars(messages: LoopMessage[]): number {
 
 // 单条循环消息的字符量(正文 + 工具参数与结果 + 回传的思考内容)
 function msgChars(m: LoopMessage): number {
-  let n: number = m.content.length + m.reasoning.length;
+  let n: number = m.content.length + m.reasoning.length +
+    m.thinkingSignature.length + m.redactedThinking.length + m.reasoningItems.length;
+  // 多模态载荷也是真实请求体的一部分。优先按最终会发送的形态计一次：
+  // data URL > 原始字节编码后的 base64 > URL/file_id 引用。原图与 data URL 同时存在时不能重复累计。
+  if (m.imageDataUrl !== '') {
+    n += m.imageDataUrl.length;
+  } else if (m.imageBytes !== null) {
+    n += Math.ceil(m.imageBytes.byteLength * 4 / 3) + 64;
+  } else {
+    n += m.imageUrl.length + m.imageFileId.length;
+  }
+  n += m.imageMime.length + m.imageName.length;
   for (let c: number = 0; c < m.toolCalls.length; c++) {
-    n += m.toolCalls[c].argsJson.length + m.toolCalls[c].result.length;
+    n += m.toolCalls[c].id.length + m.toolCalls[c].name.length +
+      m.toolCalls[c].argsJson.length + m.toolCalls[c].result.length;
   }
   return n;
 }
@@ -5551,53 +5494,10 @@ function cloneToolCallsForPrune(calls: ToolCallRecord[]): ToolCallRecord[] {
     d.cancelled = s.cancelled;
     d.schemaError = s.schemaError;
     d.traceId = s.traceId;
+    d.argsChunks = s.argsChunks.slice();
+    d.displaySummary = s.displaySummary;
+    d.displaySummaryKey = s.displaySummaryKey;
     out.push(d);
   }
   return out;
-}
-
-function pruneOldToolResults(messages: LoopMessage[], from: number, to: number): boolean {
-  let pruned: boolean = false;
-  let end: number = Math.min(to, messages.length);
-  for (let i: number = from; i < end; i++) {
-    let m: LoopMessage = messages[i];
-    if (m.role !== 'assistant') {
-      continue;
-    }
-    let calls: ToolCallRecord[] = m.toolCalls;
-    let copied: boolean = false;
-    for (let c: number = 0; c < calls.length; c++) {
-      let call: ToolCallRecord = calls[c];
-      const trimArgs: boolean = call.argsJson.length > 16384;
-      const trimResult: boolean = call.result.length > Constants.WORK_PRUNE_RESULT_MAX_CHARS;
-      if (!trimArgs && !trimResult) {
-        continue;
-      }
-      if (!copied) {
-        // 第一条需要修剪的调用出现时, 整个数组换成副本并挂回 LoopMessage,
-        // 之后的修改只影响请求历史。
-        calls = cloneToolCallsForPrune(calls);
-        m.toolCalls = calls;
-        copied = true;
-      }
-      call = calls[c];
-      // 旧调用的参数同样会永久占上下文: write_file/append_file 的 argsJson 最大
-      // 512KB, 几次之后就能把一轮请求推到几十 MB。参数本身对后续推理的边际价值
-      // 很低, 超过阈值后替换成合法 JSON 占位(保持 tool_calls 协议可解析)。
-      if (trimArgs) {
-        call.argsJson = '{"_note":"早期调用参数已在历史压缩中省略"}';
-        pruned = true;
-      }
-      if (trimResult) {
-        let omitted: number = call.result.length -
-          Constants.WORK_PRUNE_KEEP_HEAD - Constants.WORK_PRUNE_KEEP_TAIL;
-        call.result = call.result.substring(0, Constants.WORK_PRUNE_KEEP_HEAD) +
-          '\n[...早期工具结果已修剪, 省略 ' + omitted.toString() +
-          ' 字符; 需要原文时用 read_file/search_files/parse_document 重新获取...]\n' +
-          call.result.substring(call.result.length - Constants.WORK_PRUNE_KEEP_TAIL);
-        pruned = true;
-      }
-    }
-  }
-  return pruned;
 }

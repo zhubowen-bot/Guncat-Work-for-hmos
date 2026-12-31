@@ -1,0 +1,14 @@
+[
+{"case":"kill_during_tx","ready":true,"reopened":{"row":null,"integrity":{"integrity_check":"ok"},"journalMode":{"journal_mode":"wal"}}}
+,
+{"case":"kill_after_commit","committed":true,"reopened":{"row":{"k":"crash","v":2,"version":2},"integrity":{"integrity_check":"ok"},"journalMode":{"journal_mode":"wal"}}}
+
+]
+--- cas ---
+(node:50740) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"firstChanges":1,"staleChanges":0,"current":1}
+--- lock ---
+(node:16224) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+{"immediateContention":"ERR_SQLITE_ERROR"}

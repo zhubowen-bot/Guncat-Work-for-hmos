@@ -80,6 +80,9 @@ export class LoopMessage {
   reasoningItems: string = '';
   // 是否由会话历史(Message)重建: 只影响 Anthropic 的签名兜底(官方端点拒绝无签名历史块)
   reasoningFromHistory: boolean = false;
+  // v8 kernel: protected context (pinned constraints / prior summary / host aggregate) must never be
+  // dropped by summary-input overflow trimming; only used inside the summary request copy.
+  contextProtected: boolean = false;
   // 对应完整 UI 历史的稳定消息 ID；运行时快照/工具图片等合成消息为空。
   // 压缩检查点据此记录已覆盖边界，后续重建时只恢复边界之后的真实消息。
   sourceMessageId: string = '';
@@ -181,6 +184,11 @@ export class LoopTurnResult {
   // 结束原因('stop' | 'tool-calls' | 'max_tokens' | ''); max_tokens 触发粘性收尾
   // (对齐 DeepSeek Harness: 一旦某步顶到输出上限, 本轮立即收尾并提示用户续跑)
   finishReason: string = '';
+  // 实际发往服务端的序列化请求体字符数。预算锚点必须用它，不能再用不完整的消息正文合计：
+  // body 还包含系统提示、工具 schema、协议包装和图片编码，服务端返回的 promptTokens 对应的是它。
+  requestChars: number = 0;
+  // 本轮请求实际采用的协议。并发摘要与主任务可能交错，不能在异步返回后再读可变的静态字段。
+  requestProtocol: string = '';
 }
 
 // 单轮流式回调(与 StreamCallbacks 同构; onReasoning 传入本轮已累积的完整思考文本)
@@ -395,6 +403,18 @@ export class AgentLoopService {
     return null;
   }
 
+  // 预算判定发生在请求发出之前，此时还没有 provider usage。这里按实际工具面序列化长度
+  // 与协议包装给出稳定的请求开销估算，避免把只有消息正文的字符量误当成完整模型输入。
+  static requestOverheadChars(mode: string, webSearchEnabled: boolean,
+    tierId: string = InteractiveTiers.DEFAULT_ID): number {
+    let tools: Record<string, Object>[] = mode === Constants.MODE_INTERACTIVE ?
+      AgentLoopService.interactiveToolDefs(webSearchEnabled, tierId) :
+      AgentLoopService.getToolDefs(webSearchEnabled);
+    let serialized: string = JSON.stringify(tools);
+    // 消息 role/name/tool_call 包装与协议固定字段不是自由正文；给保守的常量余量。
+    return serialized.length + 2048;
+  }
+
   // 执行循环中的一轮: 流式返回文本/思考, 并累积工具调用; 结束后由调用方检查 toolCalls 决定继续或收尾。
   // includeTools=false 时请求不带工具定义(用于上下文压缩等纯文本辅助调用);
   // toolOverrides 非空时使用定制工具表(子代理等受限工具面)。
@@ -438,6 +458,8 @@ export class AgentLoopService {
     let startTime: number = Date.now();
     let sawUsage: boolean = false;
     let result: LoopTurnResult = new LoopTurnResult();
+    result.requestChars = bodyStr.length;
+    result.requestProtocol = protocol;
     let callAcc: ToolCallAccumulator = new ToolCallAccumulator();
     let sseAdapter: SSEProtocolAdapter = AgentLoopService.buildSseAdapter(protocol, callAcc);
     // 上一次 onToolCalls 通知的签名(调用数:累计参数量), 变化时才再次上抛
@@ -765,6 +787,12 @@ export class AgentLoopService {
     flushPending();
     callAcc.flushArgs(true);
     result.toolCalls = AgentLoopService.normalizeCalls(callAcc.calls);
+    // Normal stream completion without a provider-supplied finish reason (Anthropic end_turn / Responses
+    // completed paths) must not arrive as empty string: summary gate and callers distinguish it from
+    // interrupted/truncated streams, which reject before this point or keep max_tokens.
+    if (result.finishReason === '' && sawComplete && !abortSignal.aborted) {
+      result.finishReason = 'completed';
+    }
     return result;
   }
 
@@ -807,6 +835,42 @@ export class AgentLoopService {
       count++;
     }
     return count;
+  }
+
+  // 摘要请求读取的是候选快照，不是 live history 的可变别名。runTurn 会为了重试摘掉图片、
+  // 为 Files API 回写附件，并在前缀改写后丢弃协议思考状态；任何一项如果发生在原对象上，
+  // 摘要失败或取消时就会悄悄改坏仍然有效的会话历史。
+  private static cloneAttachmentForSummary(source: Attachment): Attachment {
+    let copy: Attachment = new Attachment();
+    copy.name = source.name;
+    copy.parsedText = source.parsedText;
+    copy.type = source.type;
+    copy.thumbnail = source.thumbnail;
+    copy.dataUrl = source.dataUrl;
+    copy.fileId = source.fileId;
+    copy.fileUploadTried = source.fileUploadTried;
+    return copy;
+  }
+
+  private static cloneToolCallForSummary(source: ToolCallRecord): ToolCallRecord {
+    let copy: ToolCallRecord = new ToolCallRecord();
+    copy.id = source.id;
+    copy.name = source.name;
+    copy.argsJson = source.argsJson;
+    copy.result = source.result;
+    copy.isError = source.isError;
+    copy.durationMs = source.durationMs;
+    copy.meta = source.meta;
+    copy.preparing = source.preparing;
+    copy.started = source.started;
+    copy.timeout = source.timeout;
+    copy.cancelled = source.cancelled;
+    copy.schemaError = source.schemaError;
+    copy.traceId = source.traceId;
+    copy.argsChunks = source.argsChunks.slice();
+    copy.displaySummary = source.displaySummary;
+    copy.displaySummaryKey = source.displaySummaryKey;
+    return copy;
   }
 
   // 带自动重试的请求执行(对齐 DeepSeek Harness 的 llm-retry):
@@ -935,8 +999,8 @@ export class AgentLoopService {
           return '';
         }
         let stop: Object = (delta as Record<string, Object>)['stop_reason'];
-        if (typeof stop === 'string' && (stop as string) === 'max_tokens') {
-          return 'max_tokens';
+        if (typeof stop === 'string' && (stop as string) !== '') {
+          return stop as string;
         }
         return '';
       }
@@ -954,6 +1018,16 @@ export class AgentLoopService {
         let typeStr: string = typeof type === 'string' ? type as string : '';
         if (typeStr === 'response.incomplete') {
           return 'max_tokens';
+        }
+        if (typeStr === 'response.completed') {
+          let resp0: Object | undefined = rec['response'];
+          if (typeof resp0 === 'object' && resp0 !== null) {
+            let status0: Object = (resp0 as Record<string, Object>)['status'];
+            if (typeof status0 === 'string' && (status0 as string) === 'incomplete') {
+              return 'max_tokens';
+            }
+          }
+          return 'completed';
         }
         if (typeStr !== 'response.completed') {
           return '';
@@ -1026,61 +1100,6 @@ export class AgentLoopService {
       return detail;
     } catch (e) {
       return '';
-    }
-  }
-
-  // 上下文压缩指令(固定文本, 不含任何时间戳等易变内容, 保证请求前缀可复用)
-  private static readonly COMPACTION_INSTRUCTION: string =
-    '【上下文压缩指令】以上是本次待压缩的执行历史(系统提示词与工具定义保持不变)。' +
-    '请生成一份可供另一个模型无缝接手的「状态摘要」，摘要会与近期原文和系统另行保留的原始用户要求并列使用：\n' +
-    '1. 当前目标与硬约束：用户要完成什么、明确禁止什么、交付边界是什么。\n' +
-    '2. 进度：已完成、正在进行、尚未开始的步骤，保持真实先后顺序。\n' +
-    '3. 关键决策与理由：已经选定的方案、放弃的方案及原因。\n' +
-    '4. 发现与证据：重要数据、结论、失败尝试与规避方式；分别标明「已验证」「推断」或「未验证」，不要把猜测写成事实。\n' +
-    '5. 关键引用：已读取/修改/产出的文件路径、符号名、命令与定位信息；只在确有后续价值时保留。\n' +
-    '6. 下一步：继续执行时最先做什么，以及还有哪些待确认或待验证事项。\n' +
-    '规则：删除重复内容、工具原始日志噪音与不再影响决策的中间过程；从完整历史提炼近期原文之外的信息，避免大段复述；' +
-    '总长不超过 2000 字；只输出分节摘要正文，不要前言、结语、代码块围栏，也不要调用任何工具。';
-
-  // 上下文压缩: 让模型把早期执行历史汇总为状态摘要。
-  // 关键设计(对齐 DeepSeek Harness 的 buildSummarizationInput): 摘要请求复用真实请求的
-  // 完整前缀(静态系统提示词 + 相同工具定义 + 相同历史消息), 仅在末尾追加压缩指令——
-  // 对模型侧 KV 缓存而言这是上一个请求的延续而非冷启动, 前缀部分按缓存命中计价。
-  // toolOverrides 必须由调用方传**该模式实际下发的工具面**(交互模式传入裁剪后的定义),
-  // 否则工具定义与上一请求不一致, 这段前缀的缓存全部作废。
-  static async summarizeHistory(config: ApiConfig, messages: LoopMessage[],
-    thinkingEnabled: boolean, reasoningEffort: string, webSearchEnabled: boolean,
-    abortSignal: AbortSignal,
-    toolOverrides: Record<string, Object>[] | null = null): Promise<string> {
-    let history: LoopMessage[] = messages.slice();
-    let drops: number = 0;
-    while (true) {
-      let input: LoopMessage[] = history.slice();
-      input.push(LoopMessage.user(AgentLoopService.COMPACTION_INSTRUCTION));
-      let callbacks: LoopTurnCallbacks = new LoopTurnCallbacks();
-      try {
-        let turn: LoopTurnResult = await AgentLoopService.runTurnWithRetry(
-          config, input, thinkingEnabled, reasoningEffort, webSearchEnabled, callbacks, abortSignal,
-          true, 2, toolOverrides);
-        let summary: string = turn.content.trim();
-        if (summary === '' && turn.toolCalls.length > 0) {
-          throw new Error('压缩模型返回了工具调用但没有文字摘要');
-        }
-        return summary;
-      } catch (e) {
-        let err: Error = e as Error;
-        let overflow: boolean = err instanceof LoopError && (err as LoopError).isContextOverflow();
-        // 摘要请求自带完整历史前缀, 历史本身已超窗口时它也会超限。对齐 Codex 的压缩重试:
-        // 丢掉最旧的一条非 system 消息后继续压缩(仍由模型产出摘要), 而不是直接回退整条裁剪。
-        if (!overflow || abortSignal.aborted || history.length <= 2 ||
-          drops >= Constants.WORK_COMPACT_OVERFLOW_MAX_DROPS) {
-          throw err;
-        }
-        history.splice(1, 1);
-        // 丢掉了早期消息，后续思考块的前缀已改变，不能继续携带旧签名或 reasoning item。
-        LoopMessage.discardBoundReasoningStates(history);
-        drops++;
-      }
     }
   }
 

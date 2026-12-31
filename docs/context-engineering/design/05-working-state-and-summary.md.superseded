@@ -1,0 +1,241 @@
+# 设计 05：WorkingState 与双产物摘要
+
+时间：2026-12-30 UTC
+状态：v2 修订。目标是把“六节人类可读交接”与“宿主权威工作记忆”分开；已吸收 08 号工作记忆调研。
+
+## 1. 核心判断
+
+六节摘要不是工作记忆本身。它有三个结构性缺陷：
+
+1. 模型可以写全六节，但仍漏掉未验证问题、失败尝试、产物位置或剩余依赖。
+2. 连续压缩会把“摘要的摘要”越压越虚，缺少证据引用链。
+3. 校验只能证明格式完整，不能证明目标/约束/决策/证据仍可恢复。
+
+因此压缩必须产出两个并行产物：
+
+- `SummaryArtifact`：人类可读六节，保留现有严格格式校验。
+- `WorkingStateSnapshot`：结构化、可校验、带来源引用，作为模型窗口的必需部分。
+
+权威关系固定为：**WorkingMemory 是宿主权威物化视图；六节 SummaryArtifact 是它的派生渲染与审计对象；模型只能提交 WorkingMemoryDelta，不能直接改权威状态。**
+
+## 2. WorkingState schema
+
+```ts
+class WorkingStateSnapshot {
+  version: number = 1
+  objective: ObjectiveState
+  hardConstraints: Fact[] = []
+  decisions: Decision[] = []
+  findings: Finding[] = []
+  openQuestions: OpenQuestion[] = []
+  failedAttempts: Attempt[] = []
+  artifacts: Artifact[] = []
+  modifiedFiles: FileChange[] = []
+  verification: Verification[] = []
+  remainingSteps: Step[] = []
+  evidence: Evidence[] = []
+  superseded: Supersession[] = []
+  provenance: WorkingProvenance
+}
+
+class Fact {
+  id: string
+  text: string
+  sourceRefs: string[]        // evidence id / history item id / user message id
+  status: 'active' | 'superseded' | 'unverified'
+  introducedAt: number
+  verifiedAt: number
+}
+
+class Decision extends Fact {
+  rationale: string
+  alternativesRejected: string[]
+}
+
+class Finding extends Fact {
+  verified: boolean
+  confidence: 'verified' | 'inferred' | 'unverified'
+}
+
+class OpenQuestion {
+  id: string
+  text: string
+  raisedBy: string
+  blocking: boolean
+  verified: boolean
+  answerRef: string
+}
+
+class Attempt {
+  id: string
+  goal: string
+  action: string
+  error: string
+  lesson: string
+  sourceRefs: string[]
+  avoidRepeating: boolean
+}
+
+class Artifact {
+  id: string
+  kind: 'file' | 'patch' | 'command' | 'url' | 'test' | 'session_log'
+  locator: string
+  contentHash: string
+  state: 'created' | 'modified' | 'deleted' | 'unknown'
+  sourceRefs: string[]
+}
+
+class FileChange {
+  path: string
+  operation: 'add' | 'edit' | 'delete'
+  digest: string
+  verifiedBy: string[]
+  sourceRefs: string[]
+}
+
+class Verification {
+  id: string
+  check: string
+  scope: string
+  result: 'passed' | 'failed' | 'not_run'
+  at: number
+  outputRef: string
+  sourceRefs: string[]
+}
+
+class Step {
+  id: string
+  text: string
+  dependsOn: string[]
+  status: 'pending' | 'in_progress' | 'blocked' | 'done'
+  sourceRefs: string[]
+}
+
+class Evidence {
+  id: string
+  kind: 'file' | 'command' | 'tool_output' | 'user' | 'model' | 'test'
+  sourceItemId: string
+  locator: string
+  quote: string
+  contentHash: string
+}
+```
+
+## 3. 生成方式
+
+### 3.1 不能只靠一次模型输出
+
+WorkingState 必须由三部分合并，而不是完全信任摘要模型：
+
+1. **内核已知事实**：修改文件、工具调用、验证结果、产物路径、用户消息、未完成步骤，来自真实历史和工具执行回执。
+2. **模型归纳**：目标、决策理由、发现、失败教训、剩余步骤，从摘要输入归纳。
+3. **交叉校验**：模型归纳的每条事实必须引用输入中的 `sourceItemId`；引用不存在或不支持则标 `unverified`，不得作为硬约束。
+
+### 3.2 压缩请求输出协议
+
+要求模型输出两段：
+
+```
+<<<GUNCAT_WORKING_STATE_JSON_BEGIN>>>
+{...WorkingStateDelta JSON...}
+<<<GUNCAT_WORKING_STATE_JSON_END>>>
+
+<<<GUNCAT_CONTEXT_SUMMARY_V2_BEGIN>>>
+...六节...
+<<<GUNCAT_CONTEXT_SUMMARY_V2_END>>>
+```
+
+若只要求一个请求，JSON 必须紧邻六节之前；解析器先验 JSON，再验六节。若模型不擅长稳定输出大 JSON，则采用两阶段：先六节，再单独小请求生成 WorkingStateDelta；成本单独记账。
+
+### 3.3 Delta 而非全量重写
+
+连续压缩不能每次全量重写所有工作状态，否则“摘要的摘要”问题转移到 JSON。模型输出 `WorkingStateDelta`：
+
+```
+WorkingStateDelta {
+  baseVersion
+  upsertFacts: Fact[]
+  supersede: {id, by, reason}[]
+  addEvidence: Evidence[]
+  addArtifacts: Artifact[]
+  addOpenQuestions: OpenQuestion[]
+  resolveQuestions: {id, answerRef}[]
+  addAttempts: Attempt[]
+  updateSteps: Step[]
+}
+```
+
+合并规则：
+
+- `supersede` 必须指向已存在 id；被取代事实保留在历史中，当前视图隐藏。
+- `verified` 只能由内核验证事实置位；模型只能提交 `claimed`。
+- `remainingSteps` 的完成必须有对应工具/验证事实，不能由模型单方面标记 done。
+- 无法引用的目标/约束仍可保留，但状态是 `unverified`；硬约束优先来自用户原文。
+
+### 3.4 完整快照与 delta 双轨
+
+- 每次 `CompactionCommitted` 持久化完整 `WorkingMemorySnapshot`；模型输出的 delta 同时留存审计。
+- 恢复、回滚、迁移只读取完整快照，不重放历史 delta。
+- `WorkingMemoryDelta` 必须带 `opId/baseMemoryRevision/baseHistoryVersion`；重复 op 幂等；base 不匹配则 stale。
+
+### 3.5 EvidenceRef 的机械校验
+
+每个 evidence 至少包含：
+
+`evidenceId, kind, sourceItemId, sourceMessageId, turnId, seq, path/uri, contentHash, sourceVersion, quote, quoteHash, offsetChars, limitChars, complete, omitted`
+
+宿主执行以下校验，任一失败则对应事实降级或候选拒绝：
+
+1. `sourceItemId` 必须在真实历史/工作区/审计日志中可解析。
+2. `quote` 必须非空，且是 canonical evidence 文本的连续子串；`quoteHash` 匹配。
+3. `contentHash/sourceVersion` 与当前源一致；不一致标 `stale`，相关验证改 `unknown`。
+4. `summary_excerpt` 不能作为 verified support；证据本体必须是用户消息、工具结果、文件快照、命令输出等。
+5. 任何截断必须记录 `originalChars/keptChars/omittedChars/offset/limit`，否则视为校验失败。
+
+## 4. 与窗口投影的关系
+
+ReplacementHistory 中：
+
+```
+prefix -> summary(人类六节) -> working_state(渲染后的紧凑文本) -> retained -> pending -> suffix
+```
+
+WorkingState 渲染必须遵循：
+
+- 目标/硬约束/未决问题/剩余步骤优先；
+- 每条带 `[E#]` 证据引用；
+- 已验证与未验证分区；
+- 不渲染完整工具输出；
+- 同一 WorkingState 版本渲染结果必须稳定，保证缓存友好。
+
+## 5. 校验不变量
+
+- `INV-WS-1`：每个 active hardConstraint 至少有一个 user/sourceRefs；否则降级 unverified。
+- `INV-WS-2`：每个 verified finding 至少有一个可重放 evidence；否则降级 inferred。
+- `INV-WS-3`：每个 modifiedFile/artifact locator 在当前工作区或历史中可解析。
+- `INV-WS-4`：每个 remainingStep 未被任何 done step 取代；依赖环必须检测。
+- `INV-WS-5`：openQuestions 中 `blocking=true` 不得因压缩消失，除非有 answerRef。
+- `INV-WS-6`：failedAttempts 中 `avoidRepeating=true` 不得消失，除非新事实证明已解决。
+- `INV-WS-7`：连续压缩后 evidence id 必须能追溯到原始 historySequence；不允许只引用上一份摘要。
+- `INV-WS-8`：每个 checkpoint 持久完整 WorkingMemorySnapshot；缺快照的 CompactionCommitted 不可安装。
+- `INV-WS-9`：模型 delta 的 rejected op 不得静默消失；必须记录原因并进入审计。
+
+## 6. 现有六节契约如何保留
+
+- `ContextCompression.ts` 的六节解析、标记、无固定截断、工具调用拒绝继续作为 `SummaryArtifact` 校验器。
+- `CompactionSummaryResult` 增加 `workingStateDelta` 与 `workingStateErrors`，但两者不混用通过条件。
+- 摘要可以六节齐全但 WorkingStateDelta 非法：允许重试生成 WorkingState，不允许直接安装。
+- 旧六节中的 `references` 与 `evidence` 只作为模型归纳输入；内核事实优先级更高。
+
+## 7. 验证
+
+1. **反事实完整性**：给模型输入故意缺少某文件/约束，要求输出必须标记 unverified；不得补全。
+2. **连续压缩链**：10 次压缩后随机抽查目标/约束/产物，必须能追到原始 sourceItemId。
+3. **摘要模型幻觉**：注入不存在的证据 ID，合并器必须拒绝 verified 并记录事件。
+4. **崩溃恢复**：WorkingState 与 ReplacementHistory 同事务；缺一不可安装。
+5. **成本**：WorkingState 渲染 token 必须计入预算；若比六节节省的 token 还多，触发净收益告警。
+
+
+---
+
+> **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。

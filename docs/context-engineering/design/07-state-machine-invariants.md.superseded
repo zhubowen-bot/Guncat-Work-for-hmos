@@ -1,0 +1,238 @@
+# 设计 07：状态转移表与不变量总表
+
+时间：2026-12-30 UTC
+状态：形式化设计草案。所有实现必须满足本表；对抗测试应能直接转成状态机模型。
+
+## 1. 状态变量
+
+```ts
+SessionState {
+  convId
+  journal: JournalCursor { segment, seq, chainHash, appendSeq }
+  historyVersion, resetVersion, inputRevision, projectionEpoch
+  delivery: { lastSequence, sampledThrough, pendingStartSequence }
+  activeReplacement?: ReplacementManifest
+  checkpointChain: Map<id, manifest>
+  workingMemory: WorkingMemorySnapshot
+  protocol: ProtocolState
+  budget: BudgetLedger
+  mailbox: InputMailbox
+  runs: Map<runId, RunHandle>
+  activeCompaction?: CompactionTxn
+  recovery: RecoveryState
+}
+```
+
+## 2. 命令转移表
+
+### 2.1 `SubmitUserMessage`
+
+前置：
+
+- 会话存在，未删除。
+- `clientMessageId` 未提交过。
+
+动作（同一同步事务）：
+
+1. 分配 `historySequence = lastSequence+1`、`appendSeq+1`。
+2. 生成 envelope，`sampledThrough=0`。
+3. 写 `HistoryAppended`；若是运行中输入，再写 `InputQueued {itemRef}`。
+4. `inputRevision` 不变；编辑/删除才推进。
+
+后置：
+
+- `lastSequence` 与 `appendSeq` 增加；内容恰好一份。
+- 若写入失败，内存状态不推进。
+
+### 2.2 `BeginRun`
+
+前置：无同 execution 活动 run；会话已恢复。
+
+动作：`executionId` 单调分配；记录 `run.start = {historyVersion, appendSeq, inputRevision, projectionEpoch}`。
+
+后置：旧 run 的 `executionId` 不复用。
+
+### 2.3 `ProjectForRequest`
+
+前置：无 `CommitUnknown` 未裁决；协议/模型配置有效。
+
+动作：纯函数生成 RequestPlan；记录 `coveredMaxSequence`；不改任何状态。
+
+后置：不推进 sampledThrough；不修改真实历史；不写日志。
+
+### 2.4 `RecordModelResponse`
+
+前置：
+
+- `runId/executionId` 匹配；请求已成功发出。
+- `responseId` 未记录。
+
+动作（同一事务）：
+
+1. append assistant envelope（含 ProtocolBinding、tool calls）。
+2. 写 `InputSampled {through: coveredMaxSequence}`。
+3. 写 usage 锚点/预算事件；失败或取消不进入本转移。
+
+后置：
+
+- `sampledThrough = max(old, coveredMaxSequence)`。
+- `lastSequence/appendSeq` 随新增 assistant 条目推进。
+
+### 2.5 `RecordToolResult`
+
+前置：对应 call 存在；结果未被记录；run 仍有效。
+
+动作：blob 先行；事务写 `ToolResultAppended` + `HistoryAppended` +（运行中）`InputQueued`。
+
+后置：工具对完整；若中断，补 `aborted` 结果。
+
+### 2.6 `RequestCompaction`
+
+前置：
+
+- 存在可压缩历史。
+- 无更新的互斥压缩。
+
+动作：
+
+1. 同步创建 `CompactionTxn {id, baseCAS, snapshotRef, lease}`。
+2. 锁外 effect：摘要/裁剪/构造 manifest。
+3. 候选完成后投递 `InstallCompaction`。
+
+后置：`activeCompaction` 存在；不改 live。
+
+### 2.7 `InstallCompaction`（同步 reducer）
+
+前置：
+
+- `CompactionTxn` 仍持有租约。
+- `baseCAS` 校验：historyVersion/resetVersion/inputRevision/projectionEpoch/baseAppendSeq/prefixHash/authOwner/protocolFingerprint。
+- 候选 WorkingMemory、pending 顺序、预算、工具配对合法。
+
+动作：
+
+1. 若有新 append：`suffixRefs` 自动扩展；若新 append 是 pending，`pendingRange` 自动扩展。
+2. 重新物化 replacement，重算预算。
+3. 生成 `CompactionCommitted` 帧（只含 manifest，不重写真实历史）。
+
+后置：等待提交回执；live 尚未改变。
+
+### 2.8 `CommitAck`
+
+前置：对应 txn。
+
+动作：
+
+- 成功：校验 `appendSeq` 未被语义替换；`activeReplacement=manifest`；`historyVersion+1`；`projectionEpoch+1`；释放租约；发事件。
+- `CommitUnknown`：调用 recover 裁决；不得直接回滚。
+- 明确失败：丢弃候选；live 不变；释放租约。
+
+后置：已安装 replacement 与日志事实一致。
+
+### 2.9 `Rollback`
+
+前置：目标 turn 边界存在。
+
+动作：事务写 `RollbackApplied`；`resetVersion=historyVersion+1`；`historyVersion+1`；`inputRevision+1`；旧 epoch checkpoint 失效。
+
+后置：投影删除目标 turn；审计事实保留。
+
+### 2.10 `Recover`
+
+前置：无并发恢复。
+
+动作：按 design/03 恢复；物理损坏可回退有效 checkpoint+suffix；语义失效禁止旧 epoch 复活。
+
+后置：同一输入重复恢复得到同一 `stateHash`。
+
+## 3. 压缩事务状态机
+
+```
+Idle
+  -> Preparing(baseCAS, snapshotRef, lease)
+  -> AwaitingModel(attempt, requestId)
+  -> CandidateReady(candidate, summaryArtifact, workingMemoryDelta)
+  -> Validating(candidate)                 [同步 reducer]
+  -> CommitPrepared(txnId, frames)         [同步 reducer]
+  -> CommitInFlight(txnId)                 [effect: write+fsync]
+  -> Committed(receipt)                    [同步 reducer apply]
+  -> Installed
+终态：Rejected(reason) / Failed(stage) / Superseded(newer) / CommitUnknown
+```
+
+转换约束：
+
+- `Preparing/AwaitingModel/CandidateReady` 不持有可变 live 引用。
+- `Validating -> CommitPrepared` 必须同步；两者之间不能插入任何命令。
+- `CommitInFlight` 期间，普通 append 允许提交；压缩只能在其后合并 suffix，不能覆盖。
+- `CommitInFlight` 期间，其他压缩只能准备，不得提交。
+- `CommitUnknown` 只能由 Recover 离开。
+
+## 4. 不变量
+
+### 4.1 事实与投影
+
+- INV-F1：真实历史只增不改；任何改写都是新事实记录。
+- INV-F2：UI 历史、模型窗口、审计日志、预算都是投影，丢失后可重建。
+- INV-F3：每个已提交事实有唯一 `seq/txnId/eventId`；未提交候选不参与状态。
+- INV-F4：同一 `clientMessageId` 不会产生两条内容。
+
+### 4.2 投递
+
+- INV-D1：`sampledThrough` 只由 `RecordModelResponse` 推进。
+- INV-D2：压缩、恢复、摘要、失败、重试不推进。
+- INV-D3：所有 `historySequence > sampledThrough` 的条目必须按序出现在摘要之后。
+- INV-D4：摘要输入中被丢弃的最旧输入不得在 retained/suffix 中复活。
+
+### 4.3 原子性与并发
+
+- INV-C1：任何时刻最多一个已安装 replacement；旧候选必拒。
+- INV-C2：压缩事务不写真实历史；真实历史只由 append 事务拥有。
+- INV-C3：CAS 校验与安装在同一同步 reducer 中；跨 await 的结果不能直接安装。
+- INV-C4：旧 execution 的任何完成回调不能修改新 run 状态。
+- INV-C5：连续插话不能使压缩无限失效；appendSeq 只扩展 suffix/pending，不否定 base。
+
+### 4.4 恢复
+
+- INV-R1：同一日志重复恢复得到同一 stateHash。
+- INV-R2：物理损坏才允许回退有效旧 checkpoint；语义失效禁止跨 epoch 回退。
+- INV-R3：恢复不推进 sampledThrough。
+- INV-R4：live 投影与恢复投影由同一函数生成；不一致采用恢复投影并记事件。
+
+### 4.5 协议
+
+- INV-P1：tool call/result 原子；投影无孤儿。
+- INV-P2：reasoning 只按当前协议合法投影；原始事实保留。
+- INV-P3：签名/加密 reasoning 绑定其实际发射前缀；前缀变化即不可回传。
+- INV-P4：合成 ID 跨重试/恢复稳定。
+
+### 4.6 工作记忆
+
+- INV-W1：active 硬约束必须有来源；模型不能单方面删除。
+- INV-W2：verified finding 必须有可重放 evidence；否则降级。
+- INV-W3：连续压缩 evidence 链指向原始 sourceItemId，不指向上代摘要。
+- INV-W4：open/blocked work、未知验证、失败验证不可被预算静默裁掉。
+
+### 4.7 成本
+
+- INV-$1：estimated 与 provider_reported 分列；缺 usage 不伪造。
+- INV-$2：摘要/重试/子代理/后台压缩成本全部入账。
+- INV-$3：压缩净收益必须扣除摘要成本、缓存失效、恢复成本；不能用字符差冒充。
+
+## 5. 反例必须覆盖
+
+1. 压缩 CAS 通过后插话，提交不能覆盖插话。
+2. 压缩提交后插话，插话成为 suffix，且 sampledThrough 仍旧。
+3. 压缩提交成功但 ack 丢失，CommitUnknown 恢复裁决。
+4. 摘要期间连续 10 次插话，压缩仍可合并 pending，不进入反复裁剪。
+5. 旧 run 晚到，不能消费新 run mailbox。
+6. 摘要输入溢出丢弃最旧条目，保留阶段不得复活。
+7. 最新 checkpoint bit 损坏，离线回退有效旧 checkpoint+suffix。
+8. rollback 后旧 checkpoint 不复活。
+9. 三协议切换无非法签名、无孤儿工具。
+10. 连续 10 次压缩后硬约束/证据/产物/失败签名逐字可审计。
+
+
+---
+
+> **SUPERSEDED / 历史版本**：本文仅作演进证据保留。实现基线为 `design/18-coherent-v4-architecture.md`。凡与 18 或 `research/13`–`17` 冲突者，一律以 18 为准；不得从本文挑选旧条款实现。

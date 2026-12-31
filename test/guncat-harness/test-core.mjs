@@ -34,6 +34,13 @@ import {
   ContextUsageAnchor,
   ConversationContextState
 } from './gen/ContextCheckpoint.ts';
+import {
+  CompactionSummaryContract,
+  CompactionSummaryResult,
+  CompactionMetricsLogic,
+  ContextCompactionMetrics,
+  ToolPruneStats
+} from './gen/ContextCompression.ts';
 import { SlashCommandCatalog, SlashCommandParser } from './gen/SlashCommand.ts';
 import { Conversation } from './gen/Conversation.ts';
 import { Attachment } from './gen/Attachment.ts';
@@ -44,6 +51,7 @@ import { PersonalInstructionPrompt } from './gen/PersonalInstructionPrompt.ts';
 import { LoopMetrics } from './gen/LoopMetrics.ts';
 import { ToolScheduler } from './gen/ToolScheduler.ts';
 import { SessionLogAggregator } from './gen/SessionLogAggregator.ts';
+import { SessionLogSearch, extractSnippet } from './gen/SessionLogSearch.ts';
 import { PromptBudget } from './gen/PromptBudget.ts';
 import { FaultInjector } from './gen/FaultInjector.ts';
 import { LLMProtocol } from './gen/LLMProtocol.ts';
@@ -835,6 +843,57 @@ console.log('[CompactionRetention]');
 console.log('[ContextCheckpoint]');
 
 {
+  const makeSummaryRaw = (tail = '全部下一步', repeat = 1) => {
+    const pad = '完整约束与证据。'.repeat(repeat);
+    return [
+      CompactionSummaryContract.BEGIN_MARKER,
+      '## 1. 当前目标与硬约束', '目标：' + pad,
+      '## 2. 进度', '已完成：' + pad,
+      '## 3. 关键决策与理由', '决策：' + pad,
+      '## 4. 发现与证据', '证据：' + pad,
+      '## 5. 关键引用', '文件：entry/src/main/ets/common/ContextCompression.ts',
+      '## 6. 下一步', tail,
+      CompactionSummaryContract.END_MARKER
+    ].join('\n');
+  };
+  const makeSummaryResult = (tail = '全部下一步', repeat = 1) => {
+    const raw = makeSummaryRaw(tail, repeat);
+    return CompactionSummaryContract.validateOutput(raw, 'stop', 0);
+  };
+  const validSummaryResult = makeSummaryResult();
+  check('摘要契约: 完整六节、标记与正文通过校验',
+    validSummaryResult.ok && validSummaryResult.sections.length === 6 &&
+    validSummaryResult.summary.indexOf('## 6. 下一步') !== -1 &&
+    validSummaryResult.rawText === validSummaryResult.rawText.trim());
+
+  const veryLongSummary = makeSummaryResult('末条待办哨兵：验证全部产物并更新交付。', 2500);
+  check('摘要契约: 超过 2400 与 20000 字符的合法摘要逐字保留，不按应用固定字数裁切',
+    veryLongSummary.ok && veryLongSummary.rawChars > 50000 &&
+    veryLongSummary.summary.endsWith('末条待办哨兵：验证全部产物并更新交付。') &&
+    veryLongSummary.rawText.indexOf(CompactionSummaryContract.END_MARKER) > 50000);
+
+  const maxTokensSummary = CompactionSummaryContract.validateOutput(
+    makeSummaryRaw(), 'max_tokens', 0);
+  check('摘要契约: finishReason=max_tokens 即使字节看似完整也拒绝',
+    !maxTokensSummary.ok && maxTokensSummary.errorCode === 'model_output_limit');
+  const summaryRejects = [
+    ['缺结束标记', makeSummaryRaw().replace(CompactionSummaryContract.END_MARKER, ''), 'missing_end_marker'],
+    ['标记外前言', '前言\n' + makeSummaryRaw(), 'outer_text'],
+    ['标记外结语', makeSummaryRaw() + '\n结语', 'outer_text'],
+    ['重复起止标记', makeSummaryRaw() + '\n' + CompactionSummaryContract.BEGIN_MARKER +
+      '\n' + CompactionSummaryContract.END_MARKER, 'duplicate_marker'],
+    ['缺最后一节', makeSummaryRaw().replace('## 6. 下一步', '## 6. 其它'), 'invalid_heading_order'],
+    ['空段落', makeSummaryRaw().replace('全部下一步', ''), 'empty_section'],
+    ['代码围栏', makeSummaryRaw().replace('全部下一步', '```text\n全部下一步\n```'), 'unexpected_code_fence']
+  ];
+  for (const [label, raw, code] of summaryRejects) {
+    const rejected = CompactionSummaryContract.validateOutput(raw, 'stop', 0);
+    check('摘要契约: ' + label + '时整份拒绝', !rejected.ok && rejected.errorCode === code);
+  }
+  const toolSummary = CompactionSummaryContract.validateOutput(makeSummaryRaw(), 'stop', 1);
+  check('摘要契约: 正文完整但同时请求工具调用仍拒绝',
+    !toolSummary.ok && toolSummary.errorCode === 'unexpected_tool_call');
+
   const makeMessages = () => {
     const first = Message.ofUser('m1', '请读取文件并保留中文输出', 'display-v1', [
       Attachment.of('note.txt', '附件解析文本', 'file', 'thumb-v1', 'data-v1', 'file-1')
@@ -855,6 +914,8 @@ console.log('[ContextCheckpoint]');
 
   const messages = makeMessages();
   const baseFingerprint = ContextCheckpointLogic.fingerprintPrefix(messages, 0);
+  check('指纹 v2: 使用 128 位稳定摘要且包含前缀内容',
+    baseFingerprint.length === 32 && /^[0-9a-f]+$/.test(baseFingerprint));
   const ignoredRuntimeFields = makeMessages();
   ignoredRuntimeFields[0].reasoning = '完全不同的思考';
   ignoredRuntimeFields[0].attachments[0].thumbnail = 'thumb-v2';
@@ -905,21 +966,25 @@ console.log('[ContextCheckpoint]');
     ContextCheckpointLogic.fingerprintPrefix(suffixChanged, suffixChanged.length - 1));
 
   const retained = new RetainedUserRequirement();
-  retained.messageId = 'm1';
+  retained.messageId = 'm3';
   retained.content = '必须保留原始要求';
   retained.originalChars = retained.content.length;
   retained.truncated = true;
   const checkpoint = ContextCheckpointLogic.createCheckpoint(
-    'cp-1', ContextCheckpointLogic.TRIGGER_MANUAL, '  状态摘要  ', [retained],
-    messages, 'm2', 120, 32, 'deepseek-chat', 'deepseek');
+    'cp-1', ContextCheckpointLogic.TRIGGER_MANUAL, validSummaryResult.summary, [retained],
+    messages, 'm3', 120, 32, 'deepseek-chat', 'deepseek',
+    validSummaryResult, new ContextCompactionMetrics(),
+    ContextCheckpointLogic.fingerprintPrefix(messages, 2));
   check('检查点: 创建时生成版本、覆盖数量与前缀指纹',
     checkpoint !== null && checkpoint.version === ContextCheckpointLogic.VERSION &&
     checkpoint.id === 'cp-1' && checkpoint.trigger === ContextCheckpointLogic.TRIGGER_MANUAL &&
-    checkpoint.coveredThroughMessageId === 'm2' && checkpoint.coveredMessageCount === 2 &&
-    checkpoint.prefixFingerprint === ContextCheckpointLogic.fingerprintPrefix(messages, 1));
-  check('检查点: 摘要去首尾空白并保留元信息',
-    checkpoint.summary === '状态摘要' && checkpoint.retained.length === 1 &&
-    checkpoint.retained[0].messageId === 'm1' && checkpoint.beforeChars === 120 &&
+    checkpoint.coveredThroughMessageId === 'm3' && checkpoint.coveredMessageCount === 3 &&
+    checkpoint.prefixFingerprint === ContextCheckpointLogic.fingerprintPrefix(messages, 2));
+  check('检查点: v2 摘要去首尾空白并保留原始输出与分节统计',
+    checkpoint.summary === validSummaryResult.summary && checkpoint.summaryRaw === validSummaryResult.rawText &&
+    checkpoint.summaryFormat === CompactionSummaryContract.FORMAT &&
+    checkpoint.summarySections.length === 6 && checkpoint.retained.length === 1 &&
+    checkpoint.retained[0].messageId === 'm3' && checkpoint.beforeChars === 120 &&
     checkpoint.afterChars === 32 && checkpoint.model === 'deepseek-chat' &&
     checkpoint.provider === 'deepseek' && checkpoint.createdAt > 0);
 
@@ -929,11 +994,14 @@ console.log('[ContextCheckpoint]');
     checkpointRound.version === checkpoint.version && checkpointRound.id === checkpoint.id &&
     checkpointRound.trigger === checkpoint.trigger &&
     checkpointRound.summary === checkpoint.summary &&
+    checkpointRound.summaryRaw === checkpoint.summaryRaw &&
+    checkpointRound.summaryFormat === checkpoint.summaryFormat &&
+    checkpointRound.summarySections.length === 6 &&
     checkpointRound.coveredThroughMessageId === checkpoint.coveredThroughMessageId &&
     checkpointRound.coveredMessageCount === checkpoint.coveredMessageCount &&
     checkpointRound.prefixFingerprint === checkpoint.prefixFingerprint &&
     checkpointRound.retained.length === 1 &&
-    checkpointRound.retained[0].messageId === 'm1' &&
+    checkpointRound.retained[0].messageId === 'm3' &&
     checkpointRound.retained[0].content === retained.content &&
     checkpointRound.createdAt === checkpoint.createdAt &&
     checkpointRound.beforeChars === checkpoint.beforeChars &&
@@ -971,17 +1039,18 @@ console.log('[ContextCheckpoint]');
 
   const projection = ContextCheckpointLogic.project(messages, stateRound);
   check('检查点投影: 命中后只从被覆盖消息之后继续',
-    projection.checkpointUsed && projection.suffixStartIndex === 2 &&
+    projection.checkpointUsed && projection.suffixStartIndex === 3 &&
     projection.checkpoint !== null && projection.checkpoint.id === 'cp-1');
   const extendedMessages = makeMessages();
   extendedMessages.push(Message.ofAssistant('m4', '后续新增回复'));
   extendedMessages[3].timestamp = 1003;
   const extendedProjection = ContextCheckpointLogic.project(extendedMessages, stateRound);
   check('检查点投影: 检查点后追加的新消息进入 suffix',
-    extendedProjection.checkpointUsed && extendedProjection.suffixStartIndex === 2);
+    extendedProjection.checkpointUsed && extendedProjection.suffixStartIndex === 3);
   const endCheckpoint = ContextCheckpointLogic.createCheckpoint(
-    'cp-end', ContextCheckpointLogic.TRIGGER_AUTO, '覆盖全部消息', [],
-    extendedMessages, 'm4', 200, 40, 'deepseek-chat', 'deepseek');
+    'cp-end', ContextCheckpointLogic.TRIGGER_AUTO, validSummaryResult.summary, [],
+    extendedMessages, 'm4', 200, 40, 'deepseek-chat', 'deepseek',
+    validSummaryResult, new ContextCompactionMetrics());
   const endState = new ConversationContextState();
   endState.checkpoint = endCheckpoint;
   const endProjection = ContextCheckpointLogic.project(extendedMessages, endState);
@@ -1003,7 +1072,7 @@ console.log('[ContextCheckpoint]');
     ContextCheckpointLogic.project(sanitizedForSave, stateRound);
   check('检查点投影: 落盘裁剪思考/参数/内联媒体后仍可复用',
     afterSanitizeProjection.checkpointUsed &&
-    afterSanitizeProjection.suffixStartIndex === 2);
+    afterSanitizeProjection.suffixStartIndex === 3);
 
   const changedPrefix = makeMessages();
   changedPrefix[0].content += ' 被改写';
@@ -1020,7 +1089,14 @@ console.log('[ContextCheckpoint]');
     ['目标 ID 缺失', (item) => { item.coveredThroughMessageId = 'missing'; }],
     ['目标 ID 为空', (item) => { item.coveredThroughMessageId = ''; }],
     ['覆盖数量不一致', (item) => { item.coveredMessageCount += 1; }],
-    ['前缀指纹为空', (item) => { item.prefixFingerprint = ''; }]
+    ['前缀指纹为空', (item) => { item.prefixFingerprint = ''; }],
+    ['覆盖数量为 0', (item) => { item.coveredMessageCount = 0; }],
+    ['覆盖数量为负', (item) => { item.coveredMessageCount = -1; }],
+    ['覆盖数量非整数', (item) => { item.coveredMessageCount = 1.5; }],
+    ['v2 原始摘要被删', (item) => { item.summaryRaw = ''; }],
+    ['v2 摘要正文与原始输出不一致', (item) => { item.summary += ' 被改写'; }],
+    ['保留要求指向覆盖前缀之外', (item) => { item.retained[0].messageId = 'm4'; }],
+    ['保留要求重复来源', (item) => { item.retained.push(item.retained[0]); }]
   ];
   for (const [label, mutate] of invalidCases) {
     const broken = ContextCheckpoint.fromJson(
@@ -1054,6 +1130,16 @@ console.log('[ContextCheckpoint]');
   check('检查点失效: 运行时非字符串摘要调用 trim 前即被拒绝',
     !directlyCorruptProjection.checkpointUsed &&
     directlyCorruptProjection.suffixStartIndex === 0);
+  const legacyCheckpoint = ContextCheckpointLogic.createCheckpoint(
+    'legacy-cp', ContextCheckpointLogic.TRIGGER_MANUAL, '旧版状态摘要', [],
+    messages, 'm2', 120, 32, 'deepseek-chat', 'deepseek');
+  const legacyState = new ConversationContextState();
+  legacyState.checkpoint = legacyCheckpoint;
+  const legacyProjection = ContextCheckpointLogic.project(messages, legacyState);
+  check('检查点兼容: v1 旧 8 位前缀指纹仍可安全投影',
+    legacyCheckpoint !== null && legacyCheckpoint.version === ContextCheckpointLogic.LEGACY_VERSION &&
+    legacyCheckpoint.prefixFingerprint.length === 8 &&
+    legacyProjection.checkpointUsed && legacyProjection.suffixStartIndex === 2);
   check('检查点创建: 空摘要、空目标或不存在的目标不生成检查点',
     ContextCheckpointLogic.createCheckpoint('bad-1', 'auto', ' ', [], messages, 'm2',
       1, 1, '', '') === null &&
@@ -1075,14 +1161,14 @@ console.log('[ContextCheckpoint]');
   check('会话持久化: context 与消息一并往返',
     conversationRound.id === 'conv-ctx' && conversationRound.messages.length === 4 &&
     conversationRound.contextState.checkpoint !== null &&
-    conversationRound.contextState.checkpoint.summary === '状态摘要' &&
+    conversationRound.contextState.checkpoint.summary === validSummaryResult.summary &&
     conversationRound.contextState.usage !== null &&
     conversationRound.contextState.usage.promptChars === 4567);
   const conversationProjection =
     ContextCheckpointLogic.project(conversationRound.messages, conversationRound.contextState);
   check('会话持久化: 重启恢复后检查点仍可投影',
     conversationProjection.checkpointUsed &&
-    conversationProjection.suffixStartIndex === 2);
+    conversationProjection.suffixStartIndex === 3);
 
   const legacyConversation = Conversation.fromJson({
     'id': 'legacy-1',
@@ -1113,15 +1199,29 @@ console.log('[ContextCheckpoint]');
     sourceRoot + '/entry/src/main/ets/viewmodel/ChatViewModel.ets', 'utf8');
   const loopSource = readFileSync(
     sourceRoot + '/entry/src/main/ets/service/AgentLoopService.ts', 'utf8');
-  check('思考协议状态: UI 历史重建与压缩安装都会清空前缀绑定的协议状态',
-    /loopMsg\.discardBoundReasoningState\(\);/.test(chatVmSource) &&
-    /private dropThinkingSignatures[\s\S]{0,240}LoopMessage\.discardBoundReasoningStates\(messages\);/
-      .test(chatVmSource));
-  check('思考协议状态: 摘要溢出丢弃早期消息后清空剩余签名与 reasoning item',
-    /history\.splice\(1, 1\);[\s\S]{0,260}LoopMessage\.discardBoundReasoningStates\(history\);/
-      .test(loopSource));
-  check('保留要求: 只从带稳定消息 ID 的真实用户消息中提取原话',
-    /oldMsg\.sourceMessageId !== ''/.test(chatVmSource));
+  // v8 kernel: legacy ViewModel compaction/summarization paths were removed; assertions pin the
+  // replacement responsibilities so old six-section contract/prune logic cannot silently return.
+  const kernelSource = readFileSync(
+    sourceRoot + '/entry/src/main/ets/context/ContextKernel.ts', 'utf8');
+  const stateOpsSource = readFileSync(
+    sourceRoot + '/entry/src/main/ets/context/ContextStateOps.ts', 'utf8');
+  check('旧压缩路径: ChatViewModel 仅走内核投影/压缩，不含旧剪枝与旧摘要状态改写',
+    /kernelCompactIfNeeded\(/.test(chatVmSource) &&
+    /host\.projectLoopMessages\(\)/.test(chatVmSource) &&
+    !/compactWorkHistoryIfNeeded\(/.test(chatVmSource) &&
+    !/pruneOldToolResults\(/.test(chatVmSource) &&
+    !/dropThinkingSignatures/.test(chatVmSource));
+  check('旧摘要路径: AgentLoopService 不再包含旧 summarizeHistory 与六节契约校验',
+    !/summarizeHistory/.test(loopSource) && !/CompactionSummaryContract/.test(loopSource));
+  check('保留要求: 只接受显式钉住的 user_message/ask_user_question 并仅渲染 active 钉住项',
+    stateOpsSource.indexOf("sourceKind !== 'user_message' && sourceKind !== 'ask_user_question'") >= 0 &&
+    stateOpsSource.indexOf("p.kind === 'compaction_summary'") < 0 &&
+    stateOpsSource.indexOf('renderPinnedConstraints') >= 0);
+  check('检查点投影: 内核压缩走自由文本基本校验并自动渲染显式钉住约束',
+    /SummaryGate\.validateBasic/.test(kernelSource) &&
+    /ContextStateOps\.renderPinnedConstraints/.test(kernelSource));
+  check('检查点投影: 活跃循环不再调用旧 formatSummaryMessage 投影',
+    (chatVmSource.match(/ContextCheckpointLogic\.formatSummaryMessage\(/g) || []).length === 0);
 }
 
 // ===== ContextUsageBudget =====
@@ -1351,6 +1451,82 @@ console.log('[SessionLogAggregator]');
   check('read_file 延迟分位', agg[0].p50Ms === 5 && agg[0].p90Ms === 10 && agg[0].p99Ms === 10);
   check('write_file 延迟分位', agg[1].p50Ms === 20);
   check('percentile 空列表', SessionLogAggregator.percentile([], 0.9) === 0);
+}
+
+// ===== SessionLogSearch =====
+console.log('[SessionLogSearch]');
+
+{
+  const crlfHits = SessionLogSearch.search(
+    'alpha\r\nSecond NEEDLE\r\nomega\r\n', 'needle', 10, 50);
+  check('CRLF: 行号正确、大小写不敏感、不残留 CR',
+    crlfHits.hits.length === 1 && crlfHits.hits[0].line === 2 &&
+    crlfHits.hits[0].snippet === 'Second NEEDLE');
+
+  const middleLine = 'p'.repeat(1200) + 'NeedleMiddle' + 'q'.repeat(1200);
+  const middleHits = SessionLogSearch.search(middleLine, 'needlemiddle', 10, 120);
+  check('超长行: query 在中部时返回命中附近片段而非前缀',
+    middleHits.hits.length === 1 && middleHits.hits[0].line === 1 &&
+    middleHits.hits[0].snippet.includes('NeedleMiddle') &&
+    middleHits.hits[0].snippet.length <= 120 &&
+    middleHits.hits[0].snippet.startsWith('…') &&
+    middleHits.hits[0].snippet.endsWith('…'));
+
+  const directSnippet = extractSnippet(
+    'x'.repeat(200) + 'Needle' + 'y'.repeat(200), 'needle', 80);
+  check('extractSnippet: 独立纯函数也以 query 为中心',
+    directSnippet.includes('Needle') && directSnippet.length <= 80 &&
+    directSnippet.startsWith('…') && directSnippet.endsWith('…'));
+
+  const emojiLine = '😀'.repeat(30) + 'TARGET' + '😀'.repeat(30);
+  const emojiStart = SessionLogSearch.search(emojiLine, 'target', 10, 15).hits[0].snippet;
+  const emojiEnd = SessionLogSearch.search(emojiLine, 'target', 10, 17).hits[0].snippet;
+  const loneSurrogate =
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+  check('emoji: 左右切片都不拆开 UTF-16 代理对',
+    emojiStart.includes('TARGET') && emojiStart.length <= 15 &&
+    emojiEnd.includes('TARGET') && emojiEnd.length <= 17 &&
+    !loneSurrogate.test(emojiStart) && !loneSurrogate.test(emojiEnd));
+
+  const hugePrefix = 'x'.repeat(2 * 1024 * 1024 + 123);
+  const hugeTail = hugePrefix + '\r\n{"type":"context_compaction","summaryRaw":"' +
+    'a'.repeat(1200) + '超长摘要关键片段' + 'b'.repeat(1200) + '"}\r\n';
+  const tailHits = SessionLogSearch.search(hugeTail, '超长摘要关键片段', 5, 80);
+  check('尾部行: 超过 2MiB 后的超长 summaryRaw 中部可定位',
+    tailHits.hits.length === 1 && tailHits.hits[0].line === 2 &&
+    tailHits.hits[0].snippet.includes('超长摘要关键片段') &&
+    tailHits.hits[0].snippet.length <= 80 &&
+    tailHits.hits[0].snippet.startsWith('…') &&
+    tailHits.hits[0].snippet.endsWith('…'));
+
+  const none = SessionLogSearch.search('one\r\ntwo', 'absent', 10, 80);
+  const emptyQuery = SessionLogSearch.search('one\r\ntwo', '', 10, 80);
+  check('无命中: 返回空页且 hasMore=false',
+    none.hits.length === 0 && none.hasMore === false && none.nextOffset === 0);
+  check('空 query: 不把每一行都当作命中',
+    emptyQuery.hits.length === 0 && emptyQuery.hasMore === false);
+
+  const pagedText = ['hit-1', 'skip', 'hit-2', 'skip', 'hit-3', 'skip', 'hit-4'].join('\r\n');
+  const page1 = SessionLogSearch.search(pagedText, 'HIT', 2, 100, 0);
+  const page2 = SessionLogSearch.search(pagedText, 'HIT', 2, 100, page1.nextOffset);
+  const page3 = SessionLogSearch.search(pagedText, 'HIT', 2, 100, page2.nextOffset);
+  check('offset/分页: 第一页取最靠近尾部的 2 条并按行号升序',
+    page1.hits.length === 2 && page1.hits[0].line === 5 && page1.hits[1].line === 7 &&
+    page1.hasMore === true && page1.nextOffset === 2);
+  check('offset/分页: 第二页继续取更早匹配并到达末尾',
+    page2.hits.length === 2 && page2.hits[0].line === 1 && page2.hits[1].line === 3 &&
+    page2.hasMore === false && page2.nextOffset === 4);
+  check('offset/分页: 超过总命中数返回空页',
+    page3.hits.length === 0 && page3.hasMore === false);
+  // Append-safe cursor: new log lines appended after page 1 must not shift page 2's boundary.
+  const cursor1 = SessionLogSearch.search(pagedText, 'HIT', 2, 100, 0, 0);
+  const appended = pagedText + '\r\nhit-new-at-tail';
+  const cursor2 = SessionLogSearch.search(appended, 'HIT', 2, 100, 0, cursor1.nextBeforeLine);
+  check('before_line/分页: 追加新日志后继续翻页不重复、不漏命中',
+    cursor1.hits.length === 2 && cursor1.hits[0].line === 5 && cursor1.hits[1].line === 7 &&
+    cursor1.hasMore === true && cursor1.nextBeforeLine === 5 &&
+    cursor2.hits.length === 2 && cursor2.hits[0].line === 1 && cursor2.hits[1].line === 3 &&
+    cursor2.hasMore === false && cursor2.nextBeforeLine === 0);
 }
 
 // ===== PromptBudget =====
@@ -2260,6 +2436,16 @@ console.log('[SteerQueue]');
     drained[1].kind === SteerAction.COMPACT &&
     drained[2].kind === SteerAction.TEXT && drained[2].text === '再加一列日期' &&
     drained[2].sourceMessageId === 'msg-b');
+  const separated = new SteerQueue();
+  check('压缩、文本、再压缩三段顺序全部保留',
+    separated.pushCompact() === true &&
+    separated.push('第二段要求', 'msg-c') === true &&
+    separated.pushCompact() === true && separated.size() === 3);
+  const separatedDrain = separated.drainActions();
+  check('非相邻压缩命令不被全队列去重吞掉',
+    separatedDrain[0].kind === SteerAction.COMPACT &&
+    separatedDrain[1].kind === SteerAction.TEXT &&
+    separatedDrain[2].kind === SteerAction.COMPACT);
   check('取走后队列清空', q.hasPending() === false && q.size() === 0);
   check('重复取走为空(不会重复注入)', q.drainActions().length === 0);
 
@@ -3575,15 +3761,31 @@ console.log('[SlashCommand]');
 {
   const commands = SlashCommandCatalog.all();
   const compact = commands[0];
-  check('斜杠命令: 当前只注册 /compact',
-    commands.length === 1 && compact.name === '/compact');
+  const storage = commands[1];
+  const purge = commands[2];
+  const purgeConfirm = commands[3];
+  check('斜杠命令: 注册 /compact、/storage、/purge-archive、/purge-archive-confirm',
+    commands.length === 4 && compact.name === '/compact' && storage.name === '/storage' &&
+    purge.name === '/purge-archive' && purgeConfirm.name === '/purge-archive-confirm');
   check('斜杠命令: 弹窗展示中文标题与说明，不露出英文命令',
     compact.title === '压缩上下文' &&
     compact.description.indexOf('状态摘要') !== -1 &&
-    compact.description.indexOf('compact') < 0);
+    compact.description.indexOf('compact') < 0 &&
+    storage.title === '上下文存储状态' &&
+    storage.description.indexOf('storage') < 0);
+  check('斜杠命令: /storage 识别与候选检索',
+    SlashCommandCatalog.isStorageCommand('/storage') &&
+    !SlashCommandCatalog.isStorageCommand('/compact') &&
+    SlashCommandCatalog.rank('/s', 10)[0].name === '/storage' &&
+    SlashCommandCatalog.rank('存储', 10)[0].name === '/storage');
+  check('斜杠命令: 归档清理两步确认识别',
+    SlashCommandCatalog.isPurgeArchiveCommand('/purge-archive') &&
+    SlashCommandCatalog.isPurgeArchiveConfirmCommand('/purge-archive-confirm') &&
+    !SlashCommandCatalog.isPurgeArchiveConfirmCommand('/purge-archive') &&
+    purgeConfirm.description.indexOf('不可恢复') >= 0);
 
   check('斜杠命令候选: 空查询返回目录项',
-    SlashCommandCatalog.rank('', 10).length === 1);
+    SlashCommandCatalog.rank('', 10).length === 4);
   check('斜杠命令候选: 支持英文前缀及带斜杠前缀',
     SlashCommandCatalog.rank('/c', 10)[0].name === '/compact' &&
     SlashCommandCatalog.rank('COM', 10)[0].name === '/compact' &&
@@ -3596,8 +3798,10 @@ console.log('[SlashCommand]');
     SlashCommandCatalog.rank('', 0).length === 0);
 
   const full = SlashCommandParser.detectAtEnd('/compact');
+  const fullStorage = SlashCommandParser.detectAtEnd('/storage');
+  const fullPurge = SlashCommandParser.detectAtEnd('/purge-archive-confirm');
   check('斜杠输入: 完整命令不再触发候选面板',
-    full === null);
+    full === null && fullStorage === null && fullPurge === null);
   const justSlash = SlashCommandParser.detectAtEnd('/');
   check('斜杠输入: 刚敲下 / 就能触发空查询',
     justSlash !== null && justSlash.query === '' && justSlash.caret === 1);
@@ -3646,15 +3850,27 @@ console.log('[SlashCommand]');
   const vmSource = readFileSync(
     new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') +
     '/entry/src/main/ets/viewmodel/ChatViewModel.ets', 'utf8');
-  check('安全边界按 FIFO 消费压缩命令且复用活动循环信号',
+  check('安全边界按 FIFO 消费压缩命令且复用活动循环信号(内核压缩路径)',
     vmSource.indexOf('drainActions()') >= 0 &&
     vmSource.indexOf('action.kind === SteerAction.COMPACT') >= 0 &&
-    vmSource.indexOf('let boundarySignal: AbortSignal = this.abortSignal') >= 0 &&
-    vmSource.indexOf('compactWorkHistoryIfNeeded(') >= 0 &&
-    vmSource.indexOf('true, conv.mode, conv, true, boundarySignal') >= 0 &&
-    vmSource.indexOf('await this.consumePendingSteerActions(messages, conv, metrics)') >= 0);
+    vmSource.indexOf('boundarySignal.aborted || !this.ownsRun(operation)') >= 0 &&
+    vmSource.indexOf('compactWorkHistoryIfNeeded(') < 0 &&
+    vmSource.indexOf("boundarySignal, 'boundary')") >= 0 &&
+    vmSource.indexOf('await this.consumePendingSteerActions(messages, conv, metrics, runSignal, operation)') >= 0);
   check('普通插话路由未受影响',
     vmSource.indexOf('this.workSteerQueue.push(queued, msg.id)') >= 0);
+  check('review fixes: per-run kernel ownership, per-tool persistence, regenerate fork, UI-state input, host cleanup',
+    vmSource.indexOf('this.kernelHost') < 0 &&
+    vmSource.indexOf('private kernelHost') < 0 &&
+    vmSource.indexOf('operation.host = host;') >= 0 &&
+    vmSource.indexOf('this.recordToolResultNow(operation, callUid, cur)') >= 0 &&
+    vmSource.indexOf('this.recordToolResultNow(operation, serialUid, headCall)') >= 0 &&
+    vmSource.indexOf('host.forkAfterLegacyRef(') >= 0 &&
+    vmSource.indexOf("recordUserMessage(stateSentence, 'ui_state')") >= 0 &&
+    vmSource.indexOf('disposeKernelHost') >= 0 &&
+    vmSource.indexOf('host.purgeArchivedEvidence(0)') >= 0 &&
+    vmSource.indexOf('signal.aborted && this.abortSignal === signal') < 0 &&
+    vmSource.indexOf("consumePendingSteerActions(messages, conv, metrics, runSignal, operation)") >= 0);
 }
 
 // ===== 孤儿清理（OrphanSweep）：磁盘上有、会话列表里没有 =====

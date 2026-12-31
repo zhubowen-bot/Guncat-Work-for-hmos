@@ -253,6 +253,7 @@ export class StorageManager {
             // 半截 .tmp 没有保留价值, 清掉避免每次启动都重试
             console.error('loadConversations: preferred tmp is partial/corrupt');
             StorageManager.unlinkQuietly(tmpPath);
+            tmpExists = false;
           }
         }
       }

@@ -18,13 +18,28 @@ export class SlashCommandExecutionResult {
 
 export class SlashCommandCatalog {
   static readonly COMPACT_NAME: string = '/compact';
+  static readonly STORAGE_NAME: string = '/storage';
+  static readonly PURGE_NAME: string = '/purge-archive';
+  static readonly PURGE_CONFIRM_NAME: string = '/purge-archive-confirm';
 
   static all(): SlashCommandDefinition[] {
     let compact: SlashCommandDefinition = new SlashCommandDefinition();
     compact.name = SlashCommandCatalog.COMPACT_NAME;
     compact.title = '压缩上下文';
     compact.description = '把当前会话整理成状态摘要，为后续任务腾出模型上下文。';
-    return [compact];
+    let storage: SlashCommandDefinition = new SlashCommandDefinition();
+    storage.name = SlashCommandCatalog.STORAGE_NAME;
+    storage.title = '上下文存储状态';
+    storage.description = '查看上下文内核的存储占用、归档证据、检查点与压缩审计摘要。';
+    let purge: SlashCommandDefinition = new SlashCommandDefinition();
+    purge.name = SlashCommandCatalog.PURGE_NAME;
+    purge.title = '清理上下文归档';
+    purge.description = '查看本会话压缩后归档的原始证据数量；需再发送确认命令才会真正清理。';
+    let purgeConfirm: SlashCommandDefinition = new SlashCommandDefinition();
+    purgeConfirm.name = SlashCommandCatalog.PURGE_CONFIRM_NAME;
+    purgeConfirm.title = '确认清理上下文归档';
+    purgeConfirm.description = '确认清空本会话归档原始证据并释放存储估算；不可恢复，不影响当前上下文与钉住约束。';
+    return [compact, storage, purge, purgeConfirm];
   }
 
   static rank(query: string, limit: number): SlashCommandDefinition[] {
@@ -75,6 +90,21 @@ export class SlashCommandCatalog {
   static isCompactCommand(text: string): boolean {
     let command: SlashCommandDefinition | null = SlashCommandCatalog.resolveInvocation(text);
     return command !== null && command.name === SlashCommandCatalog.COMPACT_NAME;
+  }
+
+  static isStorageCommand(text: string): boolean {
+    let command: SlashCommandDefinition | null = SlashCommandCatalog.resolveInvocation(text);
+    return command !== null && command.name === SlashCommandCatalog.STORAGE_NAME;
+  }
+
+  static isPurgeArchiveCommand(text: string): boolean {
+    let command: SlashCommandDefinition | null = SlashCommandCatalog.resolveInvocation(text);
+    return command !== null && command.name === SlashCommandCatalog.PURGE_NAME;
+  }
+
+  static isPurgeArchiveConfirmCommand(text: string): boolean {
+    let command: SlashCommandDefinition | null = SlashCommandCatalog.resolveInvocation(text);
+    return command !== null && command.name === SlashCommandCatalog.PURGE_CONFIRM_NAME;
   }
 
   private static appendLimited(out: SlashCommandDefinition[],
