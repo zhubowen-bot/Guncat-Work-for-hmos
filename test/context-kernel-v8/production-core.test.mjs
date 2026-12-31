@@ -188,3 +188,65 @@ test('production pure kernel: fork after user excludes future items, T1 archived
   const rT2b = ContextProjection.buildRequestFrame(state, hash);
   assert.ok(rT2b.bytes.startsWith(rT2.bytes));
 });
+
+import { ContextKernel, CompleteResponse, SummaryResponse, ToolCallRequest } from './gen-prod/ContextKernel.ts';
+
+test('production kernel: prepare/arm/complete turn, tool batch execution+seal, two-phase compaction, explicit cache invalidation', () => {
+  const state = ContextStateOps.newState(deepseekProfile(), hash);
+  const kernel = new ContextKernel(state, hash);
+  const inp = ContextDeliveryOps.acceptInput(state, 'c-turn1', 'payload1');
+  const texts = {}; texts[inp.inputId] = 'Please inspect then edit';
+  const prep = kernel.prepareTurn(texts);
+  assert.equal(prep.ok, true);
+  assert.equal(prep.status, 'TURN_PLAN');
+  const arm = kernel.armAttempt(prep.attemptId, 1000);
+  assert.equal(arm.ok, true);
+  const tc = new ToolCallRequest(); tc.name = 'read_file'; tc.argsJson = '{"path":"a.ts"}';
+  const resp = new CompleteResponse(); resp.text = 'reading file'; resp.complete = true; resp.finishReason = 'stop'; resp.toolCalls = [tc]; resp.responseHash = 'rh1';
+  const done = kernel.completeTurn(prep.attemptId, resp);
+  assert.equal(done.ok, true);
+  assert.equal(done.status, 'TOOL_CALLS_PENDING');
+  const batch = state.toolBatches[0];
+  assert.equal(batch.state, 'open');
+  assert.equal(kernel.beginToolExecution(batch.batchId, batch.calls[0].callUid).ok, true);
+  const tr = kernel.recordToolResult(batch.batchId, batch.calls[0].callUid, 'file body');
+  assert.equal(tr.status, 'TOOL_BATCH_SEALED');
+  assert.equal(batch.state, 'sealed');
+  assert.equal(state.itemDeliveries.find(d => d.itemId === state.items.find(i => i.inputId === inp.inputId).itemId).state, 'pending');
+
+  // next turn without tools completes run, marks sampled
+  const prep2 = kernel.prepareTurn({});
+  assert.equal(prep2.ok, true);
+  assert.equal(kernel.armAttempt(prep2.attemptId, 1200).ok, true);
+  const resp2 = new CompleteResponse(); resp2.text = 'done'; resp2.complete = true; resp2.finishReason = 'stop'; resp2.responseHash = 'rh2';
+  const done2 = kernel.completeTurn(prep2.attemptId, resp2);
+  assert.equal(done2.status, 'RUN_COMPLETED');
+  assert.equal(state.activeRunId, '');
+  const userItem = state.items.find(i => i.inputId === inp.inputId);
+  assert.equal(state.itemDeliveries.find(d => d.itemId === userItem.itemId).state, 'sampled');
+
+  // compaction: invalid free-text response (incomplete) must not install
+  const cr = kernel.requestCompaction();
+  assert.equal(cr.ok, true);
+  assert.equal(kernel.armAttempt(cr.attemptId, 500).ok, true);
+  const bad = new SummaryResponse(); bad.summaryText = 'x'; bad.complete = false; bad.finishReason = 'stop'; bad.responseHash = 'sbad';
+  const badRes = kernel.recordCompactionResult(cr.attemptId, bad);
+  assert.equal(badRes.ok, false);
+  assert.equal(badRes.code, 'incomplete_response');
+  assert.equal(state.checkpoints.length, 0);
+
+  const cr2 = kernel.requestCompaction();
+  assert.equal(cr2.ok, true);
+  assert.equal(kernel.armAttempt(cr2.attemptId, 500).ok, true);
+  const good = new SummaryResponse(); good.summaryText = 'Free text: fixed cache, next run tests.'; good.complete = true; good.finishReason = 'stop'; good.estimatedOutputTokens = 20; good.responseHash = 'sgood';
+  const goodRes = kernel.recordCompactionResult(cr2.attemptId, good);
+  assert.equal(goodRes.ok, true);
+  assert.equal(goodRes.status, 'INSTALLED');
+  // Next request after compaction auto-records explicit invalidation and does not break.
+  const frameAfter = ContextProjection.buildRequestFrame(state, hash);
+  assert.equal(state.invalidations.length, 1);
+  assert.equal(state.invalidations[0].reason, 'compaction');
+  ContextStateOps.appendUserMessage(state, 'continue after compact');
+  const frameAfter2 = ContextProjection.buildRequestFrame(state, hash);
+  assert.ok(frameAfter2.bytes.startsWith(frameAfter.bytes));
+});

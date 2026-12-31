@@ -311,16 +311,24 @@ export class ContextProjection {
     if (state.lastRequestBytes !== '' && state.lastRequestBytes !== bytes) {
       const appendOnly: boolean = bytes.indexOf(state.lastRequestBytes) === 0;
       if (!appendOnly) {
-        if (explicitInvalidation === '') {
+        let reason: string = explicitInvalidation;
+        let cpId: string = checkpointId;
+        if (reason === '' && state.pendingInvalidationReason !== '') {
+          reason = state.pendingInvalidationReason;
+          cpId = state.pendingInvalidationCheckpointId;
+        }
+        if (reason === '') {
           throw new Error('CACHE_PREFIX_BROKEN');
         }
         const inv: CacheInvalidation = new CacheInvalidation();
-        inv.reason = explicitInvalidation;
+        inv.reason = reason;
         inv.oldHash = state.lastRequestHash;
         inv.newHash = frameHash;
-        inv.checkpointId = checkpointId;
+        inv.checkpointId = cpId;
         inv.profileHash = profileHash;
         state.invalidations.push(inv);
+        state.pendingInvalidationReason = '';
+        state.pendingInvalidationCheckpointId = '';
       }
     }
     state.lastRequestBytes = bytes;

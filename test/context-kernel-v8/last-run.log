@@ -1,8 +1,8 @@
 === test/context-kernel-v8/cache-prefix.test.mjs ===
-✔ cache: append-only turns, tool batches, host snapshots keep byte-identical prefix; restart identical (6.1134ms)
-✔ cache: compaction is the only explicit prefix rewrite; after it append-only resumes (1.6836ms)
-✔ cache: any in-place rewrite of old history without compaction is detected (0.4902ms)
-✔ cache: profile change requires explicit invalidation and requests are deterministic (0.3015ms)
+✔ cache: append-only turns, tool batches, host snapshots keep byte-identical prefix; restart identical (4.9572ms)
+✔ cache: compaction is the only explicit prefix rewrite; after it append-only resumes (1.6067ms)
+✔ cache: any in-place rewrite of old history without compaction is detected (0.3684ms)
+✔ cache: profile change requires explicit invalidation and requests are deterministic (0.4207ms)
 ℹ tests 4
 ℹ suites 0
 ℹ pass 4
@@ -10,11 +10,11 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 14.4944
+ℹ duration_ms 14.9339
 === test/context-kernel-v8/files-api.test.mjs ===
-✔ Files API: uploads once before first request, reuses persisted file_id across turns/tool loop/restart; no base64 (4.4832ms)
-✔ Files API fallback: upload failure fixes base64_fallback mode forever and bytes stay identical (2.0863ms)
-✔ Files API: public URL binds to url mode, no upload/base64; tool images reuse Files API and stay after outputs (0.9944ms)
+✔ Files API: uploads once before first request, reuses persisted file_id across turns/tool loop/restart; no base64 (5.1786ms)
+✔ Files API fallback: upload failure fixes base64_fallback mode forever and bytes stay identical (1.3429ms)
+✔ Files API: public URL binds to url mode, no upload/base64; tool images reuse Files API and stay after outputs (0.6927ms)
 ℹ tests 3
 ℹ suites 0
 ℹ pass 3
@@ -22,12 +22,12 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 19.5934
+ℹ duration_ms 14.2038
 === test/context-kernel-v8/summary-budget-fault.test.mjs ===
-✔ free-text summary: only basic checks; unstructured prose accepted (not boxing the model) (1.5255ms)
-✔ fixed 1M budget: 1M hard budget, 850k threshold, small-window models unsupported (0.2757ms)
-✔ commit-unknown recovery: committed txn recovered from ledger; before-commit txn absent; restart request bytes identical (3.0933ms)
-✔ compaction summary is free-form and installation stays explicit prefix invalidation (1.5556ms)
+✔ free-text summary: only basic checks; unstructured prose accepted (not boxing the model) (1.3458ms)
+✔ fixed 1M budget: 1M hard budget, 850k threshold, small-window models unsupported (0.2196ms)
+✔ commit-unknown recovery: committed txn recovered from ledger; before-commit txn absent; restart request bytes identical (2.8908ms)
+✔ compaction summary is free-form and installation stays explicit prefix invalidation (1.4972ms)
 ℹ tests 4
 ℹ suites 0
 ℹ pass 4
@@ -35,18 +35,19 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 14.5167
+ℹ duration_ms 12.4192
 === test/context-kernel-v8/production-core.test.mjs ===
-✔ production pure kernel: cache prefix stable across turns/tools/host snapshots, restart bytes equal (3.2533ms)
-✔ production pure kernel: Files API binding before first request is immutable and no base64 is stored in items (1.3024ms)
-✔ production pure kernel: compaction requires explicit invalidation; tamper detected; free summary and 1M budget basic (1.4734ms)
-✔ production pure kernel: inputs/item_delivery pending -> sampled/excluded; attachments follow parent; raw path excludes old branches (1.4978ms)
-✔ production pure kernel: fork after user excludes future items, T1 archived read-only, T2 starts with prefix/H_T2; new T2 write works (0.9165ms)
-ℹ tests 5
+✔ production pure kernel: cache prefix stable across turns/tools/host snapshots, restart bytes equal (4.0264ms)
+✔ production pure kernel: Files API binding before first request is immutable and no base64 is stored in items (1.6555ms)
+✔ production pure kernel: compaction requires explicit invalidation; tamper detected; free summary and 1M budget basic (1.1952ms)
+✔ production pure kernel: inputs/item_delivery pending -> sampled/excluded; attachments follow parent; raw path excludes old branches (1.3222ms)
+✔ production pure kernel: fork after user excludes future items, T1 archived read-only, T2 starts with prefix/H_T2; new T2 write works (2.1215ms)
+✔ production kernel: prepare/arm/complete turn, tool batch execution+seal, two-phase compaction, explicit cache invalidation (2.5386ms)
+ℹ tests 6
 ℹ suites 0
-ℹ pass 5
+ℹ pass 6
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 15.3663
+ℹ duration_ms 20.0357

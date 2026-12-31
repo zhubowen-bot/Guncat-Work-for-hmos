@@ -155,6 +155,52 @@ export class ContextInput {
   historySequence: number = 0;
 }
 
+export class OutboundAttempt {
+  attemptId: string = '';
+  kind: string = 'turn'; // turn|compaction
+  state: string = 'prepared';
+  threadId: string = '';
+  baseGeneration: number = 0;
+  baseHeadSequence: number = 0;
+  baseCheckpointId: string = '';
+  coveredItemIds: string[] = [];
+  coveredInputIds: string[] = [];
+  requestDigest: string = '';
+  requestBytesHash: string = '';
+  estimatedTokens: number = 0;
+  responseHash: string = '';
+  errorCode: string = '';
+  summaryText: string = '';
+  createdAt: number = 0;
+}
+
+export class ToolCallState {
+  callUid: string = '';
+  batchId: string = '';
+  ordinal: number = 0;
+  toolName: string = '';
+  state: string = 'pending'; // pending|executing|completed|aborted|unknown
+  resultText: string = '';
+  itemId: string = '';
+}
+
+export class ToolBatchState {
+  batchId: string = '';
+  threadId: string = '';
+  state: string = 'open'; // open|sealed
+  calls: ToolCallState[] = [];
+  outputItemIds: string[] = [];
+}
+
+export class ContextUsageRecord {
+  attemptId: string = '';
+  provider: string = '';
+  model: string = '';
+  promptTokens: number = 0;
+  completionTokens: number = 0;
+  costMicros: number = 0;
+}
+
 export class CacheInvalidation {
   reason: string = '';
   oldHash: string = '';
@@ -174,6 +220,16 @@ export class ContextState {
   hostSnapshots: HostContextSnapshot[] = [];
   itemDeliveries: ItemDeliveryRecord[] = [];
   inputs: ContextInput[] = [];
+  attempts: OutboundAttempt[] = [];
+  toolBatches: ToolBatchState[] = [];
+  usageRecords: ContextUsageRecord[] = [];
+  nextAttemptNum: number = 1;
+  nextBatchNum: number = 1;
+  activeRunId: string = '';
+  runGeneration: number = 0;
+  compactionsInRun: number = 0;
+  pendingInvalidationReason: string = '';
+  pendingInvalidationCheckpointId: string = '';
   nextInputOrder: number = 1;
   nextInputNum: number = 1;
   events: ContextEvent[] = [];

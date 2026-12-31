@@ -5,9 +5,9 @@ Run command (sandbox blocks `node --test` worker spawn with EPERM; direct in-pro
 ```bash
 for f in test/context-kernel-v8/*.test.mjs; do "C:/Program Files/nodejs/node.exe" "$f"; done
 ```
-Result: **16/16 tests passed** (4 cache validation model + 3 Files API validation model + 4 summary/budget/fault validation model + **5 tests directly against production pure kernel modules** in `entry/src/main/ets/context/`); log in `last-run.log`.
+Result: **17/17 tests passed** (4 cache validation model + 3 Files API validation model + 4 summary/budget/fault validation model + **6 tests directly against production pure kernel modules** in `entry/src/main/ets/context/`); log in `last-run.log`.
 
-Production pure modules landed (ArkTS-compatible TypeScript, no HarmonyOS imports): `ContextTypes.ts`, `ContextJson.ts`, `ContextProjection.ts` (lineage raw path + effective delivery), `ContextSummary.ts`, `ContextStateOps.ts`, `ContextDeliveryOps.ts` (input queue/item_delivery pending/sampled/excluded), `ContextDigest.ts` (deterministic state digest), `ContextFork.ts` (ForkThread-only: T1 archived, T2 derived checkpoint with M_T2/H_T2, shared immutable prefix, no future-branch leakage); exercised via `port-production.mjs` → `gen-prod/` (no production file modified by porting).
+Production pure modules landed (ArkTS-compatible TypeScript, no HarmonyOS imports): `ContextTypes.ts`, `ContextJson.ts`, `ContextProjection.ts` (lineage raw path + effective delivery), `ContextSummary.ts`, `ContextStateOps.ts`, `ContextDeliveryOps.ts` (input queue/item_delivery pending/sampled/excluded), `ContextDigest.ts` (deterministic state digest), `ContextFork.ts` (ForkThread-only: T1 archived, T2 derived checkpoint with M_T2/H_T2, shared immutable prefix, no future-branch leakage); `ContextKernel.ts` (production pure state machine: prepareTurn→armAttempt→completeTurn, tool batch begin/record/seal, requestCompaction→arm→recordCompactionResult with free-text basic gate/failure no-install, usage records, pending compaction cache invalidation automatically audited on next request); exercised via `port-production.mjs` → `gen-prod/` (no production file modified by porting).
 
 ## What was proven in the validation model (not yet in production/RDB/real provider)
 
