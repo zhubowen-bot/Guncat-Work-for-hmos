@@ -3917,7 +3917,7 @@ console.log('[SlashCommand]');
   check('斜杠命令面板: 与输入框同宽悬浮、无阴影模糊、限高滚动条、文字不拦截点击、每条命令独立图标',
     inputViewSource.indexOf('.bindPopup(this.slashPopupVisible') >= 0 &&
     inputViewSource.indexOf('maxHeight: 168') >= 0 &&
-    inputViewSource.indexOf('.scrollBar(BarState.On)') >= 0 &&
+    inputViewSource.indexOf('.scrollBar(BarState.Off)') >= 0 &&
     inputViewSource.indexOf('copyOption') < 0 &&
     inputViewSource.indexOf('hitTestBehavior(HitTestMode.None)') >= 0 &&
     inputViewSource.indexOf('sys.symbol.rectangle_stack') >= 0 &&

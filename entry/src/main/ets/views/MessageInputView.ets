@@ -353,7 +353,8 @@ export struct MessageInputView {
         .width('100%')
       }
       .constraintSize({ maxHeight: 168 })
-      .scrollBar(BarState.On)
+      // 隐藏滚动条：保留滑动滚动，去掉右侧粗竖条
+      .scrollBar(BarState.Off)
       .scrollBarWidth(4)
       .scrollBarColor($r('app.color.text_tertiary'))
       .width('100%')
