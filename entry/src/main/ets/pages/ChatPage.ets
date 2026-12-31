@@ -2028,6 +2028,9 @@ struct ChatPage {
     if (this.vm.agentLoopMode && SlashCommandCatalog.isCompactCommand(text)) {
       return await this.handleCompactCommand();
     }
+    if (this.vm.agentLoopMode && SlashCommandCatalog.isStorageCommand(text)) {
+      return await this.handleStorageCommand();
+    }
     // 执行中点击发送必须先落到"插话"上, 不能在这里被 isStreaming 直接吞掉:
     // 之前这里无条件 `if (isStreaming) return`, 而输入框在确认"已发送"后就把文本清空了,
     // 于是插话按钮点下去的实际效果是"字消失、任务无感"。
@@ -2055,6 +2058,19 @@ struct ChatPage {
     this.refreshTick++;
     this.scrollToBottomDelayed();
     return true;
+  }
+
+  private async handleStorageCommand(): Promise<boolean> {
+    try {
+      let result: SlashCommandExecutionResult = await this.vm.contextStorageStatus();
+      if (result.message !== '') {
+        this.showToast(result.message);
+      }
+      return result.ok;
+    } catch (e) {
+      this.showToast('上下文存储状态读取失败: ' + (e as Error).message);
+      return false;
+    }
   }
 
   private async handleCompactCommand(): Promise<boolean> {

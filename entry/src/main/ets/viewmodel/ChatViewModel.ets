@@ -23,7 +23,7 @@ import { ContextUsageAnchor } from '../common/ContextCheckpoint';
 import { ContextConversationHost, HostPlan, HostBudget } from '../context/ContextConversationHost';
 import { ContextLoopBridge } from '../service/ContextLoopBridge';
 import { ContextProfileFactory } from '../service/ContextProfileFactory';
-import { ContextProfile } from '../context/ContextTypes';
+import { ContextProfile, ContextState } from '../context/ContextTypes';
 import { ContextCompactionMetrics } from '../common/ContextCompression';
 import { SlashCommandExecutionResult } from '../common/SlashCommand';
 import { ShellCommandPolicy } from '../common/ShellCommandPolicy';
@@ -2863,6 +2863,66 @@ export class ChatViewModel {
         this.notifyUIChange();
       }
     }
+  }
+
+  // Read-only kernel storage/audit status for the /storage slash command.
+  async contextStorageStatus(): Promise<SlashCommandExecutionResult> {
+    let result: SlashCommandExecutionResult = new SlashCommandExecutionResult();
+    const conv: Conversation | null = this.currentConversation;
+    if (conv === null) {
+      result.message = '当前没有可查看的会话';
+      return result;
+    }
+    if (conv.mode !== Constants.MODE_WORK && conv.mode !== Constants.MODE_INTERACTIVE) {
+      result.message = '/storage 仅支持工作模式和交互模式';
+      return result;
+    }
+    if (this.context === null) {
+      result.message = '应用尚未完成初始化，暂时无法查看上下文存储';
+      return result;
+    }
+    let host: ContextConversationHost | undefined = this.contextHosts.get(conv.id);
+    if (host === undefined) {
+      if (this.isStreaming) {
+        result.message = '当前任务尚未初始化内核存储，请稍后再查看';
+        return result;
+      }
+      host = this.ensureKernelHost(conv);
+    }
+    const report = host.storageReport();
+    const st: ContextState = host.getState();
+    const levelText: string = report.level === 'ok' ? '正常' :
+      (report.level === 'soft_warning' ? '软警告' : '硬上限只读');
+    let installed: number = 0;
+    let rejected: number = 0;
+    let lastSaved: number = 0;
+    let lastDropped: number = 0;
+    let lastModel: string = '';
+    for (let i: number = 0; i < st.compactionRecords.length; i++) {
+      const rec = st.compactionRecords[i];
+      if (rec.installed) {
+        installed++;
+        lastSaved = rec.savedTokens;
+        lastDropped = rec.droppedSummaryMessages;
+        lastModel = rec.model;
+      } else {
+        rejected++;
+      }
+    }
+    let activePins: number = 0;
+    for (let i: number = 0; i < st.pins.length; i++) {
+      if (st.pins[i].active) {
+        activePins++;
+      }
+    }
+    const mb = (bytes: number): string => (bytes / 1048576).toFixed(1);
+    result.ok = true;
+    result.message = '上下文存储 ' + mb(report.totalBytes) + '/' + mb(report.hardLimitBytes) + ' MB(' + levelText +
+      ')｜归档 ' + st.archivedItemCount + ' 条/' + mb(report.archivedBytes) + ' MB｜活跃 ' + st.items.length +
+      ' 条｜检查点 ' + st.checkpoints.length + '｜钉住 ' + activePins + ' 条｜压缩 安装 ' + installed +
+      '/拒绝 ' + rejected + (installed > 0 ? '｜最近节省 ' + lastSaved + ' tokens' +
+        (lastDropped > 0 ? '(摘要输入裁剪 ' + lastDropped + ' 条)' : '') + (lastModel !== '' ? '｜' + lastModel : '') : '');
+    return result;
   }
 
   // 发送消息

@@ -1199,22 +1199,29 @@ console.log('[ContextCheckpoint]');
     sourceRoot + '/entry/src/main/ets/viewmodel/ChatViewModel.ets', 'utf8');
   const loopSource = readFileSync(
     sourceRoot + '/entry/src/main/ets/service/AgentLoopService.ts', 'utf8');
-  check('思考协议状态: UI 历史重建与压缩安装都会清空前缀绑定的协议状态',
-    /loopMsg\.discardBoundReasoningState\(\);/.test(chatVmSource) &&
-    /private dropThinkingSignatures[\s\S]{0,240}LoopMessage\.discardBoundReasoningStates\(messages\);/
-      .test(chatVmSource));
-  check('思考协议状态: 摘要溢出丢弃早期消息后清空剩余签名与 reasoning item',
-    /history\.splice\(removeAt, 1\);[\s\S]{0,300}LoopMessage\.discardBoundReasoningStates\(history\);/
-      .test(loopSource));
-  check('保留要求: 只从带稳定消息 ID 的真实用户消息中提取原话',
-    /oldMsg\.role !== 'user'/.test(chatVmSource) &&
-    /oldMsg\.sourceMessageId === ''/.test(chatVmSource));
-  check('检查点投影: 摘要包装文案统一由共享格式器生成',
-    ContextCheckpointLogic.formatSummaryMessage('状态正文', 7) ===
-      '【上下文压缩】以下为此前 7 条会话历史的状态摘要，请基于它继续任务；' +
-      '后续附带的原始用户消息优先于摘要中的改写:\n状态正文');
-  check('检查点投影: 实时安装与重启恢复共用同一摘要包装入口',
-    (chatVmSource.match(/ContextCheckpointLogic\.formatSummaryMessage\(/g) || []).length === 2);
+  // v8 kernel: legacy ViewModel compaction/summarization paths were removed; assertions pin the
+  // replacement responsibilities so old six-section contract/prune logic cannot silently return.
+  const kernelSource = readFileSync(
+    sourceRoot + '/entry/src/main/ets/context/ContextKernel.ts', 'utf8');
+  const stateOpsSource = readFileSync(
+    sourceRoot + '/entry/src/main/ets/context/ContextStateOps.ts', 'utf8');
+  check('旧压缩路径: ChatViewModel 仅走内核投影/压缩，不含旧剪枝与旧摘要状态改写',
+    /kernelCompactIfNeeded\(/.test(chatVmSource) &&
+    /host\.projectLoopMessages\(\)/.test(chatVmSource) &&
+    !/compactWorkHistoryIfNeeded\(/.test(chatVmSource) &&
+    !/pruneOldToolResults\(/.test(chatVmSource) &&
+    !/dropThinkingSignatures/.test(chatVmSource));
+  check('旧摘要路径: AgentLoopService 不再包含旧 summarizeHistory 与六节契约校验',
+    !/summarizeHistory/.test(loopSource) && !/CompactionSummaryContract/.test(loopSource));
+  check('保留要求: 只接受显式钉住的 user_message/ask_user_question 并仅渲染 active 钉住项',
+    stateOpsSource.indexOf("sourceKind !== 'user_message' && sourceKind !== 'ask_user_question'") >= 0 &&
+    stateOpsSource.indexOf("p.kind === 'compaction_summary'") < 0 &&
+    stateOpsSource.indexOf('renderPinnedConstraints') >= 0);
+  check('检查点投影: 内核压缩走自由文本基本校验并自动渲染显式钉住约束',
+    /SummaryGate\.validateBasic/.test(kernelSource) &&
+    /ContextStateOps\.renderPinnedConstraints/.test(kernelSource));
+  check('检查点投影: 活跃循环不再调用旧 formatSummaryMessage 投影',
+    (chatVmSource.match(/ContextCheckpointLogic\.formatSummaryMessage\(/g) || []).length === 0);
 }
 
 // ===== ContextUsageBudget =====
@@ -3745,15 +3752,23 @@ console.log('[SlashCommand]');
 {
   const commands = SlashCommandCatalog.all();
   const compact = commands[0];
-  check('斜杠命令: 当前只注册 /compact',
-    commands.length === 1 && compact.name === '/compact');
+  const storage = commands[1];
+  check('斜杠命令: 注册 /compact 与 /storage',
+    commands.length === 2 && compact.name === '/compact' && storage.name === '/storage');
   check('斜杠命令: 弹窗展示中文标题与说明，不露出英文命令',
     compact.title === '压缩上下文' &&
     compact.description.indexOf('状态摘要') !== -1 &&
-    compact.description.indexOf('compact') < 0);
+    compact.description.indexOf('compact') < 0 &&
+    storage.title === '上下文存储状态' &&
+    storage.description.indexOf('storage') < 0);
+  check('斜杠命令: /storage 识别与候选检索',
+    SlashCommandCatalog.isStorageCommand('/storage') &&
+    !SlashCommandCatalog.isStorageCommand('/compact') &&
+    SlashCommandCatalog.rank('/s', 10)[0].name === '/storage' &&
+    SlashCommandCatalog.rank('存储', 10)[0].name === '/storage');
 
   check('斜杠命令候选: 空查询返回目录项',
-    SlashCommandCatalog.rank('', 10).length === 1);
+    SlashCommandCatalog.rank('', 10).length === 2);
   check('斜杠命令候选: 支持英文前缀及带斜杠前缀',
     SlashCommandCatalog.rank('/c', 10)[0].name === '/compact' &&
     SlashCommandCatalog.rank('COM', 10)[0].name === '/compact' &&
@@ -3766,8 +3781,9 @@ console.log('[SlashCommand]');
     SlashCommandCatalog.rank('', 0).length === 0);
 
   const full = SlashCommandParser.detectAtEnd('/compact');
+  const fullStorage = SlashCommandParser.detectAtEnd('/storage');
   check('斜杠输入: 完整命令不再触发候选面板',
-    full === null);
+    full === null && fullStorage === null);
   const justSlash = SlashCommandParser.detectAtEnd('/');
   check('斜杠输入: 刚敲下 / 就能触发空查询',
     justSlash !== null && justSlash.query === '' && justSlash.caret === 1);
@@ -3816,12 +3832,12 @@ console.log('[SlashCommand]');
   const vmSource = readFileSync(
     new URL('../..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1') +
     '/entry/src/main/ets/viewmodel/ChatViewModel.ets', 'utf8');
-  check('安全边界按 FIFO 消费压缩命令且复用活动循环信号',
+  check('安全边界按 FIFO 消费压缩命令且复用活动循环信号(内核压缩路径)',
     vmSource.indexOf('drainActions()') >= 0 &&
     vmSource.indexOf('action.kind === SteerAction.COMPACT') >= 0 &&
     vmSource.indexOf('boundarySignal.aborted || this.abortSignal !== boundarySignal') >= 0 &&
-    vmSource.indexOf('compactWorkHistoryIfNeeded(') >= 0 &&
-    vmSource.indexOf('true, conv.mode, conv, true, boundarySignal') >= 0 &&
+    vmSource.indexOf('compactWorkHistoryIfNeeded(') < 0 &&
+    vmSource.indexOf("boundarySignal, 'boundary')") >= 0 &&
     vmSource.indexOf('await this.consumePendingSteerActions(messages, conv, metrics, runSignal)') >= 0);
   check('普通插话路由未受影响',
     vmSource.indexOf('this.workSteerQueue.push(queued, msg.id)') >= 0);

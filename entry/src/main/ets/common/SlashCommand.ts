@@ -18,13 +18,18 @@ export class SlashCommandExecutionResult {
 
 export class SlashCommandCatalog {
   static readonly COMPACT_NAME: string = '/compact';
+  static readonly STORAGE_NAME: string = '/storage';
 
   static all(): SlashCommandDefinition[] {
     let compact: SlashCommandDefinition = new SlashCommandDefinition();
     compact.name = SlashCommandCatalog.COMPACT_NAME;
     compact.title = '压缩上下文';
     compact.description = '把当前会话整理成状态摘要，为后续任务腾出模型上下文。';
-    return [compact];
+    let storage: SlashCommandDefinition = new SlashCommandDefinition();
+    storage.name = SlashCommandCatalog.STORAGE_NAME;
+    storage.title = '上下文存储状态';
+    storage.description = '查看上下文内核的存储占用、归档证据、检查点与压缩审计摘要。';
+    return [compact, storage];
   }
 
   static rank(query: string, limit: number): SlashCommandDefinition[] {
@@ -75,6 +80,11 @@ export class SlashCommandCatalog {
   static isCompactCommand(text: string): boolean {
     let command: SlashCommandDefinition | null = SlashCommandCatalog.resolveInvocation(text);
     return command !== null && command.name === SlashCommandCatalog.COMPACT_NAME;
+  }
+
+  static isStorageCommand(text: string): boolean {
+    let command: SlashCommandDefinition | null = SlashCommandCatalog.resolveInvocation(text);
+    return command !== null && command.name === SlashCommandCatalog.STORAGE_NAME;
   }
 
   private static appendLimited(out: SlashCommandDefinition[],
