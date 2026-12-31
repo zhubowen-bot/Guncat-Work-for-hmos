@@ -84,6 +84,9 @@ export class LoopMessage {
   reasoningItems: string = '';
   // 是否由会话历史(Message)重建: 只影响 Anthropic 的签名兜底(官方端点拒绝无签名历史块)
   reasoningFromHistory: boolean = false;
+  // v8 kernel: protected context (pinned constraints / prior summary / host aggregate) must never be
+  // dropped by summary-input overflow trimming; only used inside the summary request copy.
+  contextProtected: boolean = false;
   // 对应完整 UI 历史的稳定消息 ID；运行时快照/工具图片等合成消息为空。
   // 压缩检查点据此记录已覆盖边界，后续重建时只恢复边界之后的真实消息。
   sourceMessageId: string = '';

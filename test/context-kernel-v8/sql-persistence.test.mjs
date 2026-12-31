@@ -593,3 +593,29 @@ test('explicit pin constraints: only user_message/ask_user_question allowed, pre
   assert.equal(reopened.state.pins.find(p => p.pinId === pin1).active, true);
   assert.equal(ContextProjection.composeFrame(reopened.state, hash).bytes, frame2);
 });
+
+test('compaction audit records summary-input overflow drops (droppedSummaryMessages) and persists through SQL/reopen', () => {
+  const driver = new NodeSqliteDriver();
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash, profile());
+  assert.ok(svc.initSession('init-drop', profile()).ok);
+  const u = new LegacyMessageView(); u.id = 'DROP-1'; u.role = 'user'; u.content = 'task history needing summary trim';
+  assert.ok(svc.ingestConversation('ing-drop', [u], null).ok);
+  const cr = svc.requestCompaction('creq-drop'); const ca = JSON.parse(cr.resultJson); assert.ok(cr.ok); assert.equal(ca.ok, true);
+  assert.ok(JSON.parse(svc.armAttempt('carm-drop', ca.attemptId, 0).resultJson).ok);
+  const cres = svc.recordCompactionResult('cres-drop', ca.attemptId, {
+    summaryText: 'trimmed summary handoff', complete: true, finishReason: 'stop', estimatedOutputTokens: 10,
+    maxOutputTokens: 32768, promptTokens: 80, completionTokens: 10, hasToolCalls: false,
+    responseHash: hash.sha256Hex('drop-sum'),
+  }, '', 'auto', 33, 4);
+  assert.ok(cres.ok, cres.resultJson); assert.equal(JSON.parse(cres.resultJson).status, 'INSTALLED');
+  const rec = svc.getState().compactionRecords[0];
+  assert.equal(rec.droppedSummaryMessages, 4);
+  assert.ok(svc.getState().events.some(e => e.eventType === 'compaction_installed' && e.payloadJson.includes('"droppedSummaryMessages":4')));
+  const digest = ContextDigest.stateDigest(svc.getState(), hash);
+  const reopened = new ContextActor(driver, hash, 2);
+  assert.equal(ContextDigest.stateDigest(reopened.state, hash), digest);
+  assert.equal(reopened.state.compactionRecords[0].droppedSummaryMessages, 4);
+  assert.equal(reopened.state.compactionRecords[0].trigger, 'auto');
+  assert.equal(reopened.state.compactionRecords[0].durationMs, 33);
+});

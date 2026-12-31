@@ -226,8 +226,8 @@ export class ContextSessionService {
   }
 
   recordCompactionResult(txnId: string, attemptId: string, resp: SummaryResponse, pinnedText: string = '',
-    trigger: string = 'auto', durationMs: number = 0): CommandOutcome {
-    return this.run(txnId, 'record_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.recordCompactionResult(attemptId, resp, pinnedText, trigger, durationMs));
+    trigger: string = 'auto', durationMs: number = 0, droppedSummaryMessages: number = 0): CommandOutcome {
+    return this.run(txnId, 'record_compaction', (st: ContextState, k: ContextKernel): KernelResult => k.recordCompactionResult(attemptId, resp, pinnedText, trigger, durationMs, droppedSummaryMessages));
   }
 
   appendHostContext(txnId: string, channel: string, text: string): CommandOutcome {

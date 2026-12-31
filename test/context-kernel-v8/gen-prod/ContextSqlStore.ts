@@ -55,7 +55,7 @@ export class ContextSqlStore {
     'CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT, payload_json TEXT)',
     'CREATE TABLE IF NOT EXISTS cache_invalidations(seq INTEGER PRIMARY KEY AUTOINCREMENT, reason TEXT, old_hash TEXT, new_hash TEXT, checkpoint_id TEXT, profile_hash TEXT)',
     'CREATE TABLE IF NOT EXISTS budget_ledger(attempt_id TEXT PRIMARY KEY, kind TEXT, model TEXT, protocol TEXT, frame_chars INTEGER, estimated_tokens INTEGER, raw_estimate_tokens INTEGER, threshold_tokens INTEGER, decision_code TEXT, provider_prompt_tokens INTEGER, provider_completion_tokens INTEGER)',
-    'CREATE TABLE IF NOT EXISTS compaction_records(attempt_id TEXT PRIMARY KEY, checkpoint_id TEXT, trigger_name TEXT, installed INTEGER, rejected_code TEXT, model TEXT, protocol TEXT, before_frame_chars INTEGER, after_frame_chars INTEGER, before_estimated_tokens INTEGER, after_estimated_tokens INTEGER, saved_tokens INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER, summary_chars INTEGER, duration_ms INTEGER)',
+    'CREATE TABLE IF NOT EXISTS compaction_records(attempt_id TEXT PRIMARY KEY, checkpoint_id TEXT, trigger_name TEXT, installed INTEGER, rejected_code TEXT, model TEXT, protocol TEXT, before_frame_chars INTEGER, after_frame_chars INTEGER, before_estimated_tokens INTEGER, after_estimated_tokens INTEGER, saved_tokens INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER, summary_chars INTEGER, duration_ms INTEGER, dropped_summary_messages INTEGER)',
     'CREATE TABLE IF NOT EXISTS pins(pin_id TEXT PRIMARY KEY, source_kind TEXT, source_item_id TEXT, source_message_id TEXT, text TEXT, seq INTEGER, active INTEGER)',
     'CREATE TABLE IF NOT EXISTS archived_items(item_id TEXT PRIMARY KEY, archived_seq INTEGER, owner_thread_id TEXT, history_sequence INTEGER, payload_json TEXT, payload_bytes INTEGER)',
     'CREATE TABLE IF NOT EXISTS txn_ledger(txn_id TEXT PRIMARY KEY, command_type TEXT, actor_epoch INTEGER, post_digest TEXT, result_json TEXT)',
@@ -289,8 +289,8 @@ export class ContextSqlStore {
     const compPersisted: number = parseInt(ContextSqlStore.getMeta(driver, 'persisted_compaction_records_count') || '0', 10);
     for (let i: number = compPersisted; i < state.compactionRecords.length; i++) {
       const c: CompactionRecord = state.compactionRecords[i];
-      driver.execute('INSERT OR REPLACE INTO compaction_records(attempt_id,checkpoint_id,trigger_name,installed,rejected_code,model,protocol,before_frame_chars,after_frame_chars,before_estimated_tokens,after_estimated_tokens,saved_tokens,prompt_tokens,completion_tokens,summary_chars,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        [c.attemptId, c.checkpointId, c.trigger, ContextSqlStore.boolInt(c.installed), c.rejectedCode, c.model, c.protocol, c.beforeFrameChars, c.afterFrameChars, c.beforeEstimatedTokens, c.afterEstimatedTokens, c.savedTokens, c.promptTokens, c.completionTokens, c.summaryChars, c.durationMs]);
+      driver.execute('INSERT OR REPLACE INTO compaction_records(attempt_id,checkpoint_id,trigger_name,installed,rejected_code,model,protocol,before_frame_chars,after_frame_chars,before_estimated_tokens,after_estimated_tokens,saved_tokens,prompt_tokens,completion_tokens,summary_chars,duration_ms,dropped_summary_messages) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [c.attemptId, c.checkpointId, c.trigger, ContextSqlStore.boolInt(c.installed), c.rejectedCode, c.model, c.protocol, c.beforeFrameChars, c.afterFrameChars, c.beforeEstimatedTokens, c.afterEstimatedTokens, c.savedTokens, c.promptTokens, c.completionTokens, c.summaryChars, c.durationMs, c.droppedSummaryMessages]);
     }
     ContextSqlStore.setMeta(driver, 'persisted_compaction_records_count', state.compactionRecords.length.toString());
   }
@@ -577,6 +577,7 @@ export class ContextSqlStore {
       c.completionTokens = ContextSqlStore.num(rows[i], 'completion_tokens');
       c.summaryChars = ContextSqlStore.num(rows[i], 'summary_chars');
       c.durationMs = ContextSqlStore.num(rows[i], 'duration_ms');
+      c.droppedSummaryMessages = ContextSqlStore.num(rows[i], 'dropped_summary_messages');
       state.compactionRecords.push(c);
     }
 

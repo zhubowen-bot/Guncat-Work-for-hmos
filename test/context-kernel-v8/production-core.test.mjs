@@ -343,3 +343,20 @@ test('production SHA-256 provider matches node:crypto across empty/ascii/CJK/emo
   }
   assert.equal(ContextSha256.hexOfUtf8('abc'), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
 });
+
+import { SummaryInputTrim } from './gen-prod/ContextSummary.ts';
+
+test('summary overflow trim policy: system + protected context (pinned/summary/host aggregate) never dropped; oldest unprotected dropped first in chunks', () => {
+  // indices: 0 system, 1 unprotected, 2 unprotected, 3 protected(pinned/summary), 4 unprotected, 5 unprotected, 6 unprotected
+  const protectedFlags = [false, false, false, true, false, false, false];
+  const systemFlags = [true, false, false, false, false, false, false];
+  assert.deepEqual(SummaryInputTrim.selectDropIndices(protectedFlags, systemFlags, 0.2), [1]);
+  assert.deepEqual(SummaryInputTrim.selectDropIndices(protectedFlags, systemFlags, 0.4), [1, 2]);
+  // protected flags on system entries and already-protected entries are excluded
+  const onlyProtected = [false, true, true];
+  assert.deepEqual(SummaryInputTrim.selectDropIndices(onlyProtected, [true, false, false], 0.5), []);
+  const allProtected = [false, true, true, true];
+  assert.deepEqual(SummaryInputTrim.selectDropIndices(allProtected, [true, false, false, false], 0.5), []);
+  // large fraction eventually drops all remaining unprotected messages but never protected/system
+  assert.deepEqual(SummaryInputTrim.selectDropIndices(protectedFlags, systemFlags, 5), [1, 2, 4, 5, 6]);
+});

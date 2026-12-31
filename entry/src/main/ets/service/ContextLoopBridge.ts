@@ -7,6 +7,7 @@ import {
   ContextLoopProjection, LoopProjectionResult, ProjectedMessage, ProjectedAttachment, ProjectedToolCall,
 } from '../context/ContextLoopProjection';
 import { ContextState, HashProvider } from '../context/ContextTypes';
+import { SummaryInputTrim } from '../context/ContextSummary';
 
 export type ContextBinaryResolver = (attachmentItemId: string, contentSha256: string, fileRef: string) => string;
 
@@ -83,10 +84,45 @@ export class ContextLoopBridge {
       } else {
         // host_context / compaction_summary / memory_context / other: kernel text already carries prefix.
         const userMsg: LoopMessage = LoopMessage.user(pm.text);
+        userMsg.sourceMessageId = pm.sourceItemId;
+        if (pm.kind === 'host_context' || pm.kind === 'compaction_summary' || pm.kind === 'memory_context') {
+          userMsg.contextProtected = true;
+        }
         messages.push(userMsg);
       }
     }
     return messages;
+  }
+
+  // Trim oldest unprotected messages from the SUMMARY INPUT COPY on context overflow.
+  // System + protected context (pinned memory / prior summary / host aggregate) are preserved.
+  static trimOldestForSummaryOverflow(messages: LoopMessage[], fraction: number = 0.2): number {
+    const protectedFlags: boolean[] = [];
+    const systemFlags: boolean[] = [];
+    for (let i: number = 0; i < messages.length; i++) {
+      const m: LoopMessage = messages[i];
+      systemFlags.push(m.role === 'system');
+      protectedFlags.push(m.contextProtected === true);
+    }
+    const indices: number[] = SummaryInputTrim.selectDropIndices(protectedFlags, systemFlags, fraction);
+    if (indices.length === 0) {
+      return 0;
+    }
+    const drop: Record<number, boolean> = {};
+    for (let i: number = 0; i < indices.length; i++) {
+      drop[indices[i]] = true;
+    }
+    const kept: LoopMessage[] = [];
+    for (let i: number = 0; i < messages.length; i++) {
+      if (drop[i] !== true) {
+        kept.push(messages[i]);
+      }
+    }
+    messages.length = 0;
+    for (let i: number = 0; i < kept.length; i++) {
+      messages.push(kept[i]);
+    }
+    return indices.length;
   }
 
   static buildLoopMessages(state: ContextState, hash: HashProvider, threadId: string = '',

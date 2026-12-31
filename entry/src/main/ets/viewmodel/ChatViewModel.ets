@@ -27,6 +27,7 @@ import {
   ContextUsageAnchor
 } from '../common/ContextCheckpoint';
 import { ContextConversationHost, HostPlan, HostBudget } from '../context/ContextConversationHost';
+import { ContextLoopBridge } from '../service/ContextLoopBridge';
 import { ContextProfileFactory } from '../service/ContextProfileFactory';
 import { ContextProfile } from '../context/ContextTypes';
 import {
@@ -3329,24 +3330,48 @@ export class ChatViewModel {
     }
     try {
       const input: LoopMessage[] = host.projectLoopMessages();
-      input.push(LoopMessage.user(ChatViewModel.KERNEL_COMPACTION_INSTRUCTION));
-      const callbacks: LoopTurnCallbacks = new LoopTurnCallbacks();
-      let modelAttempts: number = 0;
-      callbacks.onRetry = (_attempt: number, _reason: string): void => {
-        modelAttempts++;
-      };
-      const turn: LoopTurnResult = await AgentLoopService.runTurnWithRetry(
-        this.apiConfig, input, this.loopThinkingEnabled, this.loopEffortForRequest, false,
-        callbacks, signal, false, 1, null);
+      let droppedSummaryMessages: number = 0;
+      let overflowRounds: number = 0;
+      let turn: LoopTurnResult | null = null;
+      while (true) {
+        const send: LoopMessage[] = [];
+        for (let i: number = 0; i < input.length; i++) {
+          send.push(input[i]);
+        }
+        send.push(LoopMessage.user(ChatViewModel.KERNEL_COMPACTION_INSTRUCTION));
+        const callbacks: LoopTurnCallbacks = new LoopTurnCallbacks();
+        try {
+          turn = await AgentLoopService.runTurnWithRetry(
+            this.apiConfig, send, this.loopThinkingEnabled, this.loopEffortForRequest, false,
+            callbacks, signal, false, 1, null);
+          break;
+        } catch (e) {
+          const err: Error = e as Error;
+          const overflow: boolean = err instanceof LoopError && (err as LoopError).isContextOverflow();
+          if (overflow && !signal.aborted && overflowRounds < 8) {
+            const removed: number = ContextLoopBridge.trimOldestForSummaryOverflow(input, 0.2);
+            if (removed > 0) {
+              droppedSummaryMessages += removed;
+              overflowRounds++;
+              continue;
+            }
+          }
+          throw err;
+        }
+      }
+      if (turn === null) {
+        throw new Error('SUMMARY_TURN_MISSING');
+      }
+      const summaryTurn: LoopTurnResult = turn;
       if (signal.aborted && this.abortSignal === signal) {
         host.failAttempt(attemptId, 'cancelled');
         outcome.error = '上下文压缩已取消';
         return outcome;
       }
       const durationMs: number = Date.now() - startedAt;
-      const installed: HostPlan = host.recordCompactionResult(attemptId, turn.content, true, turn.finishReason,
-        turn.usage.output, 32768, turn.usage.totalInput(), turn.usage.output,
-        turn.toolCalls.length > 0, '', '', triggerName, durationMs);
+      const installed: HostPlan = host.recordCompactionResult(attemptId, summaryTurn.content, true, summaryTurn.finishReason,
+        summaryTurn.usage.output, 32768, summaryTurn.usage.totalInput(), summaryTurn.usage.output,
+        summaryTurn.toolCalls.length > 0, '', '', triggerName, durationMs, droppedSummaryMessages);
       if (!installed.ok) {
         outcome.error = installed.code !== '' ? installed.code : 'SUMMARY_REJECTED';
         return outcome;

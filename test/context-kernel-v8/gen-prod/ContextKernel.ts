@@ -682,7 +682,8 @@ export class ContextKernel {
     return res;
   }
 
-  recordCompactionResult(attemptId: string, resp: SummaryResponse, pinnedText: string = '', trigger: string = 'auto', durationMs: number = 0): KernelResult {
+  recordCompactionResult(attemptId: string, resp: SummaryResponse, pinnedText: string = '', trigger: string = 'auto',
+    durationMs: number = 0, droppedSummaryMessages: number = 0): KernelResult {
     const res: KernelResult = new KernelResult();
     const a: OutboundAttempt | null = this.findAttempt(attemptId);
     if (a === null || a.kind !== 'compaction') {
@@ -735,6 +736,7 @@ export class ContextKernel {
       rejected.completionTokens = resp.completionTokens;
       rejected.summaryChars = resp.summaryText.length;
       rejected.durationMs = durationMs;
+      rejected.droppedSummaryMessages = droppedSummaryMessages > 0 ? droppedSummaryMessages : 0;
       this.state.compactionRecords.push(rejected);
       const rev: ContextEvent = new ContextEvent();
       rev.eventType = 'compaction_rejected';
@@ -772,6 +774,7 @@ export class ContextKernel {
     rec.completionTokens = resp.completionTokens;
     rec.summaryChars = resp.summaryText.length;
     rec.durationMs = durationMs;
+    rec.droppedSummaryMessages = droppedSummaryMessages > 0 ? droppedSummaryMessages : 0;
     this.state.compactionRecords.push(rec);
     const cev: ContextEvent = new ContextEvent();
     cev.eventType = 'compaction_installed';
@@ -780,7 +783,9 @@ export class ContextKernel {
       ',"afterTokens":' + afterEval.effectiveEstimateTokens.toString() +
       ',"savedTokens":' + rec.savedTokens.toString() +
       ',"promptTokens":' + resp.promptTokens.toString() + ',"completionTokens":' + resp.completionTokens.toString() +
-      ',"durationMs":' + durationMs.toString() + ',"model":"' + this.state.profile.model + '"}';
+      ',"durationMs":' + durationMs.toString() +
+      ',"droppedSummaryMessages":' + (droppedSummaryMessages > 0 ? droppedSummaryMessages : 0).toString() +
+      ',"model":"' + this.state.profile.model + '"}';
     this.state.events.push(cev);
     res.ok = true;
     res.status = 'INSTALLED';

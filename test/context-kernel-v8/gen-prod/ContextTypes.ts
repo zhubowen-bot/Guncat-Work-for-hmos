@@ -259,6 +259,7 @@ export class CompactionRecord {
   completionTokens: number = 0;
   summaryChars: number = 0;
   durationMs: number = 0;
+  droppedSummaryMessages: number = 0;
 }
 
 export class CacheInvalidation {

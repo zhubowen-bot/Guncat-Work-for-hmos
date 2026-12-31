@@ -127,3 +127,34 @@ export class BudgetLedger {
     return out;
   }
 }
+
+
+// Policy for overflow fallback on summary INPUT ONLY (never mutates kernel history):
+// system messages and explicit protected context (pinned constraints / prior summary / host aggregate)
+// are never dropped; oldest unprotected messages are selected first in a chunk per retry.
+export class SummaryInputTrim {
+  static selectDropIndices(protectedFlags: boolean[], systemFlags: boolean[], fraction: number = 0.2): number[] {
+    const candidates: number[] = [];
+    for (let i: number = 0; i < protectedFlags.length; i++) {
+      const sys: boolean = i < systemFlags.length ? systemFlags[i] : false;
+      if (!sys && protectedFlags[i] !== true) {
+        candidates.push(i);
+      }
+    }
+    if (candidates.length === 0) {
+      return [];
+    }
+    let drop: number = Math.floor(candidates.length * fraction);
+    if (drop < 1) {
+      drop = 1;
+    }
+    if (drop > candidates.length) {
+      drop = candidates.length;
+    }
+    const out: number[] = [];
+    for (let i: number = 0; i < drop; i++) {
+      out.push(candidates[i]);
+    }
+    return out;
+  }
+}

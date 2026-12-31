@@ -602,7 +602,7 @@ export class ContextConversationHost {
   recordCompactionResult(attemptId: string, summaryText: string, complete: boolean, finishReason: string,
     estimatedOutputTokens: number, maxOutputTokens: number, promptTokens: number, completionTokens: number,
     hasToolCalls: boolean, responseHash: string, pinnedText: string, trigger: string = 'auto',
-    durationMs: number = 0): HostPlan {
+    durationMs: number = 0, droppedSummaryMessages: number = 0): HostPlan {
     const resp: SummaryResponse = new SummaryResponse();
     resp.summaryText = summaryText;
     resp.complete = complete;
@@ -613,7 +613,7 @@ export class ContextConversationHost {
     resp.completionTokens = completionTokens;
     resp.hasToolCalls = hasToolCalls;
     resp.responseHash = responseHash !== '' ? responseHash : this.hash.sha256Hex(summaryText);
-    return ContextConversationHost.parsePlan(this.service.recordCompactionResult(this.nextTxn('cres'), attemptId, resp, pinnedText, trigger, durationMs));
+    return ContextConversationHost.parsePlan(this.service.recordCompactionResult(this.nextTxn('cres'), attemptId, resp, pinnedText, trigger, durationMs, droppedSummaryMessages));
   }
 
   // Bind + record one tool-returned image attached to its function_call_output.
