@@ -42,6 +42,11 @@ Production pure modules landed (ArkTS-compatible TypeScript, no HarmonyOS import
 - Protocol switch exposed a real bug: a failed `prepareTurn` (missing attachment binding for new endpoint) had already materialized accepted inputs and bootstrapped `activeRunId/runGeneration`, mutating state/digest despite failure. Fixed with explicit rollback; failed plan leaves digest and pending `profile_change` invalidation untouched.
 - Endpoint switch requires explicit new immutable binding per endpoint (host resolves by URL reuse or binary store upload/fallback). Legacy file_id attachments without stored binary cannot be rebound to a different endpoint and fail loudly (`ATTACHMENT_REBIND_BINARY_MISSING`) rather than silently dropping the image; same-endpoint model switches reuse the existing binding.
 
+## Legacy cleanup (ViewModel)
+
+- Removed from `ChatViewModel.ets` (~6370 -> ~5211 lines): legacy non-driver `executeWorkLoop` body, legacy `buildWorkLoopMessages`, `compactWorkHistoryIfNeeded`, `pruneOldToolResults`, `appendRuntimeSnapshotIfNeeded`, `dropThinkingSignatures`, `workHistoryOverBudget`, `clearWorkUsageAnchor`, `appendCompactionTelemetry`. Active work/interactive loop runs exclusively through `ContextConversationHost` → kernel projection/compaction/persistence; no legacy prune/trim/checkpoint mutation path remains on the active loop.
+- Remaining legacy references are limited to unused helper methods/imports (`ContextCompression`, `CompactionRetention`) and the JSON usage anchor (`Conversation.contextState.usage`, still used for UI display / legacy turn_start telemetry); these should be cleaned when the UI telemetry is migrated.
+
 ## Wiring caveats found during integration (to verify on device / next slices)
 
 - ChatViewModel kernel compaction trigger now uses kernel `host.budgetDecision()` (composed frame estimate + conservative calibration from committed provider usage + fixed 1M/850k). Bridge fallback `estimateWorkRequestChars` is still used for UI characters/savings display and legacy branches; legacy `ContextCheckpointLogic` budgetDecision is no longer on active driver path.
