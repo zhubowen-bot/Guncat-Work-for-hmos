@@ -48,7 +48,13 @@
 
 ## 4. 验证入口（无真机依赖）
 
-独立内核/系统验证在 `test/context-kernel-v8/`：
+一键回归（端口化生产纯逻辑 + 14 个内核/系统测试 + harness setup/core + 真实 ArkTS/HAP 构建）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/context-kernel-check.ps1
+```
+
+独立内核/系统验证在 `test/context-kernel-v8/`（单个验证文件也可直接运行）：
 
 ```bash
 "C:/Program Files/nodejs/node.exe" test/context-kernel-v8/port-production.mjs
@@ -68,7 +74,7 @@ for f in test/context-kernel-v8/cache-prefix.test.mjs \
   test/context-kernel-v8/protocol-golden.test.mjs; do "C:/Program Files/nodejs/node.exe" "$f"; done
 ```
 
-当前 **42/42** 通过（包含 300 步长程仿真、逐语句故障注入、协议端点切换、附件/清理多 seed fuzz、真实协议桥接+构造黄金测试）。仓库 harness `test/guncat-harness/test-core.mjs` 为 **1084/0**；真实构建 `powershell -ExecutionPolicy Bypass -File tools/build-check.ps1` → `BUILD SUCCESSFUL`。最新验证报告见 `test/context-kernel-v8/validation-report.md` 与 `last-run.log`。
+当前一键脚本实测通过（42/42 内核/系统测试 + harness 1084/0 + BUILD SUCCESSFUL）（包含 300 步长程仿真、逐语句故障注入、协议端点切换、附件/清理多 seed fuzz、真实协议桥接+构造黄金测试）。仓库 harness `test/guncat-harness/test-core.mjs` 为 **1084/0**；真实构建 `powershell -ExecutionPolicy Bypass -File tools/build-check.ps1` → `BUILD SUCCESSFUL`。最新验证报告见 `test/context-kernel-v8/validation-report.md` 与 `last-run.log`。
 
 ## 5. 已知 Caveat / 未完成
 

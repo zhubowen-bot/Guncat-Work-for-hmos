@@ -4,6 +4,13 @@ This directory is **validation-only**. It does **not** modify `entry/src/main/et
 
 ## Run
 
+One-command full regression (port + 14 kernel/system suites + guncat harness + ArkTS/HAP build):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/context-kernel-check.ps1
+```
+
+
 ```bash
 # Sandbox blocks node --test worker spawn (EPERM); run test files directly in-process.
 # port-production copies pure ArkTS-compatible TS from entry/src/main/ets/context into gen-prod.
