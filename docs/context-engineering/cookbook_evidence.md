@@ -1,6 +1,6 @@
 # Use memory and compaction to review evidence across agent runs
 
-> For the complete documentation index, see [llms.txt](/llms.txt). Markdown versions of documentation pages are available by appending `.md` to the page URL.
+> For the complete documentation index, see `llms.txt` (external source site path, not a repo file). Markdown versions of documentation pages are available by appending `.md` to the page URL.
 
 A note says a vendor exception received verbal approval. A later message says Finance Ops approval was still pending when the payment went out. Can an agent explain what changed without claiming that a later review never happened?
 

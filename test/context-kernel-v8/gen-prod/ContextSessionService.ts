@@ -8,6 +8,7 @@ import { ContextStateOps } from './ContextStateOps.ts';
 import { ContextFork } from './ContextFork.ts';
 import { ContextDeliveryOps } from './ContextDeliveryOps.ts';
 import { ContextProjection } from './ContextProjection.ts';
+import { ContextLegacyIngest, LegacyMessageView, LegacyBinarySink } from './ContextLegacyIngest.ts';
 
 function encodeKernel(res: KernelResult): string {
   const uids: string[] = [];
@@ -55,6 +56,38 @@ export class ContextSessionService {
     });
     this.profile = profile;
     return o;
+  }
+
+  // Profile/model/protocol switch: explicit prefix invalidation is recorded inside the next kernel transaction.
+  updateProfile(txnId: string, profile: ContextProfile): CommandOutcome {
+    return this.actor.submit(txnId, 'update_profile', (st: ContextState): string => {
+      const oldHash: string = ContextProjection.profileHash(st.profile, this.hash);
+      const newHash: string = ContextProjection.profileHash(profile, this.hash);
+      const changed: boolean = oldHash !== newHash;
+      st.profile = profile;
+      if (changed && st.lastRequestBytes !== '') {
+        st.pendingInvalidationReason = 'profile_change';
+        st.pendingInvalidationCheckpointId = '';
+      }
+      return '{"ok":true,"changed":' + (changed ? 'true' : 'false') + '}';
+    });
+  }
+
+  // Legacy history import runs in a single actor transaction so partial imports never become visible.
+  ingestConversation(txnId: string, messages: LegacyMessageView[], sink: LegacyBinarySink | null): CommandOutcome {
+    return this.actor.submit(txnId, 'ingest_legacy', (st: ContextState): string => {
+      const r = ContextLegacyIngest.ingestConversation(st, messages, this.hash, sink);
+      return '{"ok":true,"ingestedMessages":' + r.ingestedMessages.toString() +
+        ',"skippedMessages":' + r.skippedMessages.toString() +
+        ',"userItems":' + r.userItems.toString() +
+        ',"assistantItems":' + r.assistantItems.toString() +
+        ',"toolCalls":' + r.toolCalls.toString() +
+        ',"toolOutputs":' + r.toolOutputs.toString() +
+        ',"imageAttachments":' + r.imageAttachments.toString() +
+        ',"fileAttachments":' + r.fileAttachments.toString() +
+        ',"bindingsRegistered":' + r.bindingsRegistered.toString() +
+        ',"interruptedToolCalls":' + r.interruptedToolCalls.toString() + '}';
+    });
   }
 
   private kernel(st: ContextState): ContextKernel {

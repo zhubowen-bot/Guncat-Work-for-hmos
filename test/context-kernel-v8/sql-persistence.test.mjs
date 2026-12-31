@@ -323,3 +323,61 @@ test('production SQL store: legacy-ingested reasoning/tool-call ids/interrupted 
   assert.equal(again.skippedMessages, 2);
   assert.equal(ContextDigest.stateDigest(loaded, hash), d1);
 });
+
+test('production session service: profile switch requires explicit profile_change invalidation and resumes append-only; transactional legacy ingest', () => {
+  const driver = new NodeSqliteDriver();
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash, profile());
+  assert.ok(svc.initSession('t-init', profile()).ok);
+
+  const u1 = new LegacyMessageView(); u1.id = 'P1'; u1.role = 'user'; u1.content = 'first ask';
+  const ing1 = svc.ingestConversation('t-ing1', [u1], null);
+  assert.ok(ing1.ok, ing1.message);
+  assert.equal(JSON.parse(ing1.resultJson).ingestedMessages, 1);
+
+  const prep0 = svc.prepareTurn('t-prep0', {});
+  assert.ok(prep0.ok, prep0.resultJson + ' ' + prep0.message);
+  const plan0 = JSON.parse(prep0.resultJson);
+  const r0 = svc.requestFrameJson();
+  assert.ok(svc.armAttempt('t-arm0', plan0.attemptId, 0).ok);
+  assert.ok(svc.completeTurn('t-done0', plan0.attemptId, {
+    text: 'first answer', complete: true, finishReason: 'stop', toolCalls: [],
+    promptTokens: 10, completionTokens: 3, responseHash: hash.sha256Hex('first'),
+  }).ok);
+
+  const p2 = profile(); p2.model = 'deepseek-v5';
+  const up = svc.updateProfile('t-prof', p2);
+  assert.ok(up.ok, up.message);
+  assert.equal(JSON.parse(up.resultJson).changed, true);
+
+  const prep1 = svc.prepareTurn('t-prep1', {});
+  assert.ok(prep1.ok, prep1.resultJson + ' ' + prep1.message);
+  const inv = svc.getState().invalidations;
+  assert.ok(inv.length >= 1);
+  assert.equal(inv[inv.length - 1].reason, 'profile_change');
+  const r1 = svc.requestFrameJson();
+  assert.notEqual(r1, r0);
+  assert.ok(!r1.startsWith(r0));
+  assert.match(r1.split('\n')[0], /"model":"deepseek-v5"/);
+
+  const plan1 = JSON.parse(prep1.resultJson);
+  assert.ok(svc.armAttempt('t-arm1', plan1.attemptId, 0).ok);
+  assert.ok(svc.completeTurn('t-done1', plan1.attemptId, {
+    text: 'second answer', complete: true, finishReason: 'stop', toolCalls: [],
+    promptTokens: 12, completionTokens: 4, responseHash: hash.sha256Hex('second'),
+  }).ok);
+
+  const u2 = new LegacyMessageView(); u2.id = 'P2'; u2.role = 'user'; u2.content = 'second ask';
+  assert.ok(svc.ingestConversation('t-ing2', [u2], null).ok);
+  const prep2 = svc.prepareTurn('t-prep2', {});
+  assert.ok(prep2.ok, prep2.resultJson + ' ' + prep2.message);
+  const r2 = svc.requestFrameJson();
+  assert.ok(r2.startsWith(r1));
+
+  // reopen from SQL keeps the recorded invalidation and identical bytes
+  const reopened = new ContextActor(driver, hash, 2);
+  const svc2 = new ContextSessionService(reopened, hash, p2);
+  const digestSame = ContextDigest.stateDigest(svc.getState(), hash) === ContextDigest.stateDigest(svc2.getState(), hash);
+  assert.equal(digestSame, true);
+  assert.equal(ContextProjection.buildRequestFrame(svc2.getState(), hash).bytes, r2);
+});
