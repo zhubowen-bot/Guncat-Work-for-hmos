@@ -265,7 +265,7 @@ export class ContextKernel {
     const coveredInputs: string[] = [];
     for (let i: number = 0; i < this.state.inputs.length; i++) {
       const inp = this.state.inputs[i];
-      if (inp.state === 'materialized' && inp.materializedThreadId === this.state.activeThreadId &&
+      if (inp.state === 'materialized' &&
         ContextProjection.deliveryState(this.state, this.state.activeThreadId, inp.materializedItemId) === 'pending') {
         coveredInputs.push(inp.inputId);
       }
@@ -337,7 +337,10 @@ export class ContextKernel {
     }
     this.markAttemptDirty(a.attemptId);
     const t: ContextThreadState | null = ContextProjection.findThread(this.state, a.threadId);
-    if (t === null || t.generation !== a.baseGeneration || t.headSequence !== a.baseHeadSequence || t.currentCheckpointId !== a.baseCheckpointId) {
+    if (t === null || this.state.activeThreadId !== a.threadId || t.status !== 'active' ||
+      t.generation !== a.baseGeneration || t.headSequence !== a.baseHeadSequence || t.currentCheckpointId !== a.baseCheckpointId) {
+      a.state = 'rejected';
+      a.errorCode = 'STALE_PLAN';
       res.code = 'STALE_PLAN';
       return res;
     }
@@ -352,13 +355,14 @@ export class ContextKernel {
     const legacyRef: string = response.legacyRef !== undefined && response.legacyRef !== null ? response.legacyRef : '';
     if (legacyRef !== '') {
       assistant.legacyRef = legacyRef;
+      ContextStateOps.recordLegacyIdentity(this.state, legacyRef);
     }
     a.state = 'finished';
     a.responseHash = response.responseHash;
     this.recordUsage(a, response.promptTokens, response.completionTokens);
     if (response.toolCalls.length === 0) {
       this.state.activeRunId = '';
-      ContextDeliveryOps.markSampled(this.state, a.coveredInputIds);
+      ContextDeliveryOps.markSampled(this.state, a.coveredInputIds, a.threadId);
       const ev: ContextEvent = new ContextEvent();
       ev.eventType = 'run_completed';
       ev.payloadJson = '{"attemptId":"' + a.attemptId + '","assistantItemId":"' + assistant.itemId + '"}';
@@ -697,7 +701,8 @@ export class ContextKernel {
     this.markAttemptDirty(a.attemptId);
     this.markBudgetDirty(a.attemptId);
     const t: ContextThreadState | null = ContextProjection.findThread(this.state, a.threadId);
-    if (t === null || t.generation !== a.baseGeneration || t.headSequence !== a.baseHeadSequence || t.currentCheckpointId !== a.baseCheckpointId) {
+    if (t === null || this.state.activeThreadId !== a.threadId || t.status !== 'active' ||
+      t.generation !== a.baseGeneration || t.headSequence !== a.baseHeadSequence || t.currentCheckpointId !== a.baseCheckpointId) {
       a.state = 'rejected';
       a.errorCode = 'STALE_PLAN';
       a.responseHash = resp.responseHash;

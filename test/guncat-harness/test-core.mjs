@@ -1518,6 +1518,15 @@ console.log('[SessionLogSearch]');
     page2.hasMore === false && page2.nextOffset === 4);
   check('offset/分页: 超过总命中数返回空页',
     page3.hits.length === 0 && page3.hasMore === false);
+  // Append-safe cursor: new log lines appended after page 1 must not shift page 2's boundary.
+  const cursor1 = SessionLogSearch.search(pagedText, 'HIT', 2, 100, 0, 0);
+  const appended = pagedText + '\r\nhit-new-at-tail';
+  const cursor2 = SessionLogSearch.search(appended, 'HIT', 2, 100, 0, cursor1.nextBeforeLine);
+  check('before_line/分页: 追加新日志后继续翻页不重复、不漏命中',
+    cursor1.hits.length === 2 && cursor1.hits[0].line === 5 && cursor1.hits[1].line === 7 &&
+    cursor1.hasMore === true && cursor1.nextBeforeLine === 5 &&
+    cursor2.hits.length === 2 && cursor2.hits[0].line === 1 && cursor2.hits[1].line === 3 &&
+    cursor2.hasMore === false && cursor2.nextBeforeLine === 0);
 }
 
 // ===== PromptBudget =====
@@ -3844,12 +3853,24 @@ console.log('[SlashCommand]');
   check('安全边界按 FIFO 消费压缩命令且复用活动循环信号(内核压缩路径)',
     vmSource.indexOf('drainActions()') >= 0 &&
     vmSource.indexOf('action.kind === SteerAction.COMPACT') >= 0 &&
-    vmSource.indexOf('boundarySignal.aborted || this.abortSignal !== boundarySignal') >= 0 &&
+    vmSource.indexOf('boundarySignal.aborted || !this.ownsRun(operation)') >= 0 &&
     vmSource.indexOf('compactWorkHistoryIfNeeded(') < 0 &&
     vmSource.indexOf("boundarySignal, 'boundary')") >= 0 &&
-    vmSource.indexOf('await this.consumePendingSteerActions(messages, conv, metrics, runSignal)') >= 0);
+    vmSource.indexOf('await this.consumePendingSteerActions(messages, conv, metrics, runSignal, operation)') >= 0);
   check('普通插话路由未受影响',
     vmSource.indexOf('this.workSteerQueue.push(queued, msg.id)') >= 0);
+  check('review fixes: per-run kernel ownership, per-tool persistence, regenerate fork, UI-state input, host cleanup',
+    vmSource.indexOf('this.kernelHost') < 0 &&
+    vmSource.indexOf('private kernelHost') < 0 &&
+    vmSource.indexOf('operation.host = host;') >= 0 &&
+    vmSource.indexOf('this.recordToolResultNow(operation, callUid, cur)') >= 0 &&
+    vmSource.indexOf('this.recordToolResultNow(operation, serialUid, headCall)') >= 0 &&
+    vmSource.indexOf('host.forkAfterLegacyRef(') >= 0 &&
+    vmSource.indexOf("recordUserMessage(stateSentence, 'ui_state')") >= 0 &&
+    vmSource.indexOf('disposeKernelHost') >= 0 &&
+    vmSource.indexOf('host.purgeArchivedEvidence(0)') >= 0 &&
+    vmSource.indexOf('signal.aborted && this.abortSignal === signal') < 0 &&
+    vmSource.indexOf("consumePendingSteerActions(messages, conv, metrics, runSignal, operation)") >= 0);
 }
 
 // ===== 孤儿清理（OrphanSweep）：磁盘上有、会话列表里没有 =====

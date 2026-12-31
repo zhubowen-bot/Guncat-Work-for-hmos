@@ -1,7 +1,7 @@
 # 设计 34 — v8 决策对齐架构：缓存前缀稳定为核心、Files API 媒体、自由文本摘要、固定 1M 预算
 
 时间：2026-12-31 UTC（用户醒后裁决生效）
-状态：**现行主线候选**。取代 `design/32`（v7.15）；`design/32` 的 v7.12–v7.15 SummaryContract、§4.5.1 recentImageUserTurns/图片 marker、§4.6 hostLatestBlock 前置、小窗口动态阈值等被本设计覆盖（design/32 及历史文档保留不删，作反例/资料）。仍未写生产内核；**用户已授权建立独立验证工程（不碰生产内核）**，按 design/33/v8 开始执行验证。
+状态：**现行主线（v8 初稿已落地，见 design/35）**。取代 `design/32`（v7.15）；`design/32` 的 v7.12–v7.15 SummaryContract、§4.5.1 recentImageUserTurns/图片 marker、§4.6 hostLatestBlock 前置、小窗口动态阈值等被本设计覆盖（design/32 及历史文档保留不删，作反例/资料）。生产内核初稿位于 `entry/src/main/ets/context/` 并已接入 `ChatViewModel` 活跃驱动循环；独立验证工程在 `test/context-kernel-v8/`；真机/视觉验收留作后续阶段。
 依据：`research/75-user-decisions-filesapi-cache-evidence.md`（用户裁决 + 现有实现取证）、`research/63`（现有调用链）、`research/75`（Files API/运行时快照缓存事实）、`design/21`（RDB 裁决）、`research/29`（RDB 证据）。
 基线沿用：`design/32` v7.11 中未被本文件覆盖的核心——不可变 items、单写者 actor/RDB 事务/epoch/txn_ledger/CommitUnknown/stateDigest、checkpoints 显式 replacement 向量与 `installed_through_sequence`、latest-only 恢复/损坏 raw 回放（不含 install_artifact）、inputs/item_delivery、threads/thread_state/CAS、tool batch/call + 统一 `sealToolBatch` + staging/payload 闭包、Memory Facts（显式 pin/notes/events）、fork 原子组/派生 checkpoint、storage/GC/gc_runs/加密擦除、usage-on-response/ObserveUsage/usage_observations、读分页 §4.7（thread_version 含 delivery，ordinal 分页）。
 
@@ -20,7 +20,7 @@
 | Fork | 仅 ForkThread：新分支、旧分支 archived 只读；无 ActivateThread/同 thread revert；外部副作用不回滚。 |
 | 存储 | 默认 256MB；软限告警、硬限停写只读；保留当前+最近 8 个压缩点；raw/full 证据默认不自动删；数值可配置。 |
 | 窗口 | **固定 1,000,000 token 预算**；不支持小窗口模型（contextWindow<1M 的模型拒绝使用，不做小窗口自适应/grace/摘要窗不足分支）。 |
-| 验证 | 已获准建独立验证工程、连设备/模拟器探测、用真实 usage 校准；仍禁止写生产内核/应用代码。 |
+| 验证 | 独立验证工程与生产初稿均已落地（见 design/35）；本轮无真机依赖；真机/模拟器与视觉验收留作后续阶段。 |
 
 ---
 
@@ -75,7 +75,7 @@ RequestText(attempt) =
 ### 2.1 附件 item 与来源（不存 base64 大字段）
 - `attachment` item 保持不可变、原子组（v7.11 §4.5.1 的父 user_message/tool_output、`effectiveDelivery`、`userTurnGroup/toolOutputGroup/toolBatchGroup`、cut/fork 不切开、`sealToolBatch`+`tool_attachment_staging` 等继续沿用）。
 - 来源二进制（上传文件/工作区图片/tool image bytes）存**附件文件存储**（每会话附件目录/工作区文件/external file；不把 base64 文本写进 items/payloads/DB 大字段）。`attachment` meta 仅存 `{parentKind,parentItemId,ordinal,name,mime,byteLength,sha256,source:'upload'|'workspace'|'tool_image',workspaceRelPath?,sourceFileRef?}`；不存 `dataUrl` 大字符串。
-- 新增持久映射表 `attachment_file_bindings(attachment_item_id, endpoint_key, mode:'file_id'|'url'|'base64_fallback', file_id TEXT NULL, url TEXT NULL, content_hash TEXT, immutable INTEGER=1, created_txn, created_at, PRIMARY KEY(attachment_item_id,endpoint_key))`；`endpoint_key = sha256(canonicalJson({provider,baseUrl,protocol,endpointClass}))`（同 provider/endpoint/协议复用 file_id；file_id 一般与账户/端点绑定，最保守按 endpoint 区分）。绑定写一次不可改；切 endpoint 新绑定=前缀变更并审计失效。
+- 新增持久映射表 `attachment_file_bindings(attachment_item_id, endpoint_key, mode:'file_id'|'url'|'base64_fallback', file_id TEXT NULL, url TEXT NULL, content_hash TEXT, immutable INTEGER=1, created_txn, created_at, PRIMARY KEY(attachment_item_id,endpoint_key))`；当前实现 `endpoint_key = sha256(canonicalJson({provider,baseUrl,protocol,endpointClass,accountScope}))`，`accountScope` 是 API key 的不可逆短哈希（`ContextProfileFactory.build` 生成，原始 key 不落库），因此同 provider/baseUrl/protocol 但不同账号不会复用 file_id（`ContextProfile.accountScope` / `ContextProjection.endpointKey/profileHash`）。绑定写一次不可改；切 endpoint/账号新绑定=前缀变更并审计失效。
 
 ### 2.2 首请求前绑定（每 endpoint 一次，之后绝不改变）
 - 在 Prepare/Arm 生成请求前，由 host 附件服务对请求将包含的每个 attachment 解析绑定（异步上传可在 Prepare 前完成，`RegisterAttachmentBinding` 命令写入绑定；新建绑定会改变投影/摘要/request_digest，必须在 Prepare 或 Arm 前完成并计入 profile/request 计算；Arm 时绑定缺失/变化→STALE_PLAN/等待绑定后重 Prepare）。
@@ -122,7 +122,7 @@ RequestText(attempt) =
 ## 5. 其余沿用/裁决落地
 
 - **硬约束/记忆**：`PinConstraint` 显式 pin 普通 user_message 或 ask_user_question 输出；`save_note` 模型自愿（同前，保留基本引用长度校验）；不做自动抽取/execution ledger；`retained_facts` 体系/预算/fork 过滤沿用 v7.11（但删除 summary-cited 驱逐特殊规则——自由文本无结构化引用校验；M_new 驱逐按既有 facts 优先级，pinned 永不驱逐；摘要是自由文本不参与事实引用完整性承诺）。
-- **Fork-only**、**存储 256MB/soft 0.8/hard 1.0/保留当前+最近 8 full/readonly 命令矩阵/GC** 沿用 v7.11；去掉 SummaryContract 相关 checkpoint 字段/payload_refs；保留 raw payload audit（attempt response payload 保留到 session erase 或按存储策略；Cleanup 删除旧 checkpoint refs）。
+- **Fork-only**、**存储配额/GC**：当前实现为默认 256MB、90% 软警告、100% hard_readonly；hard 只读阻断新 turn/input/import/fork，但允许压缩生命周期、恢复、在途工具封口、`complete_turn`、unpin、profile 同步等维护命令（见 `ContextStorage.ts`、`ContextActor.isAllowedAtHardLimit`）。保留**每个线程的 current checkpoint**，再用最近 checkpoint 补足到 8 个。原始 item 归档为 append-only `archived_items`（不自动删）；显式 purge 可清空/保留最新 N 并按会话 GC 未被活跃/剩余归档引用的附件文件。当前配额按单会话计算，全 App 跨会话汇总为后续工作。去掉 SummaryContract 相关 checkpoint 字段/payload_refs。
 - **stateDigest**：基于 v7.11 的 `v7_state_digest_4`（含 tool_attachment_staging / host snapshots? host snapshots 表仍在，items 含 host_context；无需 summary_format/sections；附件 binding 表是否进 digest？binding 决定投影请求字节但不改业务 view？为恢复一致性/请求一致，把 `attachment_file_bindings` 纳入 stateDigest（attachment_item_id,endpoint_key,mode,file_id,url,content_hash）以保恢复后请求一致；版本 `v7_state_digest_6`）。host_context_snapshots 表保留权威+最新用于压缩/fork；items host_context 真实存在。
 - **读分页** §4.7 thread_version 需包含 item_delivery、attachment bindings? Thread version for UI items not bindings; keep item_delivery; read attachments with bindings summary as needed.
 - **schema 变更清单（相对 v7.11 基线）**：

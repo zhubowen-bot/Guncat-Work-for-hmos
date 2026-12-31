@@ -591,6 +591,10 @@ export class HarnessTools {
     if (offset < 0) {
       offset = 0;
     }
+    let beforeLine: number = HarnessTools.intArg(args, 'before_line', 0);
+    if (beforeLine < 0) {
+      beforeLine = 0;
+    }
     let maxResults: number = HarnessTools.intArg(args, 'max_results',
       SessionLogSearch.DEFAULT_MAX_RESULTS);
     if (maxResults < 1) {
@@ -601,11 +605,11 @@ export class HarnessTools {
       return HarnessTools.ok('(本会话还没有事件日志)');
     }
     let result: SessionLogSearchResult = SessionLogSearch.search(all, query, maxResults,
-      SessionLogSearch.DEFAULT_MAX_SNIPPET_CHARS, offset);
+      SessionLogSearch.DEFAULT_MAX_SNIPPET_CHARS, offset, beforeLine);
     if (result.hits.length === 0) {
-      if (offset > 0) {
-        return HarnessTools.ok('会话日志中 offset=' + offset.toString() +
-          ' 之后已没有更早的 "' + query + '" 匹配');
+      if (offset > 0 || beforeLine > 0) {
+        return HarnessTools.ok('会话日志中 before_line=' + beforeLine.toString() +
+          ' / offset=' + offset.toString() + ' 之前已没有更早的 "' + query + '" 匹配');
       }
       return HarnessTools.ok('会话日志中未找到 "' + query + '"');
     }
@@ -614,9 +618,10 @@ export class HarnessTools {
       found.push('L' + result.hits[i].line.toString() + ': ' + result.hits[i].snippet);
     }
     let output: string = '会话日志中找到 ' + found.length.toString() +
-      ' 条(offset=' + offset.toString() + ', 行号升序; JSONL 事件行):\n' + found.join('\n');
+      ' 条(行号升序; JSONL 事件行):\n' + found.join('\n');
     if (result.hasMore) {
-      output += '\n还有更早匹配; 继续查看请传 offset=' + result.nextOffset.toString();
+      // Prefer the append-safe line cursor over the legacy tail-relative offset.
+      output += '\n还有更早匹配; 继续查看请传 before_line=' + result.nextBeforeLine.toString();
     }
     return HarnessTools.ok(output);
   }
@@ -707,11 +712,12 @@ export class HarnessTools {
         'output_dir', HarnessTools.strProp('可选: 产出目录(工作区相对路径, 默认自动分配 subagents/<n>/, 并行隔离用)')),
       ['description', 'prompt']));
     defs.push(HarnessTools.makeTool('session_search',
-      '在当前会话的事件日志(JSONL, 含历史用户消息/思考摘要/工具调用与结果)中检索, 从日志尾部向前查找并按页返回命中事件行与 query 附近片段。用于找回早期轮次的关键信息(上下文压缩后历史细节可能已丢), 或核对"之前到底执行过什么"。按大小写不敏感子串匹配, 默认每页最多 40 行; 还有更早匹配时按返回提示递增 offset 继续翻页。',
-      HarnessTools.props3(
+      '在当前会话的事件日志(JSONL, 含历史用户消息/思考摘要/工具调用与结果)中检索, 从日志尾部向前查找并按页返回命中事件行与 query 附近片段。用于找回早期轮次的关键信息(上下文压缩后历史细节可能已丢), 或核对"之前到底执行过什么"。按大小写不敏感子串匹配, 默认每页最多 40 行; 还有更早匹配时按返回提示传 before_line 继续翻页(追加安全游标, 不会因新日志行重复或漏页; offset 为旧接口保留)。',
+      HarnessTools.props4(
         'query', HarnessTools.strProp('检索关键词(子串匹配)'),
         'max_results', HarnessTools.strProp('可选: 本页返回行数上限, 默认 40'),
-        'offset', HarnessTools.strProp('可选: 跳过最近多少条命中后再查看更早记录, 默认 0')),
+        'before_line', HarnessTools.strProp('可选: 只看行号小于该值的更早记录; 使用上次返回提示的 before_line'),
+        'offset', HarnessTools.strProp('可选旧接口: 跳过最近多少条命中后再查看更早记录; 优先使用 before_line')),
       ['query']));
     defs.push(HarnessTools.makeTool(JsCodeService.TOOL_NAME,
       '在本机的独立 JS 引擎沙箱里执行一段 JavaScript, 用于"写几行代码算一下"的活: 日期/数值/单位换算、正则清洗、JSON 重塑与合并、统计汇总、算法试算与验证, 以及批量生成结构化数据(先用 JS 拼出完整 JSON 写出文件, 再交给 write_docx/write_xlsx/write_pptx 成文)。' +

@@ -20,13 +20,16 @@ export class ContextActor {
   private hash: HashProvider;
   private epoch: number;
   private storageBudgetBytes: number;
+  private externalBytesProvider: (() => number) | null;
   state: ContextState;
 
-  constructor(driver: SqlDriver, hash: HashProvider, epoch: number = 1, storageBudgetBytes: number = 0) {
+  constructor(driver: SqlDriver, hash: HashProvider, epoch: number = 1, storageBudgetBytes: number = 0,
+    externalBytesProvider: (() => number) | null = null) {
     this.driver = driver;
     this.hash = hash;
     this.epoch = epoch;
     this.storageBudgetBytes = storageBudgetBytes > 0 ? storageBudgetBytes : STORAGE_BUDGET_BYTES;
+    this.externalBytesProvider = externalBytesProvider;
     ContextSqlStore.init(driver);
     this.state = ContextSqlStore.loadState(driver);
   }
@@ -48,11 +51,24 @@ export class ContextActor {
     return commandType === 'record_compaction' || commandType === 'request_compaction' ||
       commandType === 'arm_attempt' || commandType === 'fail_attempt' || commandType === 'abort_tool_batch' ||
       commandType === 'record_tool' || commandType === 'begin_tool' || commandType === 'record_tool_image' ||
-      commandType === 'recover_after_restart' || commandType === 'update_profile' || commandType === 'unpin_item';
+      commandType === 'recover_after_restart' || commandType === 'update_profile' || commandType === 'unpin_item' ||
+      commandType === 'complete_turn';
+  }
+
+  private externalBytes(): number {
+    if (this.externalBytesProvider === null) {
+      return 0;
+    }
+    try {
+      const n: number = this.externalBytesProvider();
+      return n > 0 ? n : 0;
+    } catch (e) {
+      return 0;
+    }
   }
 
   storageReport(): StorageReport {
-    return ContextStorageGuard.evaluate(this.state, 0, this.storageBudgetBytes);
+    return ContextStorageGuard.evaluate(this.state, this.externalBytes(), this.storageBudgetBytes);
   }
 
   submit(txnId: string, commandType: string, mutate: (state: ContextState) => string): CommandOutcome {
@@ -69,7 +85,7 @@ export class ContextActor {
     // Mutate the live state in place: the SQL transaction is the rollback authority, and on any
     // failure we reload the committed state from the database. This avoids O(state size) deep copies
     // per command during long runs (raw items are archived out on compaction).
-    const storage: StorageReport = ContextStorageGuard.evaluate(this.state, 0, this.storageBudgetBytes);
+    const storage: StorageReport = ContextStorageGuard.evaluate(this.state, this.externalBytes(), this.storageBudgetBytes);
     if (storage.level === 'hard_readonly' && !ContextActor.isAllowedAtHardLimit(commandType)) {
       out.ok = false;
       out.committed = false;
@@ -83,6 +99,7 @@ export class ContextActor {
     } catch (e) {
       this.reload();
       out.ok = false;
+      out.committed = false;
       out.message = (e as Error).message !== undefined ? (e as Error).message : 'MUTATION_FAILED';
       return out;
     }
@@ -90,6 +107,7 @@ export class ContextActor {
     try {
       ContextSqlStore.commitState(this.driver, working, txnId, commandType, this.epoch, this.hash, postDigest, resultJson);
       working.pendingArchivedItems = [];
+      working.pendingImportedLegacyRefs = [];
       working.dirtyItemIds = [];
       working.dirtyAttemptIds = [];
       working.dirtyBatchIds = [];

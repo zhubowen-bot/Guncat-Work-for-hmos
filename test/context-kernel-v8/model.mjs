@@ -367,13 +367,14 @@ export function beginTxn(state, txnId, command) {
   const snapshotBefore = cloneState(state);
   state.txnCounter++;
   try {
+    const result = command.apply(state);
+    // Simulate a failed commit AFTER partial writes were applied: rollback must restore the
+    // pre-transaction snapshot (including txnCounter and any mutated collections).
     if (command.fault === 'before_commit') {
-      // rollback everything including txnCounter/ledger/events
       for (const k of Object.keys(state)) delete state[k];
       Object.assign(state, snapshotBefore);
       return { committed: false, txnId };
     }
-    const result = command.apply(state);
     state.ledger[txnId] = { committed: true, result };
     if (command.fault === 'commit_lost_response') {
       throw new Error('COMMIT_UNKNOWN');

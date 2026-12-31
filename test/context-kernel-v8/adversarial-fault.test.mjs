@@ -247,3 +247,54 @@ test('adversarial state machine: stale plan/compaction candidates rejected, acce
   });
   assert.ok(lateComplete.ok); assert.equal(P(lateComplete).ok, false);
 });
+
+import { ContextKernel, CompleteResponse, SummaryResponse } from './gen-prod/ContextKernel.ts';
+import { ContextFork } from './gen-prod/ContextFork.ts';
+
+test('fork makes prior armed turn/compaction attempts stale: late completions are rejected and never leak into T2', () => {
+  const driver = new FaultDriver();
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash, profile());
+  assert.ok(svc.initSession('init-fork-stale', profile()).ok);
+  const u = new LegacyMessageView(); u.id = 'FS-U1'; u.role = 'user'; u.content = 'question before fork';
+  assert.ok(svc.ingestConversation('ing-fork-stale', [u], null).ok);
+  const st = actor.state;
+  const userId = st.items.find(it => it.kind === 'user_message' && it.legacyRef === 'legacy:FS-U1').itemId;
+
+  // armed turn attempt on T1, then fork T2 after the question
+  const kernel = new ContextKernel(st, hash);
+  const prep = kernel.prepareTurn({});
+  assert.equal(prep.ok, true, prep.code);
+  assert.equal(kernel.armAttempt(prep.attemptId, 0).ok, true);
+  const fork = ContextFork.forkThread(st, 'T1', userId, 'after_item', hash);
+  assert.equal(fork.threadId, 'T2');
+  const resp = new CompleteResponse();
+  resp.text = 'stale T1 answer'; resp.complete = true; resp.finishReason = 'stop'; resp.responseHash = 'stale-t';
+  const late = kernel.completeTurn(prep.attemptId, resp);
+  assert.equal(late.ok, false);
+  assert.equal(late.code, 'STALE_PLAN');
+  assert.equal(st.attempts.find(a => a.attemptId === prep.attemptId).state, 'rejected');
+  assert.equal(st.items.some(it => it.kind === 'assistant_message' && it.text === 'stale T1 answer'), false);
+  assert.equal(st.activeThreadId, 'T2');
+
+  // armed compaction attempt on T1: fork then late summary must be rejected and not install a checkpoint
+  const st2 = ContextStateOps.newState(profile(), hash);
+  const u2 = ContextStateOps.appendUserMessage(st2, 'question before compact fork');
+  const k2 = new ContextKernel(st2, hash);
+  const creq = k2.requestCompaction();
+  assert.equal(creq.ok, true, creq.code);
+  assert.equal(k2.armAttempt(creq.attemptId, 0).ok, true);
+  const fork2 = ContextFork.forkThread(st2, 'T1', u2.itemId, 'after_item', hash);
+  assert.equal(st2.checkpoints.length, 1, 'only fork checkpoint exists');
+  const sum = new SummaryResponse();
+  sum.summaryText = 'stale T1 summary'; sum.complete = true; sum.finishReason = 'stop';
+  sum.estimatedOutputTokens = 8; sum.maxOutputTokens = 32768; sum.promptTokens = 10; sum.completionTokens = 8;
+  sum.responseHash = 'stale-cp';
+  const cpLate = k2.recordCompactionResult(creq.attemptId, sum, '', 'manual', 1);
+  assert.equal(cpLate.ok, false);
+  assert.equal(cpLate.code, 'STALE_PLAN');
+  assert.equal(st2.checkpoints.length, 1, 'stale summary must not add checkpoint');
+  assert.equal(st2.checkpoints[0].checkpointId, fork2.checkpointId);
+  assert.equal(st2.compactionRecords.filter(r => r.installed).length, 0);
+  assert.equal(st2.items.some(it => it.kind === 'compaction_summary'), false);
+});

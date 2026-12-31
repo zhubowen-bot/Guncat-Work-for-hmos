@@ -7,20 +7,37 @@ import { SqlDriver } from './ContextSqlStore';
 export class ContextRdbDriver extends SqlDriver {
   private store: relationalStore.RdbStore;
   private dbName: string;
+  private context: common.UIAbilityContext;
+  private config: relationalStore.StoreConfig;
 
   constructor(context: common.UIAbilityContext, dbName: string) {
     super();
     this.dbName = dbName;
+    this.context = context;
     const config: relationalStore.StoreConfig = {
       name: dbName,
       securityLevel: relationalStore.SecurityLevel.S1,
       encrypt: true,
     };
+    this.config = config;
     this.store = relationalStore.getRdbStoreSync(context, config);
   }
 
   getDbName(): string {
     return this.dbName;
+  }
+
+  close(): Promise<void> {
+    return this.store.close();
+  }
+
+  static async deleteDatabase(context: common.UIAbilityContext, dbName: string): Promise<void> {
+    const config: relationalStore.StoreConfig = {
+      name: dbName,
+      securityLevel: relationalStore.SecurityLevel.S1,
+      encrypt: true,
+    };
+    await relationalStore.deleteRdbStore(context, config);
   }
 
   private toValueTypes(binds: Object[]): relationalStore.ValueType[] {

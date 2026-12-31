@@ -118,6 +118,15 @@ class RunOwnership {
   serial: number = 0;
   signal: AbortSignal = new AbortSignal();
   convId: string = '';
+  // Kernel binding is per-run: an old run resumed after an await must never read/clear a newer run's
+  // host/attempt/batch identifiers.
+  host: ContextConversationHost | null = null;
+  hostConvId: string = '';
+  turnAttemptId: string = '';
+  toolBatchId: string = '';
+  toolCallUids: string[] = [];
+  toolBegun: Record<string, boolean> = {};
+  toolRecorded: Record<string, boolean> = {};
 }
 
 class SteerBoundaryOutcome {
@@ -210,13 +219,8 @@ export class ChatViewModel {
   lastTurnCostText: string = '—';
   // @deprecated 重复调用防护已迁移到 RepeatDetector, 保留兼容
   private workRepeatKey: string = '';
-  // v8 context kernel hosts per conversation (RDB-backed); kernelHost is bound to the active driver run.
+  // v8 context kernel hosts per conversation (RDB-backed); run-local kernel state lives in RunOwnership.
   private contextHosts: Map<string, ContextConversationHost> = new Map();
-  private kernelHost: ContextConversationHost | null = null;
-  private kernelHostConvId: string = '';
-  private kernelTurnAttemptId: string = '';
-  private kernelToolBatchId: string = '';
-  private kernelToolCallUids: string[] = [];
   private workRepeatCount: number = 0;
   // 重复调用防护状态(连续同工具同参数计数, 每次任务循环开始时重置)
   private workRepeatDetector: RepeatDetector = new RepeatDetector();
@@ -687,7 +691,17 @@ export class ChatViewModel {
     this.currentConversationId = convId;
     LLMProtocol.bindConversationSession(convId);
     this.releaseOldImagePayloads(conv);
-    // 立刻通知 UI (scrollTo bottom + rebuildPreviewItems), 不等 storage 落盘
+    // Initialize the kernel host before rendering so pins/knowledge state restored from RDB are
+    // visible immediately after restart (render paths themselves never open a DB).
+    if (this.context !== null && conv.messages.length > 0 &&
+      (conv.mode === Constants.MODE_WORK || conv.mode === Constants.MODE_INTERACTIVE)) {
+      try {
+        this.ensureKernelHost(conv);
+      } catch (e) {
+        // a broken/unavailable store must not block opening the conversation UI
+      }
+    }
+    // 立刻通知 UI (scroll to bottom + rebuildPreviewItems), 不等 storage 落盘
     this.notifyUIChange();
     if (this.context !== null) {
       await StorageManager.saveString(this.context, Constants.LS_KEY_CURRENT_CONV_ID, convId);
@@ -778,6 +792,23 @@ export class ChatViewModel {
     }
     WorkFileService.deleteWorkspace(this.context, convId);
     SessionLogService.close(this.context, convId, true);
+    this.disposeKernelHost(convId, true);
+  }
+
+  // Remove the conversation's kernel host from the cache and delete its RDB + scoped attachment binaries.
+  // When no host is cached (e.g. deleted after restart), remove the on-disk store directly.
+  private disposeKernelHost(convId: string, deleteStore: boolean): void {
+    const host: ContextConversationHost | undefined = this.contextHosts.get(convId);
+    if (host !== undefined) {
+      this.contextHosts.delete(convId);
+      host.dispose(deleteStore).catch((e: Error): void => {
+        // best-effort cleanup; deletion must not block conversation removal
+      });
+      return;
+    }
+    if (deleteStore && this.context !== null) {
+      ContextConversationHost.disposeConversationStore(this.context, convId);
+    }
   }
 
   // 任务收尾时再确认一次: 运行期间会话被删了(用户点了垃圾桶), 循环随后可能又写入过工作区,
@@ -795,6 +826,7 @@ export class ChatViewModel {
       try {
         if (RetainedWorkspaces.protectedIds(this.context).indexOf(WorkFileService.workspaceDirName(convId)) >= 0) {
           SessionLogService.close(this.context, convId, true);
+          this.disposeKernelHost(convId, true);
           return;
         }
       } catch (e) { return; }
@@ -2520,8 +2552,24 @@ export class ChatViewModel {
   }
 
   // 交互模式: 把消息里携带的界面绑定值翻译成一句模型能读懂的话。
-  // 对齐参考项目把 `]]>openui:context` 改写成 "(User's edits to this route: …)" 的做法:
-  // 状态尾标记本身对模型是噪音, 必须换成自然语言; 界面程序源码保持原样。
+  // 状态尾标记只存在于会话消息; 内核已采样的 assistant 前缀不重写, 而是把当前绑定值描述作为
+  // 一条新的 kernel-visible 输入追加在请求之前, 保证模型看到最新设置。
+  private uiStateSentence(content: string): string {
+    if (content === '') {
+      return '';
+    }
+    const split: GuncatUiSplit = GuncatUiTrailer.split(content);
+    if (!split.hasState) {
+      return '';
+    }
+    const body: string = split.body.trim();
+    let program: UiProgram | null = null;
+    if (GuncatUiParts.hasProgram(body)) {
+      program = GuncatUiLang.parse(body);
+    }
+    return GuncatUiRuntime.describeStateForModel(program, split.stateJson);
+  }
+
   sendUiInteraction(messageId: string, ev: GuncatUiEvent): void {
     let conv: Conversation | null = this.currentConversation;
     if (conv === null) {
@@ -2550,18 +2598,48 @@ export class ChatViewModel {
     }
     // 先把最新绑定值写回消息, 再追加用户消息 —— 模型看到的是"设置 + 诉求"
     this.persistUiState(conv, messageId, ev.stateJson);
+    let stateSentence: string = '';
+    for (let i: number = conv.messages.length - 1; i >= 0; i--) {
+      if (conv.messages[i].id === messageId && conv.messages[i].role === 'assistant') {
+        stateSentence = this.uiStateSentence(conv.messages[i].content);
+        break;
+      }
+    }
     let text: string = ev.message.trim();
     if (text === '') {
       return;
     }
     let userMsg: Message = Message.ofUser(generateMessageId(), text, text, []);
+    if (this.isStreaming) {
+      conv.messages.push(userMsg);
+      this.persistConversations();
+      this.notifyUIChange();
+      // Steer is recorded at the next safe boundary; carry the current UI state with the request.
+      this.workSteerQueue.push(stateSentence !== '' ? stateSentence + '\n' + text : text, userMsg.id);
+      return;
+    }
+    if (stateSentence !== '' && this.context !== null) {
+      try {
+        const host: ContextConversationHost = this.ensureKernelHost(conv);
+        host.ingestConversation(conv);
+        const statePlan: HostPlan = host.recordUserMessage(stateSentence, 'ui_state');
+        if (!statePlan.ok) {
+          promptAction.showToast({
+            message: '界面设置同步失败：' + statePlan.code,
+            duration: 2500
+          });
+        }
+      } catch (e) {
+        const err: Error = e as Error;
+        promptAction.showToast({
+          message: '界面设置同步失败：' + (err.message !== undefined ? err.message : '未知错误'),
+          duration: 2500
+        });
+      }
+    }
     conv.messages.push(userMsg);
     this.persistConversations();
     this.notifyUIChange();
-    if (this.isStreaming) {
-      this.workSteerQueue.push(text, userMsg.id);
-      return;
-    }
     this.executeWorkLoop(conv);
   }
 
@@ -2822,8 +2900,8 @@ export class ChatViewModel {
       // 否则预算判定与压缩遥测会错误退回“历史正文/2”，丢失系统提示、工具面与图片开销。
       this.loadWorkUsageAnchor(conv);
       const host: ContextConversationHost = this.ensureKernelHost(conv);
-      this.kernelHost = host;
-      this.kernelHostConvId = conv.id;
+      operation.host = host;
+      operation.hostConvId = conv.id;
       const bindPlan: HostPlan = await host.ensureEndpointBindings();
       if (!bindPlan.ok) {
         throw new Error('CONTEXT_ATTACHMENT_BINDING_FAILED:' + bindPlan.code);
@@ -2856,10 +2934,8 @@ export class ChatViewModel {
         this.streamTarget = null;
         this.markStreamEnd();
         this.activeRun = null;
-        if (this.kernelHostConvId === conv.id) {
-          this.kernelHost = null;
-          this.kernelHostConvId = '';
-        }
+        operation.host = null;
+        operation.hostConvId = '';
         this.notifyUIChange();
       }
     }
@@ -3175,12 +3251,7 @@ export class ChatViewModel {
     if (host === undefined) {
       host = this.ensureKernelHost(conv);
     }
-    const before = host.getState().archivedItemCount;
-    if (before === 0) {
-      result.ok = true;
-      result.message = '当前没有归档原始证据可清理';
-      return result;
-    }
+    // Always run purge: even with zero archived rows, scoped attachment GC may reclaim orphan binaries.
     const purged = host.purgeArchivedEvidence(0);
     const mb = (bytes: number): string => (bytes / 1048576).toFixed(1);
     result.ok = true;
@@ -3439,9 +3510,9 @@ export class ChatViewModel {
     return host;
   }
 
-  private currentKernelHost(conv: Conversation): ContextConversationHost | null {
-    if (this.kernelHost !== null && this.kernelHostConvId === conv.id) {
-      return this.kernelHost;
+  private currentKernelHost(conv: Conversation, operation: RunOwnership): ContextConversationHost | null {
+    if (operation.host !== null && operation.hostConvId === conv.id) {
+      return operation.host;
     }
     return null;
   }
@@ -3554,7 +3625,7 @@ export class ChatViewModel {
         throw new Error('SUMMARY_TURN_MISSING');
       }
       const summaryTurn: LoopTurnResult = turn;
-      if (signal.aborted && this.abortSignal === signal) {
+      if (signal.aborted) {
         host.failAttempt(attemptId, 'cancelled');
         outcome.error = '上下文压缩已取消';
         return outcome;
@@ -3589,33 +3660,40 @@ export class ChatViewModel {
     }
   }
 
-  // Record completed/aborted tool executions + tool images into the kernel batch state.
-  private async kernelSyncToolBatch(host: ContextConversationHost, turn: LoopTurnResult,
-    imageAtts: ToolImageAttachment[], aborted: boolean): Promise<void> {
-    const batchId: string = this.kernelToolBatchId;
-    const callUids: string[] = this.kernelToolCallUids;
-    if (batchId === '' || callUids.length === 0) {
+  // Persist one finished tool result immediately (called from the serial/parallel completion callback).
+  // The kernel batch seals automatically when the last call becomes terminal.
+  private recordToolResultNow(operation: RunOwnership, callUid: string, call: ToolCallRecord): void {
+    if (callUid === '' || operation.host === null || operation.toolBatchId === '') {
       return;
     }
-    let recorded: number = 0;
-    for (let i: number = 0; i < turn.toolCalls.length && i < callUids.length; i++) {
-      const call: ToolCallRecord = turn.toolCalls[i];
-      if (!call.started) {
-        continue;
-      }
-      if (call.durationMs < 0 && call.result === '') {
-        continue;
-      }
-      const b: HostPlan = host.beginTool(batchId, callUids[i]);
-      if (!b.ok) {
-        continue;
-      }
-      const r: HostPlan = host.recordToolResult(batchId, callUids[i], call.result, call.isError);
-      if (r.ok) {
-        recorded++;
+    if (operation.toolBegun[callUid] !== true || operation.toolRecorded[callUid] === true) {
+      return;
+    }
+    const r: HostPlan = operation.host.recordToolResult(operation.toolBatchId, callUid, call.result, call.isError);
+    if (r.ok) {
+      operation.toolRecorded[callUid] = true;
+    }
+  }
+
+  // Seal conservatively when a batch was interrupted/incomplete; then attach tool-returned images to
+  // their sealed function_call_output (upload once / URL / base64 fallback).
+  private async kernelSyncToolBatch(host: ContextConversationHost, turn: LoopTurnResult,
+    operation: RunOwnership, imageAtts: ToolImageAttachment[], aborted: boolean): Promise<void> {
+    const batchId: string = operation.toolBatchId;
+    const callUids: string[] = operation.toolCallUids;
+    if (batchId === '' || callUids.length === 0) {
+      operation.toolBegun = {};
+      operation.toolRecorded = {};
+      return;
+    }
+    let allRecorded: boolean = true;
+    for (let i: number = 0; i < callUids.length; i++) {
+      if (operation.toolRecorded[callUids[i]] !== true) {
+        allRecorded = false;
+        break;
       }
     }
-    if (aborted || recorded < callUids.length) {
+    if (aborted || !allRecorded) {
       host.abortToolBatch(batchId, aborted ? '(执行被中断, 无结果)' : '(执行未完成, 无结果)');
     }
     // Bind + attach tool-returned images to their function_call_output (upload once / URL / fallback).
@@ -3649,8 +3727,10 @@ export class ChatViewModel {
         throw new Error('KERNEL_TOOL_IMAGE_FAILED:' + imgPlan.code);
       }
     }
-    this.kernelToolBatchId = '';
-    this.kernelToolCallUids = [];
+    operation.toolBatchId = '';
+    operation.toolCallUids = [];
+    operation.toolBegun = {};
+    operation.toolRecorded = {};
   }
 
   private loadWorkUsageAnchor(conv: Conversation): void {
@@ -3668,12 +3748,12 @@ export class ChatViewModel {
   }
 
   private appendTurnStartEvent(conv: Conversation, lastUserText: string,
-    messages: LoopMessage[], loopMode: string): void {
+    messages: LoopMessage[], loopMode: string, operation: RunOwnership): void {
     if (this.context === null) {
       return;
     }
     let requestChars: number = this.estimateWorkRequestChars(messages, loopMode);
-    const host: ContextConversationHost | null = this.currentKernelHost(conv);
+    const host: ContextConversationHost | null = this.currentKernelHost(conv, operation);
     let payload: Record<string, Object> = {
       'user': lastUserText,
       'protocol': LLMProtocol.pick(this.apiConfig.provider),
@@ -3716,16 +3796,17 @@ export class ChatViewModel {
   // 安全边界按 FIFO 消费插话与控制命令：普通文本进入模型历史，`/compact` 只压缩当前
   // live window，绝不作为用户补充文本发给模型。压缩期间新到条目留在队列给下一边界。
   private async consumePendingSteerActions(messages: LoopMessage[], conv: Conversation,
-    metrics: LoopMetrics, boundarySignal: AbortSignal): Promise<SteerBoundaryOutcome> {
+    metrics: LoopMetrics, boundarySignal: AbortSignal,
+    operation: RunOwnership): Promise<SteerBoundaryOutcome> {
     let outcome: SteerBoundaryOutcome = new SteerBoundaryOutcome();
-    const host: ContextConversationHost | null = this.currentKernelHost(conv);
+    const host: ContextConversationHost | null = this.currentKernelHost(conv, operation);
     if (host === null) {
       outcome.aborted = true;
       return outcome;
     }
     do {
       // 旧运行晚到安全边界时不得取走新任务刚入队的用户输入。
-      if (boundarySignal.aborted || this.abortSignal !== boundarySignal) {
+      if (boundarySignal.aborted || !this.ownsRun(operation)) {
         outcome.aborted = true;
         break;
       }
@@ -3836,8 +3917,13 @@ export class ChatViewModel {
     try {
       if (this.context !== null) {
         const host: ContextConversationHost = this.ensureKernelHost(conv);
-        this.kernelHost = host;
-        this.kernelHostConvId = conv.id;
+        operation.host = host;
+        operation.hostConvId = conv.id;
+        operation.turnAttemptId = '';
+        operation.toolBatchId = '';
+        operation.toolCallUids = [];
+        operation.toolBegun = {};
+        operation.toolRecorded = {};
         const bindPlan: HostPlan = await host.ensureEndpointBindings();
         if (!bindPlan.ok) {
           throw new Error('CONTEXT_ATTACHMENT_BINDING_FAILED:' + bindPlan.code);
@@ -3849,8 +3935,8 @@ export class ChatViewModel {
         }
       }
       let messages: LoopMessage[] = [];
-      if (this.kernelHost !== null) {
-        messages = this.kernelHost.buildLoopMessages(conv);
+      if (operation.host !== null) {
+        messages = operation.host.buildLoopMessages(conv);
       }
       this.loadWorkUsageAnchor(conv);
 
@@ -3863,7 +3949,7 @@ export class ChatViewModel {
         }
       }
       if (this.ownsRun(operation)) {
-        this.appendTurnStartEvent(conv, lastUserText, messages, conv.mode);
+        this.appendTurnStartEvent(conv, lastUserText, messages, conv.mode, operation);
       }
       let turnEndStatus: string = 'complete';
       let finalAnswerText: string = '';
@@ -3911,10 +3997,10 @@ export class ChatViewModel {
           this.persistConversations();
           this.notifyUIChange();
           // Let the kernel ingest this UI program as a legacy assistant message (idempotent by msg id).
-          if (this.kernelHost === null) {
+          if (operation.host === null) {
             throw new Error('CONTEXT_HOST_UNAVAILABLE');
           }
-          this.kernelHost.ingestConversation(conv);
+          operation.host.ingestConversation(conv);
           break;
         }
         // 兜底: 单独生成也失败, 退回"文本续写"路径(让模型接着把界面写完)
@@ -3922,10 +4008,10 @@ export class ChatViewModel {
         let continueMsg: Message = Message.ofUser(uiMsgId, continueText,
           '（界面输出被截断，已自动续写）', []);
         conv.messages.push(continueMsg);
-        if (this.kernelHost === null) {
+        if (operation.host === null) {
           throw new Error('CONTEXT_HOST_UNAVAILABLE');
         }
-        const continuePlan: HostPlan = this.kernelHost.recordUserMessage(continueText, 'harness', continueMsg.id);
+        const continuePlan: HostPlan = operation.host.recordUserMessage(continueText, 'harness', continueMsg.id);
         if (!continuePlan.ok) {
           throw new Error('KERNEL_CONTINUE_FAILED:' + continuePlan.code);
         }
@@ -3953,7 +4039,7 @@ export class ChatViewModel {
         (!res.maxStepsReached || !this.workSteerQueue.hasPendingText())) {
         tailSteerRounds++;
         let tailBoundary: SteerBoundaryOutcome =
-          await this.consumePendingSteerActions(messages, conv, metrics, runSignal);
+          await this.consumePendingSteerActions(messages, conv, metrics, runSignal, operation);
         if (this.context !== null) {
           SessionLogService.append(this.context, conv.id, 'steer_tail',
             { 'round': tailSteerRounds, 'count': tailBoundary.actionCount });
@@ -4011,15 +4097,18 @@ export class ChatViewModel {
       }
     } catch (e) {
       let err: Error = e as Error;
-      if (this.kernelHost !== null) {
-        if (this.kernelTurnAttemptId !== '') {
-          this.kernelHost.failAttempt(this.kernelTurnAttemptId, 'run_failed');
-          this.kernelTurnAttemptId = '';
+      const failingHost: ContextConversationHost | null = operation.host;
+      if (failingHost !== null) {
+        if (operation.turnAttemptId !== '') {
+          failingHost.failAttempt(operation.turnAttemptId, 'run_failed');
+          operation.turnAttemptId = '';
         }
-        if (this.kernelToolBatchId !== '') {
-          this.kernelHost.abortToolBatch(this.kernelToolBatchId, '任务执行失败');
-          this.kernelToolBatchId = '';
-          this.kernelToolCallUids = [];
+        if (operation.toolBatchId !== '') {
+          failingHost.abortToolBatch(operation.toolBatchId, '任务执行失败');
+          operation.toolBatchId = '';
+          operation.toolCallUids = [];
+          operation.toolBegun = {};
+          operation.toolRecorded = {};
         }
       }
       if (this.ownsRun(operation)) {
@@ -4062,16 +4151,17 @@ export class ChatViewModel {
         }
         this.persistConversations();
         this.notifyUIChange();
-        if (this.kernelHostConvId === conv.id) {
-          this.kernelHost = null;
-          this.kernelHostConvId = '';
-          this.kernelTurnAttemptId = '';
-          this.kernelToolBatchId = '';
-          this.kernelToolCallUids = [];
-        }
         // 同旧路径: 收尾后再确认一次会话是否已被删除, 有就补删工作区/日志
         this.reapDeletedConversation(conv.id);
       }
+      // Release run-local kernel references; an old run's fields are isolated from any newer run.
+      operation.host = null;
+      operation.hostConvId = '';
+      operation.turnAttemptId = '';
+      operation.toolBatchId = '';
+      operation.toolCallUids = [];
+      operation.toolBegun = {};
+      operation.toolRecorded = {};
     }
   }
 
@@ -4113,7 +4203,7 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
 
         // v8 kernel path: rebuild model-visible messages from kernel state, compact inside kernel
         // (explicit invalidation only), then append host runtime snapshots at history tail on change.
-        const host: ContextConversationHost | null = this.currentKernelHost(conv);
+        const host: ContextConversationHost | null = this.currentKernelHost(conv, operation);
         if (host === null) {
           throw new Error('CONTEXT_HOST_UNAVAILABLE');
         }
@@ -4200,7 +4290,7 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
             // 上下文超限强制压缩后重试: 清掉上一次尝试已流出的部分工具行
             metrics.recordCompaction();
             turnMsg.toolCalls = [];
-          }, runSignal);
+          }, runSignal, operation);
         lastTurn = turn;
         // Anthropic 思考块签名 / 加密思考块、Responses reasoning item 随消息持久化：
         // 下一轮（含重启后）回传思考时必须原样携带。
@@ -4208,11 +4298,13 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
         turnMsg.redactedThinking = turn.redactedThinking;
         turnMsg.reasoningItems = turn.reasoningItems;
         if (runSignal.aborted || !this.ownsRun(operation)) {
-          if (host !== null && this.kernelTurnAttemptId !== '') {
-            host.failAttempt(this.kernelTurnAttemptId, 'aborted');
-            this.kernelTurnAttemptId = '';
-            this.kernelToolBatchId = '';
-            this.kernelToolCallUids = [];
+          if (host !== null && operation.turnAttemptId !== '') {
+            host.failAttempt(operation.turnAttemptId, 'aborted');
+            operation.turnAttemptId = '';
+            operation.toolBatchId = '';
+            operation.toolCallUids = [];
+            operation.toolBegun = {};
+            operation.toolRecorded = {};
           }
           state.turnEndStatus = 'aborted';
           this.finalizeWorkTurn(turnMsg, true, conv);
@@ -4222,15 +4314,17 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
         // Kernel authoritative record: assistant message (incl. reasoning payloads) + tool calls;
         // legacyRef ties the live turn to conv.messages so later idempotent ingestion skips it.
         if (host !== null) {
-          const kp: HostPlan = host.completeTurn(this.kernelTurnAttemptId, turn.content, turn.reasoning,
+          const kp: HostPlan = host.completeTurn(operation.turnAttemptId, turn.content, turn.reasoning,
             turn.thinkingSignature, turn.redactedThinking, turn.reasoningItems, turn.toolCalls,
             turn.finishReason, true, turn.usage.totalInput(), turn.usage.output, turnMsg.id);
           if (!kp.ok) {
             throw new Error('CONTEXT_COMPLETE_FAILED:' + kp.code);
           }
-          this.kernelTurnAttemptId = '';
-          this.kernelToolBatchId = kp.batchId;
-          this.kernelToolCallUids = kp.callUids;
+          operation.turnAttemptId = '';
+          operation.toolBatchId = kp.batchId;
+          operation.toolCallUids = kp.callUids;
+          operation.toolBegun = {};
+          operation.toolRecorded = {};
         }
         // 评估指标: 每轮记录是否携带工具调用(无工具调用的轮次计为无效步)
         metrics.recordTurn(turn.toolCalls.length > 0);
@@ -4285,7 +4379,7 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
               maxTokensHandled = true;
             }
             finishBoundary = await this.consumePendingSteerActions(
-              messages, conv, metrics, runSignal);
+              messages, conv, metrics, runSignal, operation);
             if (finishBoundary.aborted || runSignal.aborted || !this.ownsRun(operation)) {
               state.turnEndStatus = 'aborted';
               info = WorkLoopStepInfoBuilder.aborted();
@@ -4352,8 +4446,9 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
             let nextIdx: number = poolSize;
             let remaining: number = groupCount;
             await new Promise<void>((resolve: () => void, _reject: (e: Error) => void): void => {
-              let finishExec = (cur: ToolCallRecord, exec: ToolExecResult, execStart: number): void => {
+              let finishExec = (cur: ToolCallRecord, exec: ToolExecResult, execStart: number, callUid: string): void => {
                 this.applyToolResult(ctx, conv.id, cur, exec, execStart);
+                this.recordToolResultNow(operation, callUid, cur);
                 metrics.recordToolCall(!cur.isError, cur.timeout, cur.cancelled, cur.schemaError);
                 if (cur.name === 'subagent') {
                   metrics.recordSubagentCall();
@@ -4397,29 +4492,41 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
               };
               let launchOne = (idx: number): void => {
                 let cur: ToolCallRecord = turn.toolCalls[ci + idx];
+                let callUid: string = ci + idx < operation.toolCallUids.length ? operation.toolCallUids[ci + idx] : '';
                 let execStart: number = Date.now();
                 // 每个调用只允许完成一次(成功或失败二选一), 防止 then 处理器内部抛错时
                 // 被 catch 再次回填导致计数重复
                 let settled: boolean = false;
-                let finishOnce = (exec: ToolExecResult): void => {
+                let finishOnce = (exec: ToolExecResult, uid: string): void => {
                   if (settled) {
                     return;
                   }
                   settled = true;
-                  finishExec(cur, exec, execStart);
+                  finishExec(cur, exec, execStart, uid);
                 };
                 cur.preparing = false;
                 cur.started = true;
+                if (callUid !== '' && operation.toolBatchId !== '' && host !== null) {
+                  const beginPlan: HostPlan = host.beginTool(operation.toolBatchId, callUid);
+                  if (!beginPlan.ok) {
+                    let exec: ToolExecResult = new ToolExecResult();
+                    exec.ok = false;
+                    exec.output = 'ERROR: CONTEXT_BEGIN_TOOL_FAILED:' + beginPlan.code;
+                    finishOnce(exec, callUid);
+                    return;
+                  }
+                  operation.toolBegun[callUid] = true;
+                }
                 WorkToolRunner.execute(ctx, conv.id, cur.name, cur.argsJson, runSignal)
                   .then((exec: ToolExecResult): void => {
-                    finishOnce(exec);
+                    finishOnce(exec, callUid);
                   })
                   .catch((e: Error): void => {
                     let exec: ToolExecResult = new ToolExecResult();
                     exec.ok = false;
                     let msg: string = e.message !== undefined ? e.message : '并行工具执行失败';
                     exec.output = 'ERROR: ' + msg;
-                    finishOnce(exec);
+                    finishOnce(exec, callUid);
                   });
               };
               for (let k: number = 0; k < poolSize; k++) {
@@ -4436,11 +4543,20 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
             await this.sleep(30);
             headCall.preparing = false;
             headCall.started = true;
+            let serialUid: string = ci < operation.toolCallUids.length ? operation.toolCallUids[ci] : '';
+            if (serialUid !== '' && operation.toolBatchId !== '' && host !== null) {
+              const beginPlan: HostPlan = host.beginTool(operation.toolBatchId, serialUid);
+              if (!beginPlan.ok) {
+                throw new Error('CONTEXT_BEGIN_TOOL_FAILED:' + beginPlan.code);
+              }
+              operation.toolBegun[serialUid] = true;
+            }
             this.notifyUIChange();
             let execStart: number = Date.now();
             let exec: ToolExecResult = await WorkToolRunner.execute(
               ctx, conv.id, headCall.name, headCall.argsJson, runSignal);
             this.applyToolResult(ctx, conv.id, headCall, exec, execStart);
+            this.recordToolResultNow(operation, serialUid, headCall);
             metrics.recordToolCall(!headCall.isError, headCall.timeout, headCall.cancelled, headCall.schemaError);
             if (headCall.name === 'subagent') {
               metrics.recordSubagentCall();
@@ -4477,7 +4593,7 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
           }
         }
         const abortedAfterTools: boolean = runSignal.aborted || !this.ownsRun(operation);
-        await this.kernelSyncToolBatch(host, turn, imageAtts, abortedAfterTools);
+        await this.kernelSyncToolBatch(host, turn, operation, imageAtts, abortedAfterTools);
         if (runSignal.aborted || !this.ownsRun(operation)) {
           state.turnEndStatus = 'aborted';
           this.finalizeWorkTurn(turnMsg, true, conv);
@@ -4494,7 +4610,7 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
         }
         // 本轮工具结果已全部落地: 按 FIFO 注入普通补充，并在命令位置压缩 live window。
         let boundary: SteerBoundaryOutcome =
-          await this.consumePendingSteerActions(messages, conv, metrics, runSignal);
+          await this.consumePendingSteerActions(messages, conv, metrics, runSignal, operation);
         if (!boundary.aborted) {
           ChatViewModel.replaceLoopMessages(messages, host.projectLoopMessages());
         }
@@ -4517,13 +4633,13 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
 
   private async runStepWithOverflowRetry(messages: LoopMessage[], turnMsg: Message,
     callbacks: LoopTurnCallbacks, ctx: common.UIAbilityContext, conv: Conversation,
-    onForcedRetry: () => void, runSignal: AbortSignal): Promise<LoopTurnResult> {
+    onForcedRetry: () => void, runSignal: AbortSignal, operation: RunOwnership): Promise<LoopTurnResult> {
     // 工具面按会话模式取: 交互模式下发**裁剪后**的工具定义(只有 27 个, 长程/维护类工具不在请求里),
     // 其余模式传 null 走全量工具面。主循环与下面的溢出重试、以及上下文压缩必须用同一份工具面 ——
     // 请求前缀里工具定义不一致会让 KV 缓存整段失效，也会让模型看到前后矛盾的工具清单。
     let toolOverride: Record<string, Object>[] | null =
       AgentLoopService.toolDefsForMode(conv.mode, this.webSearchEnabled, this.interactiveTier);
-    const host: ContextConversationHost | null = this.currentKernelHost(conv);
+    const host: ContextConversationHost | null = this.currentKernelHost(conv, operation);
     if (host === null) {
       throw new Error('CONTEXT_HOST_UNAVAILABLE');
     }
@@ -4538,7 +4654,7 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
         host.failAttempt(plan.attemptId, arm.code !== '' ? arm.code : 'ARM_FAILED');
         throw new Error('CONTEXT_ARM_FAILED:' + arm.code);
       }
-      this.kernelTurnAttemptId = plan.attemptId;
+      operation.turnAttemptId = plan.attemptId;
       try {
         const turn: LoopTurnResult = await AgentLoopService.runTurnWithRetry(
           this.apiConfig, messages, this.loopThinkingEnabled, this.loopEffortForRequest,
@@ -4549,13 +4665,13 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
         const err: Error = e as Error;
         lastErr = err;
         host.failAttempt(plan.attemptId, runSignal.aborted ? 'aborted' : 'request_failed');
-        this.kernelTurnAttemptId = '';
+        operation.turnAttemptId = '';
         if (tries === 1 && LoopDecisions.shouldForceCompactOnOverflow(runSignal.aborted,
           err instanceof LoopError && (err as LoopError).isContextOverflow(), false)) {
           const forced: WorkCompactionOutcome =
             await this.kernelCompactIfNeeded(host, messages, conv, true, false, runSignal, 'overflow');
           if (forced.compacted) {
-            if (runSignal.aborted || this.abortSignal !== runSignal) {
+            if (runSignal.aborted || !this.ownsRun(operation)) {
               throw err;
             }
             turnMsg.content = '';
@@ -5125,6 +5241,20 @@ if (runSignal.aborted || !this.ownsRun(operation)) {
     if (this.apiConfig.apiKey === '') {
       promptAction.showToast({ message: '请先配置 API Key', duration: 2000 });
       return;
+    }
+    // Work/interactive modes keep a kernel history that is ingested incrementally by legacyRef.
+    // Removing the UI message alone would leave the old assistant/tool suffix visible to the model,
+    // so fork after the preceding user item first: T1 stays archived as evidence, T2's prefix ends
+    // at the question and the regenerated user message becomes the next new input.
+    if ((conv.mode === Constants.MODE_WORK || conv.mode === Constants.MODE_INTERACTIVE) && this.context !== null) {
+      try {
+        const host: ContextConversationHost = this.ensureKernelHost(conv);
+        host.ingestConversation(conv);
+        host.forkAfterLegacyRef('legacy:' + lastUser.id);
+      } catch (e) {
+        // If the boundary was already compacted/archived, keep the existing summarized history rather
+        // than corrupting it; the regenerated request still appends as a new input below.
+      }
     }
     // 删除该 assistant 消息
     conv.messages.splice(aiIdx, 1);

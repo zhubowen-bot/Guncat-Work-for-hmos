@@ -56,11 +56,22 @@ Write-Host '== guncat harness: setup + core =='
 Push-Location -LiteralPath (Join-Path $repoRoot 'test\guncat-harness')
 try {
   & $node 'setup.mjs' *> $null
+  $setupCode = $LASTEXITCODE
+  if ($setupCode -ne 0) {
+    Write-Host "FAILED: guncat-harness/setup.mjs (exit $setupCode)"
+    $failed += 'guncat-harness/setup.mjs'
+  }
   $harnessOut = & $node 'test-core.mjs' 2>&1
   $harnessCode = $LASTEXITCODE
   $summary = ($harnessOut | Select-String -Pattern 'passed=' | Select-Object -Last 1)
   Write-Host ($summary -join '')
   if ($harnessCode -ne 0 -or -not ($summary -join '').Contains('failed=0')) { $failed += 'guncat-harness/test-core.mjs' }
+  $storageOut = & $node 'test-storage-review.mjs' 2>&1
+  $storageCode = $LASTEXITCODE
+  if ($storageCode -ne 0) {
+    Write-Host ($storageOut | Select-Object -Last 20)
+    $failed += 'guncat-harness/test-storage-review.mjs'
+  }
 } finally {
   Pop-Location
 }

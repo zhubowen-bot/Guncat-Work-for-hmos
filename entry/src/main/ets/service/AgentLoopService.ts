@@ -787,6 +787,12 @@ export class AgentLoopService {
     flushPending();
     callAcc.flushArgs(true);
     result.toolCalls = AgentLoopService.normalizeCalls(callAcc.calls);
+    // Normal stream completion without a provider-supplied finish reason (Anthropic end_turn / Responses
+    // completed paths) must not arrive as empty string: summary gate and callers distinguish it from
+    // interrupted/truncated streams, which reject before this point or keep max_tokens.
+    if (result.finishReason === '' && sawComplete && !abortSignal.aborted) {
+      result.finishReason = 'completed';
+    }
     return result;
   }
 
@@ -993,8 +999,8 @@ export class AgentLoopService {
           return '';
         }
         let stop: Object = (delta as Record<string, Object>)['stop_reason'];
-        if (typeof stop === 'string' && (stop as string) === 'max_tokens') {
-          return 'max_tokens';
+        if (typeof stop === 'string' && (stop as string) !== '') {
+          return stop as string;
         }
         return '';
       }
@@ -1012,6 +1018,16 @@ export class AgentLoopService {
         let typeStr: string = typeof type === 'string' ? type as string : '';
         if (typeStr === 'response.incomplete') {
           return 'max_tokens';
+        }
+        if (typeStr === 'response.completed') {
+          let resp0: Object | undefined = rec['response'];
+          if (typeof resp0 === 'object' && resp0 !== null) {
+            let status0: Object = (resp0 as Record<string, Object>)['status'];
+            if (typeof status0 === 'string' && (status0 as string) === 'incomplete') {
+              return 'max_tokens';
+            }
+          }
+          return 'completed';
         }
         if (typeStr !== 'response.completed') {
           return '';

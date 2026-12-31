@@ -11,6 +11,7 @@ import { ContextActor } from './gen-prod/ContextActor.ts';
 import { ContextSessionService } from './gen-prod/ContextSessionService.ts';
 import { ContextLegacyIngest, LegacyMessageView } from './gen-prod/ContextLegacyIngest.ts';
 import { ContextStorageGuard, STORAGE_BUDGET_BYTES } from './gen-prod/ContextStorage.ts';
+import { ContextFork } from './gen-prod/ContextFork.ts';
 
 class NodeHashProvider extends HashProvider {
   sha256Hex(text) { return createHash('sha256').update(text, 'utf8').digest('hex'); }
@@ -251,4 +252,93 @@ test('explicit archive purge: keeps newest N, updates archive counters/bytes, ne
   const shelf = driver.query('SELECT archived_seq FROM archived_items ORDER BY archived_seq ASC', []);
   assert.equal(shelf.length, 1);
   assert.equal(shelf[0].archived_seq, maxSeq + 1);
+});
+
+test('multi-thread checkpoint retention protects every thread current checkpoint; actor external bytes gate allows complete_turn at hard limit; mutation failure committed=false', () => {
+  const driver = new NodeSqliteDriver();
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash, profile());
+  assert.ok(svc.initSession('init-mt', profile()).ok);
+  const u = new LegacyMessageView(); u.id = 'MT-U1'; u.role = 'user'; u.content = 'parent history';
+  assert.ok(svc.ingestConversation('ing-mt', [u], null).ok);
+  // compact T1 -> cp1; add a visible user message then fork T2 after it -> cp2
+  let cr = svc.requestCompaction('creq-mt1'); const ca1 = P(cr); assert.ok(cr.ok && ca1.ok, cr.resultJson);
+  assert.ok(svc.armAttempt('carm-mt1', ca1.attemptId, 0).ok);
+  let res = svc.recordCompactionResult('cres-mt1', ca1.attemptId, {
+    summaryText: 'parent summary v1', complete: true, finishReason: 'stop', estimatedOutputTokens: 8,
+    maxOutputTokens: 32768, promptTokens: 30, completionTokens: 8, hasToolCalls: false, responseHash: hash.sha256Hex('mt-1'),
+  }, '', 'manual', 2);
+  assert.ok(res.ok && P(res).status === 'INSTALLED', res.resultJson);
+  const st0 = svc.getState();
+  const t1Cp = st0.threads[0].currentCheckpointId;
+  assert.ok(t1Cp.length > 0);
+  const u2 = new LegacyMessageView(); u2.id = 'MT-U2'; u2.role = 'user'; u2.content = 'branch question';
+  // directly ingest a new visible item in T1 after compaction
+  ContextLegacyIngest.ingestConversation(st0, [u2], hash, null);
+  const u2item = st0.items.find(it => it.kind === 'user_message' && it.legacyRef === 'legacy:MT-U2');
+  const fork = ContextFork.forkThread(st0, 'T1', u2item.itemId, 'after_item', hash);
+  assert.equal(fork.threadId, 'T2');
+  const t1 = st0.threads.find(t => t.threadId === 'T1');
+  const t2 = st0.threads.find(t => t.threadId === 'T2');
+  assert.equal(t1.status, 'archived');
+  const t2ForkCp = t2.currentCheckpointId;
+  const forkCpAtCreation = st0.checkpoints.find(c => c.checkpointId === t2ForkCp);
+  assert.ok(forkCpAtCreation && forkCpAtCreation.seq > 1, 'fork checkpoint seq must continue global monotonic sequence');
+
+  // compact T2 repeatedly; retention must never evict archived T1's current checkpoint.
+  for (let i = 0; i < 9; i++) {
+    const req = svc.requestCompaction('creq-mt2-' + i); const ca = P(req); assert.ok(req.ok && ca.ok, req.resultJson);
+    assert.ok(svc.armAttempt('carm-mt2-' + i, ca.attemptId, 0).ok);
+    const r = svc.recordCompactionResult('cres-mt2-' + i, ca.attemptId, {
+      summaryText: 'child summary v' + i, complete: true, finishReason: 'stop', estimatedOutputTokens: 8,
+      maxOutputTokens: 32768, promptTokens: 25, completionTokens: 8, hasToolCalls: false,
+      responseHash: hash.sha256Hex('mt2-' + i),
+    }, '', 'manual', 2);
+    assert.ok(r.ok && P(r).status === 'INSTALLED', r.resultJson);
+    const st = svc.getState();
+    assert.ok(st.checkpoints.length <= 8);
+    assert.ok(st.checkpoints.some(c => c.checkpointId === t1.currentCheckpointId),
+      'archived parent current checkpoint must survive child compaction retention');
+    assert.ok(st.checkpoints.some(c => c.checkpointId === st.threads.find(th => th.threadId === 'T2').currentCheckpointId));
+  }
+  const stAfter = svc.getState();
+  assert.equal(stAfter.checkpoints.length, 8);
+  assert.ok(stAfter.checkpoints.some(c => c.checkpointId === t1Cp), 'original T1 checkpoint remains protected as T1 current');
+  // Projection of archived T1 still has its summarized view (checkpoint not evicted).
+  const t1vis = ContextProjection.visibleItems(stAfter, 'T1');
+  assert.ok(t1vis.some(it => it.kind === 'compaction_summary' && it.text.includes('parent summary v1')));
+});
+
+test('actor hard-limit gate counts external attachment bytes, allows in-flight complete_turn, and reports committed=false on mutation failure', () => {
+  const driver = new NodeSqliteDriver();
+  let external = 0;
+  const actor = new ContextActor(driver, hash, 1, 3000, () => external);
+  const svc = new ContextSessionService(actor, hash, profile());
+  assert.ok(svc.initSession('init-ext', profile()).ok);
+  const inp = svc.acceptInput('acc-ext', 'client-ext', 'p-ext'); assert.ok(inp.ok, inp.resultJson);
+  const inputId = P(inp).inputId;
+  const prep = svc.prepareTurn('prep-ext', { [inputId]: 'external quota turn' });
+  assert.ok(prep.ok, prep.resultJson + ' ' + prep.message);
+  const plan = P(prep); assert.equal(plan.status, 'TURN_PLAN');
+  assert.ok(svc.armAttempt('arm-ext', plan.attemptId, 0).ok);
+  // attachment binaries push the session over hard limit while attempt is armed
+  external = 5000;
+  const blocked = svc.recordUserMessage('blocked-ext', 'new input blocked by external bytes', 'user');
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.message, 'STORAGE_HARD_LIMIT_READONLY');
+  assert.equal(blocked.committed, false);
+  const done = svc.completeTurn('done-ext', plan.attemptId, {
+    text: 'in-flight completion allowed', complete: true, finishReason: 'stop', toolCalls: [],
+    promptTokens: 20, completionTokens: 8, responseHash: hash.sha256Hex('ext-done'),
+  });
+  assert.ok(done.ok, done.resultJson + ' ' + done.message);
+  assert.equal(P(done).status, 'RUN_COMPLETED');
+  assert.ok(svc.getState().items.some(it => it.kind === 'assistant_message' && it.text === 'in-flight completion allowed'));
+
+  // Mutation that throws must report committed=false and restore committed state.
+  const digest = ContextDigest.stateDigest(actor.state, hash);
+  const failed = actor.submit('txn-mut-throw', 'record_user_message', () => { throw new Error('SIMULATED_MUTATION_FAILURE'); });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.committed, false);
+  assert.equal(ContextDigest.stateDigest(actor.state, hash), digest);
 });

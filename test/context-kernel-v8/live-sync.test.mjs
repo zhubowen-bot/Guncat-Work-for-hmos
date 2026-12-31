@@ -34,6 +34,12 @@ function profile() {
   return p;
 }
 const P = (o) => JSON.parse(o.resultJson);
+const TURN = (o) => {
+  const r = P(o);
+  assert.equal(r.ok, true, o.resultJson + ' ' + (o.message || ''));
+  assert.equal(r.status, 'TURN_PLAN');
+  return r;
+};
 
 test('live sync: kernel turn/tool/tool-image/reminder/steer explicitly recorded; legacy re-ingest of conv.messages skips live turn; compaction uses free text + pinnedText and invalidates once', () => {
   const driver = new NodeSqliteDriver();
@@ -47,7 +53,7 @@ test('live sync: kernel turn/tool/tool-image/reminder/steer explicitly recorded;
 
   // turn 1: plan/arm/complete with tool call + reasoning + live legacyRef
   const p1 = svc.prepareTurn('prep1', {});
-  assert.ok(p1.ok, p1.resultJson); const plan1 = P(p1);
+  const plan1 = TURN(p1);
   const r1 = svc.requestFrameJson();
   assert.ok(svc.armAttempt('arm1', plan1.attemptId, 0).ok);
   const comp = svc.completeTurn('done1', plan1.attemptId, {
@@ -117,7 +123,7 @@ test('live sync: kernel turn/tool/tool-image/reminder/steer explicitly recorded;
   assert.ok(cres.ok, cres.resultJson); assert.equal(P(cres).status, 'INSTALLED');
   // next prepareTurn commits invalidation and frame contains pinned memory + summary
   const p2 = svc.prepareTurn('prep2', {});
-  assert.ok(p2.ok, p2.resultJson + ' ' + p2.message);
+  TURN(p2);
   const inv = svc.getState().invalidations;
   assert.ok(inv.length >= 1);
   assert.equal(inv[inv.length - 1].reason, 'compaction');
@@ -131,8 +137,7 @@ test('live sync: kernel turn/tool/tool-image/reminder/steer explicitly recorded;
   const plan2 = P(p2);
   assert.ok(svc.failAttempt('fail2', plan2.attemptId, 'aborted').ok);
   const p3 = svc.prepareTurn('prep3', {});
-  assert.ok(p3.ok, p3.resultJson + ' ' + p3.message);
-  const plan3 = P(p3);
+  const plan3 = TURN(p3);
   assert.ok(svc.armAttempt('arm3', plan3.attemptId, 0).ok);
   const done3 = svc.completeTurn('done3', plan3.attemptId, {
     text: '', complete: true, finishReason: 'tool_calls', toolCalls: [{ name: 'bash', argsJson: '{}' }],
@@ -144,7 +149,7 @@ test('live sync: kernel turn/tool/tool-image/reminder/steer explicitly recorded;
   assert.ok(ab.ok, ab.resultJson);
   assert.equal(P(ab).status, 'TOOL_BATCH_SEALED');
   const pAfterAbort = svc.prepareTurn('prep4', {});
-  assert.ok(pAfterAbort.ok, pAfterAbort.resultJson + ' ' + pAfterAbort.message);
+  TURN(pAfterAbort);
 });
 
 test('restart recovery: armed turn attempt + open tool batch + armed compaction recover conservatively; next prepareTurn works; protocol pairs valid', () => {
@@ -156,7 +161,7 @@ test('restart recovery: armed turn attempt + open tool batch + armed compaction 
   assert.ok(svc.ingestConversation('ing-r', [u], null).ok);
 
   // turn with tool call -> open batch; also leave armed compaction attempt? Can't both active; do batch case
-  const p1 = svc.prepareTurn('prep-r1', {}); const plan1 = P(p1); assert.ok(p1.ok);
+  const p1 = svc.prepareTurn('prep-r1', {}); const plan1 = TURN(p1);
   assert.ok(svc.armAttempt('arm-r1', plan1.attemptId, 0).ok);
   const c1 = svc.completeTurn('done-r1', plan1.attemptId, {
     text: 'running tool', complete: true, finishReason: 'tool_calls',
@@ -192,8 +197,7 @@ test('restart recovery: armed turn attempt + open tool batch + armed compaction 
   assert.equal(am.toolCalls[0].isError, true);
 
   const p2 = svc2.prepareTurn('prep-r2', {});
-  assert.ok(p2.ok, p2.resultJson + ' ' + p2.message);
-  const plan2 = P(p2);
+  const plan2 = TURN(p2);
   assert.ok(svc2.armAttempt('arm-r2', plan2.attemptId, 0).ok);
   // crash while armed with NO response: reopen again, recover abandons attempt, history unchanged
   const reopened2 = new ContextActor(driver, hash, 3);
@@ -208,8 +212,7 @@ test('restart recovery: armed turn attempt + open tool batch + armed compaction 
   assert.equal(staleAttempt.state, 'failed_request');
   assert.equal(staleAttempt.errorCode, 'recovered_after_restart');
   const p3 = svc3.prepareTurn('prep-r3', {});
-  assert.ok(p3.ok, p3.resultJson + ' ' + p3.message);
-  const plan3 = P(p3);
+  const plan3 = TURN(p3);
   // compaction armed crash recovery: fail before summary, reopen recovers it
   assert.ok(svc3.failAttempt('fail-r3', plan3.attemptId, 'test').ok);
   const creq = svc3.requestCompaction('creq-r3'); const ca = P(creq); assert.ok(creq.ok);
@@ -223,5 +226,5 @@ test('restart recovery: armed turn attempt + open tool batch + armed compaction 
   const cpAttempt = svc4.getState().attempts.find(a => a.attemptId === ca.attemptId);
   assert.equal(cpAttempt.state, 'failed_validation');
   const p4 = svc4.prepareTurn('prep-r4', {});
-  assert.ok(p4.ok, p4.resultJson + ' ' + p4.message);
+  TURN(p4);
 });

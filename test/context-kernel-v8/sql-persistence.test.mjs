@@ -619,3 +619,85 @@ test('compaction audit records summary-input overflow drops (droppedSummaryMessa
   assert.equal(reopened.state.compactionRecords[0].trigger, 'auto');
   assert.equal(reopened.state.compactionRecords[0].durationMs, 33);
 });
+
+test('production SQL store: >2MB request frame split into bounded chunks, restored exactly, corruption rejected', () => {
+  const driver = new NodeSqliteDriver();
+  ContextSqlStore.init(driver);
+  const state = ContextStateOps.newState(profile(), hash);
+  const big = 'a'.repeat(2100000) + '-tail-marker';
+  state.lastRequestBytes = big;
+  state.lastRequestHash = hash.sha256Hex(big);
+  const digest = ContextDigest.stateDigest(state, hash);
+  ContextSqlStore.commitState(driver, state, 'txn-frame-big', 'frame_test', 1, hash, digest, '{"ok":true}');
+  const chunks = driver.query('SELECT seq, chunk FROM request_frame_chunks ORDER BY seq ASC');
+  assert.ok(chunks.length >= 11, 'a >2MB frame must split into small rows');
+  for (const row of chunks) assert.ok(row.chunk.length <= 200000, 'each chunk stays below the RDB single-row ceiling');
+  const metaFrame = driver.query("SELECT value FROM meta WHERE key='lastRequestBytes'");
+  assert.equal(metaFrame.length, 0, 'full frame must never be stored as one meta row');
+  const loaded = ContextSqlStore.loadState(driver);
+  assert.equal(loaded.lastRequestBytes.length, big.length);
+  assert.equal(loaded.lastRequestBytes, big);
+  assert.equal(loaded.lastRequestHash, state.lastRequestHash);
+  assert.equal(ContextDigest.stateDigest(loaded, hash), digest);
+
+  // Deleting a chunk changes reconstructed length -> fail loud instead of silently accepting a partial frame.
+  driver.execute('DELETE FROM request_frame_chunks WHERE seq=?', [1]);
+  assert.throws(() => ContextSqlStore.loadState(driver), /REQUEST_FRAME_STORE_CORRUPT/);
+});
+
+test('durable transcript identities survive compaction, explicit archive purge and reopen; re-ingest adds nothing', () => {
+  const driver = new NodeSqliteDriver();
+  ContextSqlStore.init(driver);
+  const actor = new ContextActor(driver, hash, 1);
+  const svc = new ContextSessionService(actor, hash);
+  assert.ok(svc.initSession('txn-id-init', profile()).ok);
+  const u = new LegacyMessageView(); u.id = 'OLD-U1'; u.role = 'user'; u.content = 'old question';
+  const a = new LegacyMessageView(); a.id = 'OLD-A1'; a.role = 'assistant'; a.content = 'old answer';
+  const legacy = [u, a];
+  let o = svc.ingestConversation('txn-id-ing1', legacy, null);
+  assert.ok(o.ok, o.resultJson);
+  assert.equal(JSON.parse(o.resultJson).ingestedMessages, 2);
+
+  // one short turn so compaction can install; then compact and purge all archived evidence
+  o = svc.acceptInput('txn-id-in', 'client-old', 'payload-old'); assert.ok(o.ok, o.message);
+  const inputId = JSON.parse(o.resultJson).inputId;
+  o = svc.prepareTurn('txn-id-prep', { [inputId]: 'new turn after legacy' }); assert.ok(o.ok, o.resultJson + ' ' + o.message);
+  const plan = JSON.parse(o.resultJson); assert.equal(plan.status, 'TURN_PLAN');
+  o = svc.armAttempt('txn-id-arm', plan.attemptId, 0); assert.ok(o.ok, o.resultJson);
+  o = svc.completeTurn('txn-id-done', plan.attemptId, {
+    text: 'ok', complete: true, finishReason: 'stop', toolCalls: [],
+    promptTokens: 50, completionTokens: 2, responseHash: hash.sha256Hex('id-turn'),
+  }); assert.ok(o.ok, o.resultJson);
+  o = svc.requestCompaction('txn-id-creq'); assert.ok(o.ok, o.resultJson);
+  const creq = JSON.parse(o.resultJson);
+  o = svc.armAttempt('txn-id-carm', creq.attemptId, 0); assert.ok(o.ok, o.resultJson);
+  o = svc.recordCompactionResult('txn-id-cok', creq.attemptId, {
+    summaryText: 'Old question/answer retained in summary.', complete: true, finishReason: 'stop',
+    estimatedOutputTokens: 12, promptTokens: 80, completionTokens: 12, responseHash: hash.sha256Hex('id-sum'),
+  }); assert.ok(o.ok, o.resultJson);
+  assert.equal(JSON.parse(o.resultJson).status, 'INSTALLED');
+  assert.ok(svc.getState().archivedItemCount > 0, 'compaction archived raw legacy items');
+
+  const purged = ContextSqlStore.purgeArchivedItems(driver, 0);
+  assert.ok(purged.removedCount > 0);
+  actor.reload();
+  assert.equal(actor.state.archivedItemCount, 0);
+  // Raw items are gone from active/archive storage, but their transcript identities are durable.
+  assert.equal(actor.state.items.some(it => it.legacyRef === 'legacy:OLD-U1'), false);
+  const digest = ContextDigest.stateDigest(actor.state, hash);
+  o = svc.ingestConversation('txn-id-ing2', legacy, null);
+  assert.ok(o.ok, o.resultJson);
+  assert.equal(JSON.parse(o.resultJson).ingestedMessages, 0);
+  assert.equal(JSON.parse(o.resultJson).skippedMessages, 2);
+  assert.equal(ContextDigest.stateDigest(actor.state, hash), digest);
+
+  // Fresh reopen (SQL load) keeps the same identities and digest across another ingest attempt.
+  const actor2 = new ContextActor(driver, hash, 2);
+  const svc2 = new ContextSessionService(actor2, hash);
+  assert.equal(ContextDigest.stateDigest(actor2.state, hash), digest);
+  o = svc2.ingestConversation('txn-id-ing3', legacy, null);
+  assert.ok(o.ok, o.resultJson);
+  assert.equal(JSON.parse(o.resultJson).ingestedMessages, 0);
+  assert.equal(JSON.parse(o.resultJson).skippedMessages, 2);
+  assert.equal(ContextDigest.stateDigest(actor2.state, hash), digest);
+});

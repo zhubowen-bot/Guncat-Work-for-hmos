@@ -4,7 +4,11 @@
 `C:\Users\a1519\.codex\visualizations\2026\12\30\01a2c630-7dcb-74d0-9595-cbabbfec1323`，已完整复制到工作树
 `docs/context-engineering/` 下；原始目录未删除。
 
-## 当前状态（2026-12-30，接续轮）
+> **当前状态（2026-12-31，v8 初稿已落地 PR #217）**：现行架构为 `design/34-v8-decision-aligned-architecture.md`，已落地实现、验证入口与交接见 `design/35-v8-implementation-status-and-handoff.md`；生产内核位于 `entry/src/main/ets/context/`，已接入 `ChatViewModel` 活跃驱动循环，独立验证工程位于 `test/context-kernel-v8/`，一键回归 `tools/context-kernel-check.ps1`（port + 内核/系统测试 + harness + 真实 ArkTS/HAP 构建）。`entry/src/main/ets/context/ContextCompression.ts`/`ContextCheckpoint.ts` 旧六节契约与 JSON 检查点仅作历史资料保留，活跃路径不再调用。
+>
+> 下方“当前状态（2026-12-30）”及 `design/22–32`、`research/*`、`design/33` 为**历史研究资料**，保留原文不删；其中描述的阶段状态（未授权/未开工/v6 候选等）不代表当前实现状态。
+
+## 历史状态（2026-12-30，接续轮；仅作资料）
 
 - 阶段：**架构重设与自证（不开工）**。用户 Round 7 明确叫停开工：宿主模型文件 `test/context-kernel-v5/` 已全部删除，不创建生产/验证代码。Round 8-9 直接深读 Codex 源码后形成 **Lean v6 架构方向（design/30）**，取代 v5（design/22-29）作为主线候选；v5/22-29 保留作反例与细节资料。见 `research/41-readiness-audit.md`、`research/42-codex-core-deep-read-and-v6-direction.md`。
 - 工作树：`refactor/context-engineering`。候选实现检查点 `b08e26d` 仅作取证材料，不是验收基线。

@@ -274,3 +274,64 @@ class LoopMessageStub {
 class AbortSignalStub {
   constructor() { this.aborted = false; }
 }
+
+// Persistence failure propagation must never be silently swallowed by the async save APIs.
+const quietConsole = { error: () => {}, log: () => {} };
+const PendingStore = compileClass(storageSource, ['private static writePending('], { console: quietConsole });
+Object.assign(PendingStore, {
+  writeInFlight: false,
+  writeAgain: false,
+  pendingContext: {},
+  pendingConversations: [{}]
+});
+PendingStore.writeStore = () => false;
+assert.equal(PendingStore.writePending(), false, 'writePending propagates write failure');
+PendingStore.pendingContext = {};
+PendingStore.pendingConversations = [{}];
+PendingStore.writeStore = () => true;
+assert.equal(PendingStore.writePending(), true, 'writePending returns confirmed success');
+PendingStore.writeInFlight = true;
+PendingStore.writeAgain = false;
+assert.equal(PendingStore.writePending(), false, 'in-flight write is not falsely confirmed');
+PendingStore.writeInFlight = false;
+PendingStore.writeAgain = false;
+
+const Store = compileClass(storageSource, ['private static writeStore('], {
+  console: quietConsole,
+  fileIo: {
+    OpenMode: { READ_WRITE: 1, CREATE: 2, TRUNC: 4 },
+    openSync: () => ({ fd: 1 }),
+    closeSync: () => {}
+  }
+});
+Store.conversationsFilePath = () => '/tmp/conversations.json';
+Store.hasHeavyAttachments = () => false;
+Store.writeTextToFd = () => true;
+Store.sanitizeConversations = (items) => items;
+Store.capReasoning = () => {};
+Store.commitTempFile = () => false;
+assert.equal(Store.writeStore({}, [{ toJson: () => ({ id: 'c1' }) }]), false,
+  'writeStore reports failed commit');
+Store.commitTempFile = () => true;
+assert.equal(Store.writeStore({}, [{ toJson: () => ({ id: 'c1' }) }]), true,
+  'writeStore reports committed write');
+Store.writeConversationsFile = () => false;
+assert.equal(Store.writeStore({}, []), false, 'empty store also propagates failure');
+Store.writeConversationsFile = () => true;
+assert.equal(Store.writeStore({}, []), true, 'empty store reports confirmed success');
+
+const FlushStore = compileClass(storageSource, ['static async flushConversations('], { console: quietConsole });
+Object.assign(FlushStore, {
+  saveTimer: -1,
+  pendingContext: {},
+  latestContext: {},
+  pendingConversations: [],
+  latestConversations: []
+});
+FlushStore.writePending = () => false;
+assert.equal(await FlushStore.flushConversations({}), false,
+  'StorageManager.flushConversations propagates failure');
+FlushStore.writePending = () => true;
+assert.equal(await FlushStore.flushConversations({}), true,
+  'StorageManager.flushConversations propagates confirmed success');
+console.log('storage review regression passed');

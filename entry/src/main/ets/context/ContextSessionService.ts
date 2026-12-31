@@ -125,13 +125,15 @@ export class ContextSessionService {
   recordUserMessage(txnId: string, text: string, source: string, legacyRef: string = ''): CommandOutcome {
     return this.actor.submit(txnId, 'record_user_message', (st: ContextState): string => {
       const it: ContextItem = ContextStateOps.appendUserMessage(st, text, source, legacyRef);
+      ContextStateOps.recordLegacyIdentity(st, legacyRef);
       return '{"ok":true,"itemId":"' + it.itemId + '"}';
     });
   }
 
   // Tool output image attachment: records binary pointer/hash + immutable binding on the output item.
   recordToolImage(txnId: string, callUid: string, name: string, mime: string, mode: string,
-    fileId: string, url: string, contentHash: string, byteLength: number, fileRef: string): CommandOutcome {
+    fileId: string, url: string, contentHash: string, byteLength: number, fileRef: string,
+    endpointKeyOverride: string = ''): CommandOutcome {
     return this.actor.submit(txnId, 'record_tool_image', (st: ContextState): string => {
       let outItem: ContextItem | null = null;
       for (let i: number = 0; i < st.items.length; i++) {
@@ -153,7 +155,8 @@ export class ContextSessionService {
       }
       const attItem: ContextItem = ContextStateOps.appendAttachment(st, out.itemId, 'tool_output', ordinal, name, mime,
         'image', 'tool_image', contentHash, byteLength, fileRef);
-      const endpointKey: string = ContextProjection.endpointKey(st.profile, this.hash);
+      const endpointKey: string = endpointKeyOverride !== '' ? endpointKeyOverride :
+        ContextProjection.endpointKey(st.profile, this.hash);
       ContextStateOps.registerAttachmentBinding(st, attItem.itemId, endpointKey, mode, fileId, url, contentHash, txnId);
       return '{"ok":true,"attachmentItemId":"' + attItem.itemId + '"}';
     });
@@ -165,6 +168,16 @@ export class ContextSessionService {
     url: string, contentHash: string): CommandOutcome {
     return this.actor.submit(txnId, 'bind_attachment', (st: ContextState): string => {
       const endpointKey: string = ContextProjection.endpointKey(st.profile, this.hash);
+      ContextStateOps.registerAttachmentBinding(st, attachmentItemId, endpointKey, mode, fileId, url, contentHash, txnId);
+      return '{"ok":true,"attachmentItemId":"' + attachmentItemId + '"}';
+    });
+  }
+
+  // Register binding under an explicit endpoint key captured before an async upload (guards against
+  // profile/account changes while the upload promise is in flight).
+  bindAttachmentForEndpoint(txnId: string, attachmentItemId: string, endpointKey: string, mode: string,
+    fileId: string, url: string, contentHash: string): CommandOutcome {
+    return this.actor.submit(txnId, 'bind_attachment', (st: ContextState): string => {
       ContextStateOps.registerAttachmentBinding(st, attachmentItemId, endpointKey, mode, fileId, url, contentHash, txnId);
       return '{"ok":true,"attachmentItemId":"' + attachmentItemId + '"}';
     });

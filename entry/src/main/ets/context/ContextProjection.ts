@@ -31,6 +31,7 @@ export class ContextProjection {
       uploadAllImagesViaFilesApi: profile.uploadAllImagesViaFilesApi,
       imageFilesApiThresholdBytes: profile.imageFilesApiThresholdBytes,
       anthropicCompatibleBase64Only: profile.anthropicCompatibleBase64Only,
+      accountScope: profile.accountScope,
     }));
   }
 
@@ -40,6 +41,7 @@ export class ContextProjection {
       baseUrl: profile.baseUrl,
       protocol: profile.protocol,
       endpointClass: profile.endpointClass,
+      accountScope: profile.accountScope,
     }));
   }
 

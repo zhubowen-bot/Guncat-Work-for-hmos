@@ -63,12 +63,11 @@ export class ContextFork {
         throw new Error('INVALID_FORK_BOUNDARY');
       }
       if (target.kind === 'function_call_output') {
-        // must be the final output in its batch before the boundary (do not split tool batch outputs)
-        for (let i: number = targetIndex + 1; i < visible.length; i++) {
-          if (visible[i].kind === 'function_call_output' || (visible[i].kind === 'attachment' && visible[i].parentItemId === target.itemId)) {
-            throw new Error('INVALID_FORK_BOUNDARY');
-          }
-          break;
+        // Advance past the target's own attachment group first (attachments on the final output are valid),
+        // then reject if another tool output immediately follows (must not split a tool batch).
+        const outEnd: number = ContextFork.groupEnd(visible, targetIndex);
+        if (outEnd + 1 < visible.length && visible[outEnd + 1].kind === 'function_call_output') {
+          throw new Error('INVALID_FORK_BOUNDARY');
         }
       }
       const end: number = ContextFork.groupEnd(visible, targetIndex);
@@ -106,13 +105,14 @@ export class ContextFork {
       }
     }
 
-    // M_T2: memory context placeholder (facts rendered by host; pure slice keeps optional text).
+    // M_T2: memory context inherited by the retained prefix. Active explicit pins are re-rendered here
+    // (compaction may have moved pinned text into an installed memory item that is filtered below).
     const m: ContextItem = new ContextItem();
     m.kind = 'memory_context';
     m.role = 'context';
     m.source = 'install';
     m.installArtifact = true;
-    m.text = '';
+    m.text = ContextStateOps.renderPinnedConstraints(state);
     const savedM: ContextItem = ContextStateOps.pushItem(state, m);
 
     const vectorIds: string[] = [savedM.itemId];
@@ -156,7 +156,7 @@ export class ContextFork {
     cp.checkpointId = 'cp_' + state.nextCheckpointNum.toString();
     state.nextCheckpointNum++;
     cp.threadId = t2.threadId;
-    cp.seq = 1;
+    cp.seq = state.nextCheckpointNum - 1;
     cp.parentCheckpointId = source.currentCheckpointId;
     cp.baseHeadSequence = cut;
     cp.installedThroughSequence = state.nextSeq - 1;
@@ -166,6 +166,10 @@ export class ContextFork {
     t2.currentCheckpointId = cp.checkpointId;
     t2.headSequence = cp.installedThroughSequence;
     t2.nextHistorySequence = state.nextSeq;
+    // Fork rewrites the prefix of the new thread: record an explicit pending invalidation so the first
+    // child request is accepted by the cache-prefix guard and audited as reason='fork'.
+    state.pendingInvalidationReason = 'fork';
+    state.pendingInvalidationCheckpointId = cp.checkpointId;
 
     const ev: ContextEvent = new ContextEvent();
     ev.eventType = 'thread_forked';

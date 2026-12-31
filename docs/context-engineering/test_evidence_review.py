@@ -1,4 +1,11 @@
-"""Exercise the real runner and compaction session with offline model replies."""
+"""Exercise the real runner and compaction session with offline model replies.
+
+HISTORICAL research helper (kept as research record, not part of the app build or
+current v8 kernel tests). Its original local fixtures `example_memo.json` and
+`documents.json` were not included in the migrated research snapshot; run it only
+if those fixtures are supplied beside this script. Active validation lives in
+`test/context-kernel-v8/` and `tools/context-kernel-check.ps1`.
+"""
 
 import io
 import json

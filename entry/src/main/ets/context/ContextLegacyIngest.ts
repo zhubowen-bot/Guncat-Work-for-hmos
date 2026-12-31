@@ -78,6 +78,9 @@ export class ContextLegacyIngest {
 
   private static collectSeenRefs(state: ContextState): Record<string, boolean> {
     const seen: Record<string, boolean> = {};
+    for (let i: number = 0; i < state.importedLegacyRefs.length; i++) {
+      seen[state.importedLegacyRefs[i]] = true;
+    }
     for (let i: number = 0; i < state.items.length; i++) {
       if (state.items[i].legacyRef !== '') {
         seen[state.items[i].legacyRef] = true;
@@ -122,6 +125,7 @@ export class ContextLegacyIngest {
         uItem.legacyRef = msgRef;
         res.userItems++;
         seen[msgRef] = true;
+        ContextStateOps.recordLegacyIdentity(state, msgRef);
         res.ingestedMessages++;
         for (let ai: number = 0; ai < msg.attachments.length; ai++) {
           const a: LegacyAttachmentView = msg.attachments[ai];
@@ -193,6 +197,7 @@ export class ContextLegacyIngest {
         aItem.legacyRef = msgRef;
         res.assistantItems++;
         seen[msgRef] = true;
+        ContextStateOps.recordLegacyIdentity(state, msgRef);
         res.ingestedMessages++;
         if (hasCalls) {
           const batchId: string = 'legacy_' + (msg.id !== '' ? msg.id : 'idx_' + mi.toString());

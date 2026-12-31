@@ -32,7 +32,8 @@ export class ContextStorageGuard {
 
   private static itemBytes(it: ContextItem): number {
     return ContextStorageGuard.textBytes(it.text) + ContextStorageGuard.textBytes(it.reasoning) +
-      ContextStorageGuard.textBytes(it.reasoningItems) + ContextStorageGuard.textBytes(it.parsedText) + 160;
+      ContextStorageGuard.textBytes(it.reasoningItems) + ContextStorageGuard.textBytes(it.parsedText) +
+      ContextStorageGuard.textBytes(it.thinkingSignature) + ContextStorageGuard.textBytes(it.redactedThinking) + 160;
   }
 
   static estimateStateBytes(state: ContextState): StorageReport {
@@ -71,9 +72,14 @@ export class ContextStorageGuard {
     for (let i: number = 0; i < state.compactionRecords.length; i++) {
       report.auditBytes += 256;
     }
+    for (let i: number = 0; i < state.hostSnapshots.length; i++) {
+      report.auditBytes += ContextStorageGuard.textBytes(state.hostSnapshots[i].text) + 128;
+    }
+    for (let i: number = 0; i < state.pins.length; i++) {
+      report.auditBytes += ContextStorageGuard.textBytes(state.pins[i].text) + 128;
+    }
     report.auditBytes += state.checkpoints.length * 256 + state.threads.length * 256 +
-      state.attachments.length * 160 + state.bindings.length * 160 + state.pins.length * 128 +
-      state.hostSnapshots.length * 256;
+      state.attachments.length * 160 + state.bindings.length * 160;
     report.checkpointCount = state.checkpoints.length;
     report.logicalStateBytes = report.activeItemBytes + report.archivedBytes + report.eventBytes + report.auditBytes;
     report.totalBytes = report.logicalStateBytes;

@@ -118,13 +118,16 @@ export class ContextDeliveryOps {
     return inp;
   }
 
-  static markSampled(state: ContextState, inputIds: string[]): void {
+  static markSampled(state: ContextState, inputIds: string[], threadId: string = ''): void {
+    const tid: string = threadId !== '' ? threadId : state.activeThreadId;
     for (let i: number = 0; i < inputIds.length; i++) {
       const inp: ContextInput | null = ContextDeliveryOps.findInput(state, inputIds[i]);
       if (inp === null || inp.state !== 'materialized') {
         continue;
       }
-      ContextDeliveryOps.setDelivery(state, inp.materializedThreadId, inp.materializedItemId, 'sampled');
+      // Mark the delivery on the completing thread: forked children inherit parent-materialized inputs
+      // and must sample their own T2 delivery without altering the archived parent's delivery record.
+      ContextDeliveryOps.setDelivery(state, tid, inp.materializedItemId, 'sampled');
     }
   }
 }

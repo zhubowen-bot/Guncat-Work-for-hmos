@@ -42,6 +42,9 @@ export class ContextProfile {
   uploadAllImagesViaFilesApi: boolean = false;
   imageFilesApiThresholdBytes: number = 4 * 1024 * 1024;
   anthropicCompatibleBase64Only: boolean = false;
+  // Non-reversible account identity scope (short hash of API key; raw key never stored).
+  // File IDs can be account-scoped at the provider, so bindings must not cross accounts.
+  accountScope: string = '';
 }
 
 export class ContextItem {
@@ -307,6 +310,9 @@ export class ContextState {
   dirtyAttemptIds: string[] = [];
   dirtyBatchIds: string[] = [];
   dirtyBudgetIds: string[] = [];
+  // Durable imported/recorded transcript identities (survive compaction and explicit archive purge).
+  importedLegacyRefs: string[] = [];
+  pendingImportedLegacyRefs: string[] = [];
   // Transient per-item content-digest cache so ledger stateDigest only hashes new/changed items.
   itemDigestCache: Record<string, string> = {};
   archivedItemCount: number = 0;

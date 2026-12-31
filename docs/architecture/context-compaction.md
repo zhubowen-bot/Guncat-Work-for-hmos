@@ -4,9 +4,11 @@
 
 上下文压缩只负责重写**下一次请求看到的模型窗口**，不删除用户眼前的历史，也不替代工作区文件或会话事件日志。工作模式与交互模式共用这套机制；聊天模式不运行 Agent Loop，也不使用上下文检查点或 `/compact`。
 
+> **当前实现（v8，2026-12-31，权威说明）**：活跃工作/交互模式已切换到 `entry/src/main/ets/context/` 的 v8 上下文内核，由每会话 `ContextConversationHost`（RDB + Actor + SessionService）驱动。模型请求由内核状态确定性地投影（`ContextProjection`），前缀只允许尾部追加；压缩采用两阶段状态机（`requestCompaction → arm → recordCompactionResult`），摘要为**自由文本**，仅由 `SummaryGate.validateBasic` 做基本校验（complete、finishReason 正常结束、无工具调用、非空、输出预算），**不要求六节标题、起止标记或 JSON 字段**；安装时设置显式 `compaction` 前缀失效并写入审计（compaction_records/events）。原始证据在压缩时移入 append-only `archived_items`（默认不自动删；`/purge-archive-confirm` 显式清理并 GC 本会话未引用附件）。预算固定 1M/850k 并由 provider usage 校准；存储默认 256MB、90% 软警告、hard 只读阻断新 turn/input（允许压缩、恢复、在途封口等维护）。详见 `docs/context-engineering/design/34-v8-decision-aligned-architecture.md` 与 `docs/context-engineering/design/35-v8-implementation-status-and-handoff.md`。下文 §2–§5 描述的六节契约、`Conversation.context` JSON 检查点、`ContextCompression/ContextCheckpoint` 活跃调用等属于 **v7 历史实现，已过时，仅保留作资料**；`Conversation.context.usage` 仅作为兼容 UI 锚点保留。
+
 设计上借鉴 Codex 把“完整历史存档”“压缩检查点”和“模型实际请求窗口”分开、再从最新有效检查点重建窗口的思路，并保留真实用户消息、用服务端 usage 校准预算，且只有新检查点可完整安装时才切换窗口。结合 Guncat 的 JSON 会话存档与三协议端侧运行环境，这里额外加入前缀指纹校验和失效回退，使历史被编辑、重生成或存档损坏时仍能安全继续。
 
-## 1. 三层数据与不变式
+## 1. 历史设计（v7）：三层数据与不变式（已过时；现行见 design/35）
 
 | 层 | 当前载体 | 作用 |
 | --- | --- | --- |
@@ -22,11 +24,11 @@
 4. **不可信检查点不参与恢复。** 检查点版本、边界或前缀指纹不匹配时，安全回退完整历史，不把旧摘要拼到已经变化的会话上。
 5. **失败不得产生半压缩状态。** 尤其手动压缩失败时，完整历史、已有检查点与模型窗口都保持不变。
 
-## 2. 持久化模型
+## 2. 历史设计（v7）：持久化模型（`Conversation.context`，已过时）
 
 数据模型在 `common/ContextCheckpoint.ts`，挂在 `Conversation.context` 下；旧存档没有该字段时默认为空，不影响完整历史。
 
-### 2.1 `ContextCheckpoint`
+### 2.1 `ContextCheckpoint`（v7 JSON 检查点；活跃路径不再读取）
 
 | 字段 | 作用 |
 | --- | --- |
@@ -75,7 +77,7 @@
 
 若检查点损坏或前缀被改写（例如重新生成导致边界前内容变化），自动任务与正常构建会通过 `ChatViewModel.buildWorkLoopMessages()` 清空当前检查点及 usage 锚点并触发持久化，再按完整历史重建窗口；手动 `/compact` 的只读预读只把该检查点视为无效并使用完整历史，不提前改写状态。**完整历史本身不会被回退或删除。** 检查点边界之后新增消息属于合法后缀，不会触发失效。
 
-## 4. 自动压缩与安装流程
+## 4. 历史设计（v7）：六节契约自动压缩与安装流程（已废弃；v8 为内核自由文本两阶段压缩）
 
 自动压缩仍由 Agent Loop 在步骤边界触发；若模型直接报上下文超限，则强制压缩并在后续步骤重试。预算与具体字符上限由 `Constants` 单点维护。
 
@@ -84,7 +86,7 @@
 1. **确定性修剪**：先对较早、过长的工具结果做头尾节选并标注省略；不调用模型，原文仍可用工具重新获取。前缀被改写后清掉已失效的 Anthropic thinking 签名、redacted thinking 与 Responses reasoning item。
 2. **模型摘要**：若修剪后仍超预算，自动路径保留最近 `WORK_COMPACT_KEEP_MESSAGES`（当前 12 条）原始循环消息，只把早期历史交给摘要请求；手动路径不预留自动尾部，直接汇总当前模型窗口已有的全部消息，再由摘要与保留的用户原话重建窗口。摘要请求沿用与主循环相同的模式系统提示词、档位、工具面与模型配置，使前缀尽量复用；遇到上下文超限时继续移除最旧非 system 消息后重试，移除后先清掉剩余消息里已不绑定新前缀的协议思考状态。
 
-摘要必须输出一份可校验的六节交接单（`common/ContextCompression.ts` 的 `CompactionSummaryContract`）：当前目标与硬约束、进度、关键决策与理由、发现与证据（区分已验证、推断、未验证）、关键引用、下一步。模型输出必须完整包在唯一的起止标记之间，六个二级标题逐字一致且顺序固定；标记外正文、缺节、空节、乱序、代码围栏、重复标记、输出截断（`finishReason=max_tokens`）或同时返回工具调用都整份拒绝。**不设置固定字符数上限，也绝不按字符位置裁切摘要**；摘要是否可安装只由真实请求预算判定。
+**历史做法（已废弃）**：摘要必须输出一份可校验的六节交接单（`common/ContextCompression.ts` 的 `CompactionSummaryContract`）：当前目标与硬约束、进度、关键决策与理由、发现与证据（区分已验证、推断、未验证）、关键引用、下一步。模型输出必须完整包在唯一的起止标记之间，六个二级标题逐字一致且顺序固定；标记外正文、缺节、空节、乱序、代码围栏、重复标记、输出截断（`finishReason=max_tokens`）或同时返回工具调用都整份拒绝。**不设置固定字符数上限，也绝不按字符位置裁切摘要**；摘要是否可安装只由真实请求预算判定。
 
 摘要请求在深拷贝的历史快照上执行，图片上传回写、思考状态清理与重试都不会污染仍需保持原样的 live history。若摘要请求自身遇到上下文超限，只丢弃最旧的可丢弃非 system 消息（保留系统前缀）后限量重试，并在后续请求中修正说明；累计的模型尝试次数与 provider 报告的真实 usage/成本无论最终成败都写入遥测。
 

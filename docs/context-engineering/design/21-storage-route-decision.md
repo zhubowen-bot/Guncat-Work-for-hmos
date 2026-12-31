@@ -2,7 +2,7 @@
 
 时间：2026-12-31 UTC
 性质：架构裁决记录（Round 1）。本文件只做路线裁决，不授权直接编码应用内核；后续 v5 架构必须据此重写存储、事务、恢复与保留章节。
-状态：现行裁决（draft，等待 `research/29`、`research/31` 回来后校订证据与反例）。
+状态：**存储路线裁决（v8 已落地；恢复/副作用细则以 design/35 与 `ContextActor`/`ContextKernel` 为准）**。本节 3.2 关于恢复期 effect 的旧表述已按 v8 安全协议修正。
 被取代：`design/13-coherent-v4-architecture.md` §9（自建 Journal 帧格式/CommitMarker/段/链）与 §10（Merkle closure/RetentionManifest 作为普通 GC 唯一授权）在本文生效后作废；§3-§8、§11-§13 的逻辑裁决在通过 v5 复审前继续有效。`design/13` 正文保留，稍后加 superseded 标记并指向本文。
 
 ---
@@ -139,7 +139,7 @@ submit(command)
 
 1. 提交器立即冻结队列与所有新写命令，设置 store 状态 `uncertain`；不再派发该命令 effects。
 2. 关闭/丢弃疑似连接，重新打开同一数据库（或重新查询）。
-3. 用 `txn_ledger.txn_id` 主键查询（并校验 payloadHash）：存在即已提交，按提交成功处理（重放已持久化的 events/行重建视图并派发对应 effects 或让上层依据已提交状态继续）；不存在即未提交，按失败处理；存在但 payloadHash 不同 → 冲突，进入只读/告警。
+3. 用 `txn_ledger.txn_id` 主键查询（并校验 payloadHash）：存在即已提交，按提交成功返回已持久化结果/重建视图；**v8 恢复协议禁止重放或补派 `SendRequest`/`StartToolCalls` 等网络/工具外部副作用**，响应丢失时依据 ledger 对账已提交事实并保守封口，不自动重新发送；不存在即未提交，按失败处理；存在但 payloadHash 不同 → 冲突，进入只读/告警。当前实现见 `ContextActor.submit` 与 `ContextKernel.recoverOnOpen` / design/35。
 4. 若数据库无法打开、完整性检查失败或查询本身失败：进入 `storage_error` 只读状态，UI 明示，禁止自动重试写事务、禁止清库重建；提供备份恢复/导出。
 5. 恢复后重复启动不得再次执行同一命令；`txn_id` + payloadHash 幂等保证。
 

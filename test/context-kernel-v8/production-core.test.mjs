@@ -113,6 +113,16 @@ test('production pure kernel: compaction requires explicit invalidation; tamper 
   inp.complete = true;
   inp.finishReason = 'stop';
   assert.equal(SummaryGate.validateBasic(inp).ok, true);
+  // normalized completion reasons from Anthropic stop_reason and Responses completed
+  inp.finishReason = 'end_turn';
+  assert.equal(SummaryGate.validateBasic(inp).ok, true);
+  inp.finishReason = 'completed';
+  assert.equal(SummaryGate.validateBasic(inp).ok, true);
+  inp.finishReason = 'max_tokens';
+  assert.equal(SummaryGate.validateBasic(inp).reason, 'invalid_finish');
+  inp.finishReason = '';
+  assert.equal(SummaryGate.validateBasic(inp).reason, 'invalid_finish');
+  inp.finishReason = 'stop';
   inp.text = '   ';
   assert.equal(SummaryGate.validateBasic(inp).reason, 'empty_summary');
   inp.text = 'x'; inp.complete = true; inp.finishReason = 'stop'; inp.hasToolCalls = true;
@@ -179,14 +189,18 @@ test('production pure kernel: fork after user excludes future items, T1 archived
   // T1 archived visible history unchanged (still includes its own original items).
   assert.equal(ContextProjection.visibleItems(state, 'T1').some(it => it.itemId === u2.itemId), true);
 
-  // New thread context requires explicit invalidation (new conversation branch).
-  assert.throws(() => ContextProjection.buildRequestFrame(state, hash), /CACHE_PREFIX_BROKEN/);
-  const rT2 = ContextProjection.buildRequestFrame(state, hash, 'fork', fork.checkpointId);
+  // Fork pre-records an explicit pending invalidation (reason='fork'), so the first child request is
+  // accepted by the cache guard and audited; subsequent child requests remain append-only.
+  const rT2 = ContextProjection.buildRequestFrame(state, hash);
   assert.equal(state.invalidations.length, 1);
   assert.equal(state.invalidations[0].reason, 'fork');
+  assert.equal(state.invalidations[0].checkpointId, fork.checkpointId);
+  assert.equal(state.pendingInvalidationReason, '');
+  assert.equal(state.pendingInvalidationCheckpointId, '');
+  const rT2NoNew = rT2.bytes;
   ContextStateOps.appendUserMessage(state, 'continue on T2');
   const rT2b = ContextProjection.buildRequestFrame(state, hash);
-  assert.ok(rT2b.bytes.startsWith(rT2.bytes));
+  assert.ok(rT2b.bytes.startsWith(rT2NoNew));
 });
 
 import { ContextKernel, CompleteResponse, SummaryResponse, ToolCallRequest } from './gen-prod/ContextKernel.ts';
@@ -359,4 +373,89 @@ test('summary overflow trim policy: system + protected context (pinned/summary/h
   assert.deepEqual(SummaryInputTrim.selectDropIndices(allProtected, [true, false, false, false], 0.5), []);
   // large fraction eventually drops all remaining unprotected messages but never protected/system
   assert.deepEqual(SummaryInputTrim.selectDropIndices(protectedFlags, systemFlags, 5), [1, 2, 4, 5, 6]);
+});
+
+
+test('production fork semantics: explicit pins survive, inherited input is sampled on child only, final output attachments allowed', () => {
+  const state = ContextStateOps.newState(deepseekProfile(), hash);
+  const inp = ContextDeliveryOps.acceptInput(state, 'client-fork', 'payload-fork');
+  const u = ContextDeliveryOps.materializeInput(state, inp.inputId, 'fork question with pin');
+  const pin = ContextStateOps.addPin(state, 'user_message', u.itemId, 'legacy:U1', 'HARD PIN survives fork');
+  assert.ok(pin.pinId.length > 0);
+  // establish a T1 request so fork's rewritten prefix is audited as explicit invalidation
+  assert.ok(ContextProjection.buildRequestFrame(state, hash).bytes.length > 0);
+  const fork = ContextFork.forkThread(state, 'T1', u.itemId, 'after_item', hash);
+  assert.equal(fork.threadId, 'T2');
+  const visT2 = ContextProjection.visibleItems(state, 'T2');
+  const mem = visT2.find(it => it.kind === 'memory_context');
+  assert.ok(mem, 'fork M_T2 memory context must carry active pins');
+  assert.ok(mem.text.includes('HARD PIN survives fork'));
+  const frame = ContextProjection.buildRequestFrame(state, hash);
+  assert.ok(frame.bytes.includes('HARD PIN survives fork'), 'pinned text must be visible in T2 frame');
+  assert.equal(state.invalidations[state.invalidations.length - 1].reason, 'fork');
+  assert.equal(ContextDeliveryOps.findDelivery(state, 'T2', u.itemId).state, 'pending');
+
+  const kernel = new ContextKernel(state, hash);
+  const prep = kernel.prepareTurn({});
+  assert.equal(prep.ok, true, prep.code);
+  const att = state.attempts.find(a => a.attemptId === prep.attemptId);
+  assert.ok(att.coveredInputIds.includes(inp.inputId), 'forked child must cover inherited pending input');
+  assert.ok(kernel.armAttempt(prep.attemptId, 0).ok);
+  const resp = new CompleteResponse();
+  resp.text = 'answer on T2'; resp.complete = true; resp.finishReason = 'stop'; resp.responseHash = 'fork-resp';
+  const done = kernel.completeTurn(prep.attemptId, resp);
+  assert.equal(done.ok, true, done.code);
+  assert.equal(ContextDeliveryOps.findDelivery(state, 'T2', u.itemId).state, 'sampled');
+  assert.equal(ContextDeliveryOps.findDelivery(state, 'T1', u.itemId).state, 'pending',
+    'child sampling must not mutate archived parent delivery');
+
+  // Tool-batch boundary: after_item rejects a non-final function_call_output (would split a batch),
+  // but allows the final output together with its own attachment group.
+  const s2 = ContextStateOps.newState(deepseekProfile(), hash);
+  assert.ok(ContextStateOps.appendUserMessage(s2, 'run two tools').itemId.length > 0);
+  const o1 = ContextStateOps.appendToolOutput(s2, 'tb:0', 'first output');
+  const a1 = ContextStateOps.appendAttachment(s2, o1.itemId, 'tool_output', 0, 'a.png', 'image/png', 'image',
+    'tool_image', hash.sha256Hex('a'), 4, 'files/a.png');
+  const o2 = ContextStateOps.appendToolOutput(s2, 'tb:1', 'second output');
+  const a2 = ContextStateOps.appendAttachment(s2, o2.itemId, 'tool_output', 0, 'b.png', 'image/png', 'image',
+    'tool_image', hash.sha256Hex('b'), 4, 'files/b.png');
+  assert.ok(a1.itemId.length > 0);
+  assert.throws(() => ContextFork.forkThread(s2, 'T1', o1.itemId, 'after_item', hash), /INVALID_FORK_BOUNDARY/);
+  assert.equal(s2.activeThreadId, 'T1', 'rejected fork must not mutate active thread');
+  const f2 = ContextFork.forkThread(s2, 'T1', o2.itemId, 'after_item', hash);
+  assert.equal(f2.threadId, 'T2');
+  const v2 = ContextProjection.visibleItems(s2, 'T2');
+  assert.ok(v2.some(it => it.itemId === o2.itemId));
+  assert.ok(v2.some(it => it.itemId === a2.itemId), 'final output attachment group must be included in fork prefix');
+});
+
+test('production account scope: endpoint/profile keys isolate file_id reuse across accounts', () => {
+  const pA = deepseekProfile(); pA.accountScope = 'account-a';
+  const pA2 = deepseekProfile(); pA2.accountScope = 'account-a';
+  const pB = deepseekProfile(); pB.accountScope = 'account-b';
+  const epA = ContextProjection.endpointKey(pA, hash);
+  assert.equal(epA, ContextProjection.endpointKey(pA2, hash));
+  assert.notEqual(epA, ContextProjection.endpointKey(pB, hash));
+  assert.notEqual(ContextProjection.profileHash(pA, hash), ContextProjection.profileHash(pB, hash));
+
+  const state = ContextStateOps.newState(pA, hash);
+  const u = ContextStateOps.appendUserMessage(state, 'show image');
+  const sha = hash.sha256Hex('img-bytes');
+  const att = ContextStateOps.appendAttachment(state, u.itemId, 'user_message', 0, 'a.png', 'image/png', 'image',
+    'upload', sha, 9, 'files/a.png');
+  ContextStateOps.registerAttachmentBinding(state, att.itemId, epA, 'file_id', 'file-account-a', '', sha, 't-bind');
+  assert.ok(ContextProjection.findBinding(state, att.itemId, epA));
+  assert.equal(ContextProjection.findBinding(state, att.itemId, ContextProjection.endpointKey(pB, hash)), null);
+  const frameA = ContextProjection.buildRequestFrame(state, hash);
+  assert.ok(frameA.bytes.includes('"file_id":"file-account-a"'));
+
+  // Same attachment under a different account must not reuse account A's binding/file_id.
+  const stateB = ContextStateOps.newState(pB, hash);
+  const uB = ContextStateOps.appendUserMessage(stateB, 'show image');
+  const attB = ContextStateOps.appendAttachment(stateB, uB.itemId, 'user_message', 0, 'a.png', 'image/png', 'image',
+    'upload', sha, 9, 'files/a.png');
+  ContextStateOps.registerAttachmentBinding(stateB, attB.itemId, epA, 'file_id', 'file-account-a', '', sha, 't-bind');
+  const epB = ContextProjection.endpointKey(pB, hash);
+  assert.equal(ContextProjection.findBinding(stateB, attB.itemId, epB), null);
+  assert.throws(() => ContextProjection.buildRequestFrame(stateB, hash), /MISSING_ATTACHMENT_BINDING/);
 });

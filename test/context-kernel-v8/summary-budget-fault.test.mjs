@@ -45,13 +45,16 @@ test('commit-unknown recovery: committed txn recovered from ledger; before-commi
   const r1 = buildRequest(state, stub);
   assert.ok(r1.bytes.startsWith(r0.bytes));
 
-  // crash before commit: state must stay unchanged and ledger absent
+  // failure during commit after partial writes: apply must have mutated, rollback restores snapshot
+  // and the ledger must stay absent.
   const before = stateFingerprint(cloneState(state));
+  let applied = false;
   assert.equal(beginTxn(state, 'txn-2', {
     fault: 'before_commit',
-    apply(st) { appendUserMessage(st, 'must not exist'); return {}; },
+    apply(st) { applied = true; appendUserMessage(st, 'must not exist'); return {}; },
   }).committed, false);
-  assert.equal(stateFingerprint(cloneState(state)), before);
+  assert.equal(applied, true, 'fault must occur after command.apply, not before it');
+  assert.equal(stateFingerprint(cloneState(state)), before, 'partial writes must be rolled back');
   assert.equal(recoverFromCommitUnknown(state, 'txn-2').committed, false);
 
   // restart: persisted state reconstructs exact same request

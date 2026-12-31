@@ -58,6 +58,8 @@ export class ContextSqlStore {
     'CREATE TABLE IF NOT EXISTS budget_ledger(attempt_id TEXT PRIMARY KEY, kind TEXT, model TEXT, protocol TEXT, frame_chars INTEGER, estimated_tokens INTEGER, raw_estimate_tokens INTEGER, threshold_tokens INTEGER, decision_code TEXT, provider_prompt_tokens INTEGER, provider_completion_tokens INTEGER)',
     'CREATE TABLE IF NOT EXISTS compaction_records(attempt_id TEXT PRIMARY KEY, checkpoint_id TEXT, trigger_name TEXT, installed INTEGER, rejected_code TEXT, model TEXT, protocol TEXT, before_frame_chars INTEGER, after_frame_chars INTEGER, before_estimated_tokens INTEGER, after_estimated_tokens INTEGER, saved_tokens INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER, summary_chars INTEGER, duration_ms INTEGER, dropped_summary_messages INTEGER)',
     'CREATE TABLE IF NOT EXISTS pins(pin_id TEXT PRIMARY KEY, source_kind TEXT, source_item_id TEXT, source_message_id TEXT, text TEXT, seq INTEGER, active INTEGER)',
+    'CREATE TABLE IF NOT EXISTS legacy_import_refs(seq INTEGER PRIMARY KEY AUTOINCREMENT, ref TEXT UNIQUE)',
+    'CREATE TABLE IF NOT EXISTS request_frame_chunks(seq INTEGER PRIMARY KEY, chunk TEXT)',
     'CREATE TABLE IF NOT EXISTS archived_items(item_id TEXT PRIMARY KEY, archived_seq INTEGER, owner_thread_id TEXT, history_sequence INTEGER, payload_json TEXT, payload_bytes INTEGER)',
     'CREATE TABLE IF NOT EXISTS txn_ledger(txn_id TEXT PRIMARY KEY, command_type TEXT, actor_epoch INTEGER, post_digest TEXT, result_json TEXT)',
   ];
@@ -116,14 +118,33 @@ export class ContextSqlStore {
     ContextSqlStore.setMeta(driver, 'archivedDigestTail', state.archivedDigestTail);
     ContextSqlStore.setMeta(driver, 'archivedPayloadBytes', state.archivedPayloadBytes.toString());
     ContextSqlStore.setMeta(driver, 'archivedSeqMax', state.archivedSeqMax.toString());
-    ContextSqlStore.setMeta(driver, 'lastRequestBytes', state.lastRequestBytes);
     ContextSqlStore.setMeta(driver, 'lastRequestHash', state.lastRequestHash);
+    // Store the previous request frame in bounded chunks (HarmonyOS RDB single-row 2MB limit):
+    // a frame below the 850k-token compaction threshold can still exceed 2MB as text.
+    const frameKey: string = state.lastRequestHash + ':' + state.lastRequestBytes.length.toString();
+    const persistedFrameKey: string = ContextSqlStore.getMeta(driver, 'persisted_request_frame_key');
+    if (persistedFrameKey !== frameKey) {
+      driver.execute('DELETE FROM request_frame_chunks', []);
+      const chunkSize: number = 200000;
+      let chunkSeq: number = 1;
+      for (let off: number = 0; off < state.lastRequestBytes.length; off += chunkSize) {
+        const end: number = Math.min(off + chunkSize, state.lastRequestBytes.length);
+        driver.execute('INSERT INTO request_frame_chunks(seq,chunk) VALUES(?,?)', [chunkSeq, state.lastRequestBytes.substring(off, end)]);
+        chunkSeq++;
+      }
+      ContextSqlStore.setMeta(driver, 'persisted_request_frame_key', frameKey);
+    }
+
+    // Durable transcript identities: tiny append-only rows, never rewritten or deleted by archive purge.
+    for (let i: number = 0; i < state.pendingImportedLegacyRefs.length; i++) {
+      driver.execute('INSERT OR IGNORE INTO legacy_import_refs(ref) VALUES(?)', [state.pendingImportedLegacyRefs[i]]);
+    }
 
     // Append-only archive: summarized raw items live here forever (full evidence), never rewritten.
     for (let i: number = 0; i < state.pendingArchivedItems.length; i++) {
       const ai: ContextItem = state.pendingArchivedItems[i];
       const seq: number = state.archivedSeqMax - state.pendingArchivedItems.length + i + 1;
-      const payloadBytes: number = ai.text.length + ai.reasoning.length + ai.reasoningItems.length + ai.parsedText.length + 64;
+      const payloadBytes: number = ai.text.length + ai.reasoning.length + ai.reasoningItems.length + ai.parsedText.length + ai.thinkingSignature.length + ai.redactedThinking.length + 64;
       driver.execute('INSERT OR REPLACE INTO archived_items(item_id,archived_seq,owner_thread_id,history_sequence,payload_json,payload_bytes) VALUES(?,?,?,?,?,?)',
         [ai.itemId, seq, ai.ownerThreadId, ai.historySequence, JSON.stringify(ai), payloadBytes]);
     }
@@ -318,8 +339,28 @@ export class ContextSqlStore {
     state.archivedDigestTail = ContextSqlStore.getMeta(driver, 'archivedDigestTail');
     state.archivedPayloadBytes = parseNum('archivedPayloadBytes', 0);
     state.archivedSeqMax = parseNum('archivedSeqMax', 0);
-    state.lastRequestBytes = ContextSqlStore.getMeta(driver, 'lastRequestBytes');
     state.lastRequestHash = ContextSqlStore.getMeta(driver, 'lastRequestHash');
+    const frameRows: Object[] = driver.query('SELECT chunk FROM request_frame_chunks ORDER BY seq ASC', []);
+    const frameParts: string[] = [];
+    for (let i: number = 0; i < frameRows.length; i++) {
+      frameParts.push(ContextSqlStore.str(frameRows[i], 'chunk'));
+    }
+    const reconstructedFrame: string = frameParts.join('');
+    state.lastRequestBytes = reconstructedFrame;
+    // Fail loud on a damaged/partial frame store rather than silently skipping append-only checks.
+    // persisted_request_frame_key is hash:length of the frame that was split into chunks.
+    const persistedFrameKey: string = ContextSqlStore.getMeta(driver, 'persisted_request_frame_key');
+    if (persistedFrameKey !== '') {
+      const colon: number = persistedFrameKey.lastIndexOf(':');
+      const expectedHash: string = colon >= 0 ? persistedFrameKey.substring(0, colon) : '';
+      const expectedLen: number = colon >= 0 ? parseInt(persistedFrameKey.substring(colon + 1), 10) : -1;
+      if (expectedLen < 0 || reconstructedFrame.length !== expectedLen ||
+        (state.lastRequestHash !== '' && expectedHash !== state.lastRequestHash)) {
+        throw new Error('REQUEST_FRAME_STORE_CORRUPT');
+      }
+    } else if (state.lastRequestHash !== '' && reconstructedFrame === '') {
+      throw new Error('REQUEST_FRAME_STORE_CORRUPT');
+    }
 
     let rows: Object[] = driver.query('SELECT * FROM conversation_state WHERE id=1', []);
     if (rows.length > 0) {
@@ -593,6 +634,11 @@ export class ContextSqlStore {
       p.seq = ContextSqlStore.num(rows[i], 'seq');
       p.active = ContextSqlStore.num(rows[i], 'active') === 1;
       state.pins.push(p);
+    }
+
+    rows = driver.query('SELECT ref FROM legacy_import_refs ORDER BY seq ASC', []);
+    for (let i: number = 0; i < rows.length; i++) {
+      state.importedLegacyRefs.push(ContextSqlStore.str(rows[i], 'ref'));
     }
 
     return state;

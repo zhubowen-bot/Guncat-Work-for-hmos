@@ -37,3 +37,6 @@ entry/libs/arm64-v8a/libqemu-img.so
 
 # 个人开发者合规说明函含实名/联系方式，只在本地保存，不进入公开仓库
 docs/合规/AI生成标识材料及资质文件/00-说明函/
+/.tmp-*.diff
+test/**/*.log
+test/context-kernel-v8/gen-prod/
